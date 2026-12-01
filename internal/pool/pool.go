@@ -149,6 +149,7 @@ type Pool struct {
 	serveWatch      serveWatchResult          // the watchdog's last round
 	db              *agentdb.DB               // agents.db: the Compass and logs; nil if it could not open
 	formMu          sync.Mutex                // formation changes apply one at a time
+	saving          sync.Map                  // worktree (real path) → a Commit, push and remove running there: one at a time
 
 	reposCache atomic.Pointer[ghRepos] // the GitHub account's repositories
 	// syncFor is the sync repository checked this run (private, writable) and the account's
@@ -396,6 +397,8 @@ func (p *Pool) handlers() map[string]handler {
 		"repo.pull":             bind(p.repoPull),
 		"worktree.remove":       bind(p.worktreeRemove),
 		"worktree.changes":      bind(p.worktreeChangesRPC),
+		"worktree.save_preview": bind(p.worktreeSavePreview),
+		"worktree.save":         bind(p.worktreeSave),
 		"history.read":          p.historyRead,
 		"runlog.read":           bind(p.runlogRead),
 		"runlog.delete":         bind(p.runlogDelete),

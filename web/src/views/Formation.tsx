@@ -5,6 +5,7 @@ import { Button } from "../components/ui/button";
 import { cn } from "../lib/utils";
 import { Input, Label, Select, Textarea, type Role } from "../components/ui/controls";
 import { Sheet } from "../components/ui/dialog";
+import { FreeWorktrees, gitReason } from "./worktrees";
 import type { Domain, FormationChange, Member, Team } from "../protocol/domain";
 
 // Formation: every change to who is on a team is approved by the owner. A change made here is
@@ -92,20 +93,41 @@ export function FormationSheet({ team, change, onDone, approvalId }: { team: Tea
   const harness = usable.some((o) => o.value === want) ? want : (usable[0]?.value ?? want);
   const agent = harness;
   const picked = adding ? launchAgent(harness) : {};
+  // A builder's folder, which the owner picks here: one of the repository's free worktrees, or a new
+  // worktree made now. Never the main checkout, and never one PenguPool picks.
+  const builderRepo = adding && (change.skill_id ?? "") === "" ? app.domain.repos.find((r) => r.id === change.repo_id) : undefined;
+  const [where, setWhere] = useState<"existing" | "new">("existing");
+  const [folder, setFolder] = useState("");
+  const [branch, setBranch] = useState(`pengupool/${team.name.toLowerCase().replace(/[^a-z0-9._-]+/g, "-")}/${builderRepo?.name ?? "builder"}`);
+  const [from, setFrom] = useState("");
+  const [branches, setBranches] = useState<string[]>([]);
+  useEffect(() => {
+    if (builderRepo === undefined) return;
+    void app.conn.request<string[]>("repo.branches", { path: builderRepo.path }).then((bs) => setBranches(bs ?? []), () => setBranches([]));
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [builderRepo?.path]);
+  const place = builderRepo === undefined ? {} : where === "existing" ? { folder } : { branch: branch.trim(), new_branch: true, from: from !== "" ? from : branches[0] };
+  const placed = builderRepo === undefined || (where === "existing" ? folder !== "" : branch.trim() !== "" && !branches.includes(branch.trim()) && branches.length > 0);
+  const [failed, setFailed] = useState(""); // a refusal, said in the sheet
+  const [reread, setReread] = useState(0); // after a refusal the list is read again
   const submit = async (): Promise<void> => {
-    if (busy || (adding && usable.length === 0)) return;
+    if (busy || (adding && usable.length === 0) || !placed) return;
     setBusy(true);
-    const r =
-      approvalId !== undefined
-        ? await app.call("approval.decide", { id: approvalId, decision: "approve", ...picked })
-        : await app.call("team.formation", {
-            team_id: team.id,
-            change: { ...change, ...picked, reason },
-          });
-    setBusy(false);
-    if (r !== undefined) {
+    setFailed("");
+    try {
+      if (approvalId !== undefined) await app.conn.request("approval.decide", { id: approvalId, decision: "approve", ...picked, ...place });
+      else await app.conn.request("team.formation", { team_id: team.id, change: { ...change, ...picked, ...place, reason } });
       close();
       onDone?.();
+    } catch (e) {
+      // The host's or git's words, short; a folder it refused (another writer took it) is no longer picked.
+      setFailed(gitReason(e));
+      if (builderRepo !== undefined) {
+        setFolder("");
+        setReread((x) => x + 1);
+      }
+    } finally {
+      setBusy(false);
     }
   };
   return (
@@ -118,7 +140,7 @@ export function FormationSheet({ team, change, onDone, approvalId }: { team: Tea
           <Button variant="ghost" onClick={close}>
             Cancel
           </Button>
-          <Button variant="default" disabled={busy || (adding && usable.length === 0)} onClick={() => void submit()}>
+          <Button variant="default" disabled={busy || (adding && usable.length === 0) || !placed} onClick={() => void submit()}>
             {adding ? (busy ? "Adding…" : approvalId !== undefined ? "Approve and add" : "Add member") : busy ? "Applying…" : "Approve change"}
           </Button>
         </>
@@ -157,6 +179,55 @@ export function FormationSheet({ team, change, onDone, approvalId }: { team: Tea
             </Select>
           </Label>
         ) : null}
+        {builderRepo !== undefined ? (
+          <div className="grid grid-cols-1 gap-3">
+            <div className="flex gap-1 rounded-lg bg-muted p-1 text-label" role="group" aria-label="The builder's folder">
+              {(
+                [
+                  ["existing", "Existing worktree"],
+                  ["new", "New worktree"],
+                ] as const
+              ).map(([k, label]) => (
+                <button key={k} type="button" onClick={() => setWhere(k)} aria-pressed={where === k} className={cn("flex h-7 flex-1 items-center justify-center rounded-md focus-visible:outline-2 focus-visible:outline-foreground dark:focus-visible:outline-ring", where === k ? "bg-panel font-medium shadow-sm dark:ring-1 dark:ring-faint" : "text-muted-foreground")}>
+                  {label}
+                </button>
+              ))}
+            </div>
+            <p className="text-caption text-muted-foreground">The builder works in this folder only and switches branches there. Never the main checkout, which stays yours; closing the builder keeps the folder.</p>
+            {where === "existing" ? (
+              <FreeWorktrees
+                key={reread}
+                repo={builderRepo.path}
+                picked={folder}
+                onPick={setFolder}
+                back={() => app.showDialog(<FormationSheet team={team} change={change} onDone={onDone} approvalId={approvalId} />)}
+                emptyHint="Choose New worktree to make one."
+              />
+            ) : (
+              <div className="grid grid-cols-2 items-start gap-3">
+                <Label hint={branches.includes(branch.trim()) ? `${branch.trim()} already exists; pick another name.` : undefined}>
+                  Branch
+                  <Input value={branch} onChange={(e) => setBranch(e.target.value)} aria-invalid={branches.includes(branch.trim())} className="font-mono" />
+                </Label>
+                <Label hint={branches.length === 0 ? "No branches here: the repository needs at least one commit." : undefined}>
+                  From
+                  <Select value={from !== "" ? from : (branches[0] ?? "")} onChange={(e) => setFrom(e.target.value)} disabled={branches.length === 0}>
+                    {branches.map((b) => (
+                      <option key={b} value={b}>
+                        {b}
+                      </option>
+                    ))}
+                  </Select>
+                </Label>
+              </div>
+            )}
+          </div>
+        ) : null}
+        {failed !== "" ? (
+          <p role="alert" className="rounded-md border border-danger/30 bg-danger/10 p-2 text-foreground [overflow-wrap:anywhere]">
+            Not added: {failed}
+          </p>
+        ) : null}
         {approvalId !== undefined ? (
           change.assignment || change.reason ? (
             <p className="text-muted-foreground">Asked for: {change.assignment || change.reason}</p>
@@ -187,7 +258,7 @@ export function AddMemberSheet({ team }: { team: Team }): ReactElement {
   return (
     <Sheet
       title={`Add a member to ${team.name}`}
-      description="A helper comes from Helpers; a builder is an agent for one more repository. Each works in its own worktree."
+      description="A helper comes from Helpers and edits nothing. A builder is an agent for one more repository; next you pick the worktree it works in."
       onClose={close}
       footer={
         <>

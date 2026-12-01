@@ -241,8 +241,30 @@ func (p *Pool) addMember(ctx context.Context, teamID string, c protocol.Formatio
 		task = *t
 	}
 	assignment := firstNonEmpty(c.Assignment, "Own the "+repo.Name+" side of: "+firstNonEmpty(task.Objective, team.Name))
-	m, err := p.startMember(ctx, team, *repo, task, protocol.ProposedMember{Name: slug(repo.Name), Role: "sme", Assignment: assignment, Harness: c.Harness, Model: c.Model}, headCommit(repo.Path))
+	// Its folder: an existing worktree the owner picked, or a new one the owner makes here, now.
+	folder, made := c.Folder, false
+	switch {
+	case folder != "":
+		if err := p.pickedWorktree(ctx, repo.Path, folder); err != nil {
+			return protocol.Member{}, err
+		}
+	case c.Branch != "":
+		wt, err := p.addWorktree(ctx, *repo, sourceIn{Kind: "worktree", Path: repo.Path, Branch: c.Branch, NewBranch: c.NewBranch, From: c.From}, slug(repo.Name)+"-builder", protocol.NewID())
+		if err != nil {
+			return protocol.Member{}, err
+		}
+		folder, made = wt, true
+	default:
+		return protocol.Member{}, invalid("choose the builder's folder: one of the repository's worktrees, or a new one")
+	}
+	drop := func() { // a new worktree made for a builder that did not start goes with it
+		if made {
+			_ = removeWorktree(repo.Path, folder, map[bool]string{true: c.Branch}[c.NewBranch], true)
+		}
+	}
+	m, err := p.startMember(ctx, team, *repo, task, protocol.ProposedMember{Name: slug(repo.Name), Role: "sme", Assignment: assignment, Harness: c.Harness, Model: c.Model, Folder: folder}, "")
 	if err != nil {
+		drop()
 		return m, err
 	}
 	m.RepoID = repo.ID
@@ -258,7 +280,7 @@ func (p *Pool) addMember(ctx context.Context, teamID string, c protocol.Formatio
 		return nil
 	}); err != nil {
 		_ = p.hub.Kill(context.Background(), m.SessionID)
-		_ = removeWorktree(repo.Path, m.Worktree, m.Branch, true)
+		drop()
 		return m, err
 	}
 	return m, nil

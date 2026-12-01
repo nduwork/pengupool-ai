@@ -106,6 +106,8 @@ export interface Member {
   coordinator?: boolean;
   state: string;
   parent?: string;
+  /** Its worktree is the folder the owner picked: PenguPool never removes it. */
+  owner_folder?: boolean;
 }
 
 export interface Team {
@@ -144,6 +146,12 @@ export interface FormationChange {
   model?: string;
   /** add, a helper: the member it goes under; empty: the main member. */
   parent?: string;
+  /** add, a builder: the folder the owner picked (an existing linked worktree), or a new worktree the
+   *  owner makes while adding it (branch, new_branch, from). PenguPool never picks one itself. */
+  folder?: string;
+  branch?: string;
+  new_branch?: boolean;
+  from?: string;
 }
 
 export interface Approval {

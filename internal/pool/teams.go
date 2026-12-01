@@ -396,6 +396,11 @@ type decideIn struct {
 	// A member's add request: the agent and model the owner picked while approving it.
 	Harness string `json:"harness,omitempty"`
 	Model   string `json:"model,omitempty"`
+	// A member's request for a builder: the folder the owner picked while approving it.
+	Folder    string `json:"folder,omitempty"`
+	Branch    string `json:"branch,omitempty"`
+	NewBranch bool   `json:"new_branch,omitempty"`
+	From      string `json:"from,omitempty"`
 }
 
 func (p *Pool) approvalDecide(ctx context.Context, c gateway.Caller, raw json.RawMessage) (any, error) {
@@ -428,9 +433,11 @@ func (p *Pool) approvalDecide(ctx context.Context, c gateway.Caller, raw json.Ra
 			return nil, nil
 		}
 		ap := *a
-		if ap.Change != nil && ap.Change.Op == "add" && (in.Harness != "" || in.Model != "") {
+		if ap.Change != nil && ap.Change.Op == "add" {
 			ch := *ap.Change
 			ch.Harness, ch.Model = firstNonEmpty(in.Harness, ch.Harness), firstNonEmpty(in.Model, ch.Model)
+			// The folder is only ever the owner's pick, made here: a requesting agent's own never counts.
+			ch.Folder, ch.Branch, ch.NewBranch, ch.From = in.Folder, in.Branch, in.NewBranch, in.From
 			ap.Change = &ch
 		}
 		res, err := p.applyFormation(ctx, ap)
@@ -607,19 +614,16 @@ func (p *Pool) startMember(ctx context.Context, team *protocol.Team, repo protoc
 			readDirs = append(readDirs, r.Path)
 		}
 	} else if pm.Role != "main" {
+		// A builder works in the folder the owner picked for it (pickedWorktree checked it): PenguPool
+		// makes no worktree for it, and it switches branches there as its work needs.
 		if !repo.Git {
 			return m, invalid("builders need a Git work repository")
 		}
-		m.RepoID = repo.ID
-		m.Worktree = filepath.Join(p.st.Dir(), "worktrees", idTail(team.ID), slug(pm.Name)+"-"+idTail(id))
-		m.Branch = fmt.Sprintf("pengupool/%s/%s-%s", slug(t.Title), slug(pm.Name), idTail(id))
-		if err := os.MkdirAll(filepath.Dir(m.Worktree), 0o755); err != nil {
-			return m, err
+		if pm.Folder == "" {
+			return m, invalid("choose the builder's folder: one of the repository's worktrees, or a new one")
 		}
-		out, err := exec.CommandContext(ctx, "git", "-C", repo.Path, "worktree", "add", "-b", m.Branch, m.Worktree, base).CombinedOutput()
-		if err != nil {
-			return m, fmt.Errorf("git worktree add: %s", strings.TrimSpace(string(out)))
-		}
+		m.RepoID, m.Worktree, m.OwnerFolder = repo.ID, pm.Folder, true
+		m.Branch, m.BaseCommit = gitBranch(pm.Folder), headCommit(pm.Folder)
 		cwd = m.Worktree
 	}
 	_, err := p.spawn(ctx, spawnReq{
@@ -630,12 +634,34 @@ func (p *Pool) startMember(ctx context.Context, team *protocol.Team, repo protoc
 		},
 	})
 	if err != nil {
-		if m.Worktree != "" {
+		if m.Worktree != "" && !m.OwnerFolder {
 			_ = removeWorktree(repo.Path, m.Worktree, m.Branch, true)
 		}
 		return m, err
 	}
 	return m, nil
+}
+
+// pickedWorktree checks the folder the owner picked for a builder: a linked worktree of the repository
+// (never its main checkout, which stays the owner's) where no other session that writes is running, so
+// two writers never share a folder. A helper does not count: it advises and writes only in its temp
+// folder. That is its role, as the host started it (a skill helper), never what an agent says; and it is
+// held by the team context and a logged stray write (logStrayWrite), not by a hook that denies.
+func (p *Pool) pickedWorktree(ctx context.Context, repoPath, folder string) error {
+	ws, _ := p.repoWorktrees(ctx, pathIn{Path: repoPath})
+	i := slices.IndexFunc(ws.([]Worktree), func(w Worktree) bool { return samePath(w.Path, folder) })
+	switch {
+	case i < 0:
+		return invalid("%s is not a worktree of %s", folder, repoPath)
+	case i == 0:
+		return invalid("the main checkout stays yours: pick or make a linked worktree for the builder")
+	}
+	for _, s := range p.st.State().Sessions {
+		if s.State == "running" && s.SkillID == "" && within(s.Cwd, folder) {
+			return conflict("%s is working in %s, and two sessions that write must not share a folder: pick another worktree", s.Name, filepath.Base(folder))
+		}
+	}
+	return nil
 }
 
 type placeIn struct {
@@ -991,6 +1017,9 @@ func (p *Pool) closePreview(_ context.Context, in closeIn) (any, error) {
 	if m.Role != "main" {
 		ok, why := worktreeState(repo.Path, m.Worktree, m.Branch, m.BaseCommit)
 		out["worktree_removable"], out["worktree_state"] = ok, why
+		if m.OwnerFolder { // the folder the owner picked: it stays, whatever is in it
+			out["worktree_removable"], out["worktree_state"], out["worktree_kept"] = false, "the folder you picked for it", true
+		}
 	}
 	d := p.st.State().Domain
 	if sk := findSkill(&d, m.SkillID); sk != nil {
@@ -1031,6 +1060,9 @@ func (p *Pool) closeHelper(ctx context.Context, in closeIn) (any, error) {
 		return nil, conflict("already closed")
 	}
 	removable, why := worktreeState(repo.Path, m.Worktree, m.Branch, m.BaseCommit)
+	if m.OwnerFolder { // the folder the owner picked stays: it is theirs to remove (New session › Existing worktree)
+		removable, why, in.KeepWorktree = false, "the folder you picked for it", true
+	}
 	if !removable && !in.KeepWorktree {
 		return nil, conflict("the worktree has %s: preserve or integrate that work, or choose to keep the worktree, then retry", why)
 	}
@@ -1086,8 +1118,8 @@ func (p *Pool) teamClose(ctx context.Context, in teamCloseIn) (any, error) {
 	if !in.KeepWorktrees {
 		var held []string
 		for _, m := range t.Members {
-			if m.Role == "main" || m.State != "active" {
-				continue
+			if m.Role == "main" || m.State != "active" || m.OwnerFolder {
+				continue // an owner-picked folder is kept, so it never holds the close up
 			}
 			_, _, repo, _ := p.member(t.ID, m.SessionID)
 			if ok, why := worktreeState(repo.Path, m.Worktree, m.Branch, m.BaseCommit); !ok {

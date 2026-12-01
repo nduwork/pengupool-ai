@@ -11,6 +11,7 @@ import (
 	"path/filepath"
 	"slices"
 	"sort"
+	"strconv"
 	"strings"
 	"time"
 
@@ -989,10 +990,10 @@ type checkoutIn struct {
 }
 
 // repoCheckout switches a folder (a repository's checkout or one of its worktrees) to another of its
-// local branches, for the owner only. A team builder's worktree is refused: its branch is part of the
-// team's record. git's own refusal (work that would be lost, a branch checked out in another worktree)
-// is the error, and nothing changes. A subfolder stands for its checkout. The sessions anywhere in that
-// checkout show the new branch at once.
+// local branches, for the owner only. A team builder's folder switches too (a builder stays in its folder
+// and changes branch as its work needs); the team's record follows. git's own refusal (work that would
+// be lost, a branch checked out in another worktree) is the error, and nothing changes. A subfolder
+// stands for its checkout. The sessions anywhere in that checkout show the new branch at once.
 func (p *Pool) repoCheckout(ctx context.Context, in checkoutIn) (any, error) {
 	bs, _ := p.repoBranches(ctx, pathIn{Path: in.Path})
 	if in.Branch == "" || strings.HasPrefix(in.Branch, "-") || !slices.Contains(bs.([]string), in.Branch) {
@@ -1015,13 +1016,6 @@ func (p *Pool) repoCheckout(ctx context.Context, in checkoutIn) (any, error) {
 		return err == nil && realPath(strings.TrimSpace(string(t))) == root
 	}
 	st := p.st.State()
-	for _, t := range st.Domain.Teams {
-		for _, m := range t.Members {
-			if m.Worktree != "" && samePath(m.Worktree, root) {
-				return nil, conflict("%s is %s's worktree on team %s; its branch belongs to the team", m.Worktree, m.Name, t.Name)
-			}
-		}
-	}
 	// Before the switch, while every session's folder still exists (the new branch may not have it).
 	// git runs outside the state lock.
 	here := map[string]bool{}
@@ -1065,6 +1059,14 @@ func (p *Pool) repoCheckout(ctx context.Context, in checkoutIn) (any, error) {
 				st.Sessions[i].Branch = branch
 			}
 		}
+		// A builder switches branches in its own folder as its work needs: the team's record follows.
+		for ti := range st.Domain.Teams {
+			for mi := range st.Domain.Teams[ti].Members {
+				if m := &st.Domain.Teams[ti].Members[mi]; m.Worktree != "" && samePath(m.Worktree, root) {
+					m.Branch = branch
+				}
+			}
+		}
 		return nil
 	})
 	res := map[string]string{"branch": branch}
@@ -1104,6 +1106,267 @@ func (p *Pool) worktreeChangesRPC(_ context.Context, in worktreeRmIn) (any, erro
 	return map[string]any{"changes": append([]string{}, work...)}, nil
 }
 
+type saveIn struct {
+	Repo    string `json:"repo"`
+	Path    string `json:"path"`
+	Message string `json:"message,omitempty"`
+}
+
+// saveView is what Commit, push and remove would do, shown before the owner confirms.
+type saveView struct {
+	Changes  []string `json:"changes"`            // committed: changed and untracked files, never ignored ones
+	Branch   string   `json:"branch"`             // "" when HEAD is detached
+	Remote   string   `json:"remote,omitempty"`   // where it pushes
+	Target   string   `json:"target,omitempty"`   // remote/branch it pushes to: always the local branch's own name
+	Upstream bool     `json:"upstream,omitempty"` // the branch already tracks Target; false: the push sets it
+	Exists   bool     `json:"exists,omitempty"`   // Target is already on the remote (as the remote answered)
+	PushURL  string   `json:"push_url,omitempty"` // where the push really goes, when it is not the remote's fetch URL
+	Ahead    int      `json:"ahead"`              // commits Target lacks (-1: not on the remote yet, or unknown)
+	Refused  string   `json:"refused,omitempty"`  // why it cannot push at all (nothing is pushed or changed)
+	dest     string   // the one URL the push goes to
+}
+
+// worktreeSaveView reads a worktree for Commit, push and remove: its changes, and the one place it would
+// push to, which this alone decides. It pushes only to a branch of the local branch's own name on the
+// remote (the upstream's remote, else origin), never to an upstream of another name (a branch made from
+// origin/main tracks main), and never to the remote's default branch; a detached HEAD has nothing to push.
+func worktreeSaveView(env []string, wt string) (saveView, error) {
+	work, _, err := worktreeChanges(wt)
+	if err != nil {
+		return saveView{}, err
+	}
+	v := saveView{Changes: append([]string{}, work...), Branch: gitBranch(wt), Ahead: -1}
+	if v.Branch == "" || v.Branch == "HEAD" {
+		v.Branch, v.Refused = "", "its HEAD is detached: there is no branch to push"
+		return v, nil
+	}
+	git := func(args ...string) string {
+		out, err := exec.Command("git", append([]string{"-C", wt}, args...)...).Output()
+		if err != nil {
+			return ""
+		}
+		return strings.TrimSpace(string(out))
+	}
+	up := git("rev-parse", "--abbrev-ref", "--symbolic-full-name", "@{u}") // remote/branch, or ""
+	v.Remote = git("config", "branch."+v.Branch+".remote")
+	if v.Remote == "" || v.Remote == "." { // no upstream, or a local one: origin
+		v.Remote = ""
+		if git("remote", "get-url", "origin") != "" {
+			v.Remote = "origin"
+		}
+	}
+	if v.Remote == "" {
+		v.Refused = "the repository has no remote to push " + v.Branch + " to"
+		return v, nil
+	}
+	v.Target = v.Remote + "/" + v.Branch
+	// Where the commit will really go, resolved as git push will (pushurl, pushInsteadOf): that is the
+	// repository asked about its default branch, never the fetch URL when the two differ.
+	var dests []string // one per line: a local path may hold spaces
+	for _, l := range strings.Split(git("remote", "get-url", "--push", "--all", v.Remote), "\n") {
+		if l = strings.TrimSpace(l); l != "" {
+			dests = append(dests, l)
+		}
+	}
+	switch {
+	case len(dests) == 0:
+		v.Refused = "could not tell where a push to " + v.Remote + " goes"
+		return v, nil
+	case len(dests) > 1:
+		v.Refused = v.Remote + " pushes to " + strconv.Itoa(len(dests)) + " places (" + strings.Join(dests, ", ") + "): PenguPool pushes to one repository it has checked, so push this yourself"
+		return v, nil
+	}
+	dest := dests[0]
+	v.dest = dest
+	elsewhere := dest != git("remote", "get-url", v.Remote)
+	if elsewhere {
+		v.PushURL = dest
+	}
+	// The destination's default branch, asked of the destination itself (and whether the branch is there
+	// already); for the fetch URL only, then its fetched HEAD, then main or master, which describe that
+	// repository and not another. When none of these can tell it, nothing is pushed.
+	out, err := remoteGit(env, wt, remoteAskLimit, "ls-remote", "--symref", dest, "HEAD", "refs/heads/"+v.Branch)
+	if err != nil {
+		why := ""
+		for _, l := range strings.Split(strings.TrimSpace(string(out)), "\n") {
+			l = strings.TrimSpace(l)
+			if why == "" && (strings.HasPrefix(l, "fatal:") || strings.HasPrefix(l, "ERROR") || strings.Contains(l, "denied") || strings.Contains(l, "Could not")) {
+				why = l // git's own reason, not its closing advice ("…and the repository exists.")
+			}
+		}
+		if lines := strings.Split(strings.TrimSpace(string(out)), "\n"); why == "" && len(lines) > 0 {
+			why = strings.TrimSpace(lines[len(lines)-1])
+		}
+		v.Refused = "could not reach " + firstNonEmpty(v.PushURL, v.Remote) + " to check its default branch (" + firstNonEmpty(why, err.Error()) + ")"
+		return v, nil
+	}
+	def, there := "", ""
+	for _, line := range strings.Split(string(out), "\n") {
+		f := strings.Fields(line)
+		switch {
+		case len(f) == 3 && f[0] == "ref:" && f[2] == "HEAD":
+			def = strings.TrimPrefix(f[1], "refs/heads/")
+		case len(f) == 2 && f[1] == "refs/heads/"+v.Branch:
+			v.Exists, there = true, f[0]
+		}
+	}
+	if def == "" && !elsewhere {
+		def = strings.TrimPrefix(git("symbolic-ref", "--short", "refs/remotes/"+v.Remote+"/HEAD"), v.Remote+"/")
+	}
+	if def == "" && !elsewhere && (v.Branch == "main" || v.Branch == "master") {
+		def = v.Branch
+	}
+	switch {
+	case def == "":
+		v.Refused = "could not tell the default branch of " + firstNonEmpty(v.PushURL, v.Remote) + ", so nothing is pushed in case it is " + v.Branch
+		return v, nil
+	case v.Branch == def:
+		v.Refused = v.Branch + " is the default branch of " + firstNonEmpty(v.PushURL, v.Remote) + ": PenguPool never pushes there. Switch to a branch of its own first"
+		return v, nil
+	}
+	v.Upstream = up == v.Target
+	// How far ahead of what the destination holds now, not of the cached @{u}: a branch deleted there,
+	// or a pushurl repository without it, still needs the push. Unknown (-1) pushes.
+	if there != "" {
+		if n := git("rev-list", "--count", there+"..HEAD"); n != "" {
+			fmt.Sscanf(n, "%d", &v.Ahead)
+		}
+	}
+	return v, nil
+}
+
+var errNoAnswer = errors.New("no answer within")
+
+// remoteAskLimit bounds asking a remote about its branches, and pushLimit a push. A save asks, pushes,
+// then may ask again whether the push landed: 15+75+15 = 105s, under the client's two-minute request
+// limit with room for the commit, so the sheet shows the host's answer, not a client timeout.
+// Variables for tests.
+var (
+	remoteAskLimit = 15 * time.Second
+	pushLimit      = 75 * time.Second
+)
+
+// remoteGit runs a git command that talks to a remote, bounded: no prompt ever waits for an answer,
+// the transports give up on a stalled connection, and when the time is up git is killed and the wait
+// ends even if a helper it started (git-remote-http, ssh) still holds the output open.
+func remoteGit(env []string, dir string, limit time.Duration, args ...string) ([]byte, error) {
+	ctx, cancel := context.WithTimeout(context.Background(), limit)
+	defer cancel()
+	cmd := exec.CommandContext(ctx, "git", append([]string{"-C", dir}, args...)...)
+	cmd.Env = append(env, "GIT_TERMINAL_PROMPT=0", "GIT_SSH_COMMAND=ssh -oBatchMode=yes -oConnectTimeout=15",
+		"GIT_HTTP_LOW_SPEED_LIMIT=1000", "GIT_HTTP_LOW_SPEED_TIME=15")
+	cmd.WaitDelay = 2 * time.Second
+	out, err := cmd.CombinedOutput()
+	if ctx.Err() != nil {
+		return out, fmt.Errorf("%w %s", errNoAnswer, limit)
+	}
+	return out, err
+}
+
+func (p *Pool) worktreeSavePreview(_ context.Context, in saveIn) (any, error) {
+	v, err := worktreeSaveView(p.env, in.Path)
+	if err != nil {
+		return nil, conflict("git status failed in %s", in.Path)
+	}
+	return v, nil
+}
+
+// worktreeSave is Commit, push and remove: it commits the worktree's changed and untracked files
+// (git add -A never adds ignored ones) with the owner's message, pushes its branch, then removes the
+// worktree; the branch stays, locally and on the remote. Any failure before the remove puts the
+// worktree back exactly as it was (its HEAD and index; the files themselves are never touched) and
+// says why; a remove that fails after a good push keeps the worktree and says so.
+func (p *Pool) worktreeSave(ctx context.Context, in saveIn) (any, error) {
+	// One save at a time per worktree, held here whatever any client's request limit is: a second save,
+	// or a remove, while one runs would race its commit, push and undo.
+	key := realPath(in.Path)
+	if _, busy := p.saving.LoadOrStore(key, true); busy {
+		return nil, conflict("a save is still running in that worktree; wait for it to finish")
+	}
+	defer p.saving.Delete(key)
+	for _, s := range p.st.State().Sessions {
+		if s.State == "running" && within(s.Cwd, in.Path) {
+			return nil, conflict("%s is running in that worktree; close it first", s.Name)
+		}
+	}
+	v, err := worktreeSaveView(p.env, in.Path) // asked again now: the preview may be stale
+	switch {
+	case err != nil:
+		return nil, conflict("git status failed in %s", in.Path)
+	case v.Refused != "":
+		return nil, conflict("%s; nothing was changed", v.Refused)
+	case len(v.Changes) > 0 && strings.TrimSpace(in.Message) == "":
+		return nil, invalid("write a commit message")
+	}
+	git := func(args ...string) (string, error) {
+		cmd := exec.CommandContext(ctx, "git", append([]string{"-C", in.Path}, args...)...)
+		cmd.Env = append(p.env, "GIT_TERMINAL_PROMPT=0", "GIT_SSH_COMMAND=ssh -oBatchMode=yes")
+		out, err := cmd.CombinedOutput()
+		return strings.TrimSpace(string(out)), err
+	}
+	head, _ := git("rev-parse", "HEAD")
+	index, err := git("write-tree") // the index as it is, to put back; refuses unmerged paths
+	if err != nil {
+		return nil, conflict("the worktree has unresolved merge conflicts: resolve them first")
+	}
+	restore := func() {
+		_, _ = git("reset", "-q", "--soft", head)
+		_, _ = git("read-tree", index)
+	}
+	if len(v.Changes) > 0 {
+		// Only the files the owner saw: git-lfs's generated hooks are left out of the list, so out of the
+		// commit. Found before git add, after which they no longer read as untracked.
+		_, generated, _ := worktreeChanges(in.Path)
+		if out, err := git("add", "-A"); err != nil {
+			restore()
+			return nil, conflict("git add: %s; nothing was changed", out)
+		}
+		if len(generated) > 0 {
+			if out, err := git(append([]string{"rm", "-q", "--cached", "--ignore-unmatch", "--"}, generated...)...); err != nil {
+				restore()
+				return nil, conflict("git rm --cached: %s; nothing was changed", out)
+			}
+		}
+		if out, err := git("commit", "-q", "-m", strings.TrimSpace(in.Message)); err != nil {
+			restore()
+			return nil, conflict("git commit: %s; nothing was changed", out)
+		}
+	}
+	if v.Ahead != 0 || len(v.Changes) > 0 {
+		// Only ever to the branch of its own name (Target); -u also points an upstream of another name there.
+		args := []string{"push", "--porcelain", v.Remote, "refs/heads/" + v.Branch + ":refs/heads/" + v.Branch}
+		if !v.Upstream {
+			args = []string{"push", "--porcelain", "-u", v.Remote, "refs/heads/" + v.Branch + ":refs/heads/" + v.Branch}
+		}
+		if out, err := remoteGit(p.env, in.Path, pushLimit, args...); err != nil {
+			// Once a push has started its commit is never undone unless the push certainly did not
+			// happen: the remote is asked what its branch holds now. There: it was pushed. Not there
+			// after git gave up waiting: it may still arrive (a hook holding it), so the commit and the
+			// worktree are kept. Not there after git finished: the remote refused it, so it is undone.
+			sha, _ := git("rev-parse", "HEAD")
+			there, aerr := remoteGit(p.env, in.Path, remoteAskLimit, "ls-remote", v.dest, "refs/heads/"+v.Branch)
+			landed := aerr == nil && strings.HasPrefix(strings.TrimSpace(string(there)), sha)
+			switch {
+			case landed:
+			case errors.Is(err, errNoAnswer) || aerr != nil:
+				return nil, conflict("committed as %s, but the push to %s gave no answer in time and may still arrive, so the commit and the worktree are kept; the worktree stays under New session › Existing worktree, and saving it again pushes or finds the commit there", short(sha), v.Target)
+			default:
+				restore()
+				return nil, conflict("git push to %s: %s; nothing was changed", v.Target, firstNonEmpty(strings.TrimSpace(string(out)), err.Error()))
+			}
+		}
+	}
+	for _, s := range p.st.State().Sessions { // one that started before the save was marked
+		if s.State == "running" && within(s.Cwd, in.Path) {
+			return nil, conflict("pushed %s to %s, but the worktree stays: %s is running in it", v.Branch, v.Target, s.Name)
+		}
+	}
+	if err := removeWorktree(in.Repo, in.Path, "", false); err != nil {
+		return nil, conflict("pushed %s to %s, but the worktree stays: %v", v.Branch, v.Target, err)
+	}
+	return map[string]string{"removed": in.Path, "pushed_to": v.Target}, nil
+}
+
 // worktreeRemove removes a worktree no session runs in. Its branch stays, so its commits are never
 // lost by this; only a detached HEAD whose commits no branch or tag holds is refused. Changed or
 // untracked files refuse it unless force, which the owner sets after seeing them (worktree.changes).
@@ -1112,6 +1375,9 @@ func (p *Pool) worktreeRemove(_ context.Context, in worktreeRmIn) (any, error) {
 		if s.State == "running" && (samePath(s.Cwd, in.Path) || strings.HasPrefix(realPath(s.Cwd), realPath(in.Path)+"/")) {
 			return nil, conflict("%s is running in that worktree", s.Name)
 		}
+	}
+	if _, busy := p.saving.Load(realPath(in.Path)); busy {
+		return nil, conflict("a save is still running in that worktree; wait for it to finish")
 	}
 	removed := map[string]string{"removed": in.Path}
 	if _, err := os.Stat(in.Path); errors.Is(err, os.ErrNotExist) {
