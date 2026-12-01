@@ -879,6 +879,7 @@ type Worktree struct {
 	Path   string `json:"path"`
 	Branch string `json:"branch"`
 	Main   bool   `json:"main"`
+	Ours   bool   `json:"ours,omitempty"` // made in PenguPool's own worktrees folder, not elsewhere
 }
 
 type pathIn struct {
@@ -902,6 +903,7 @@ func (p *Pool) repoWorktrees(ctx context.Context, in pathIn) (any, error) {
 		case line == "":
 			if cur.Path != "" {
 				cur.Main = len(wts) == 0
+				cur.Ours = within(cur.Path, filepath.Join(p.st.Dir(), "worktrees"))
 				wts = append(wts, cur)
 				cur = Worktree{}
 			}

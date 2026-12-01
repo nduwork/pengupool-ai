@@ -10,10 +10,10 @@ import { cn } from "../lib/utils";
 import type { SessionView } from "../protocol/control";
 
 // Worktrees, read with `git worktree list` (repo.worktrees), so worktrees made here, by an agent, in
-// another tool or by hand all show up. A session's card is one folder, and a card switches its own
-// folder's branch.
+// another tool or by hand all show up. A session's card is one folder; worktrees are added and the free
+// ones removed in New session (Existing worktree), and a card switches its own folder's branch.
 
-export type Worktree = { path: string; branch: string; main: boolean };
+export type Worktree = { path: string; branch: string; main: boolean; ours?: boolean };
 
 /** Branch → who has it checked out: the session in that worktree, else the folder's name. */
 export function branchesInUse(ws: Worktree[], sessions: { cwd: string; name: string }[]): Map<string, string> {
@@ -59,6 +59,98 @@ export function MidTrunc({ text, className }: { text: string; className?: string
       <span className="min-w-[2ch] truncate">{parts[0]}</span>
       <span className="shrink-0">{parts[1]}</span>
     </span>
+  );
+}
+
+/** The worktrees no running session is in (at its root or in a subfolder). */
+export function freeOf(ws: Worktree[], sessions: { cwd: string; state: string }[]): Worktree[] {
+  return ws.filter((w) => !sessions.some((x) => x.state === "running" && inCheckout(w.path, x.cwd)));
+}
+
+/** Remove a worktree no session is in: at once when nothing would be lost, else the Discard sheet,
+ *  which lists what would be. back reopens the view the sheet replaced (Cancel, or after a remove). */
+export function removeWorktree(app: ReturnType<typeof useApp>, repo: string, w: Worktree, onChange: () => void, back?: () => void): void {
+  const tail = w.path.split("/").filter(Boolean).pop() ?? w.path;
+  void app.call<{ changes: string[] }>("worktree.changes", { repo, path: w.path }).then((r) => {
+    if (r === undefined) return;
+    if (r.changes.length > 0) {
+      app.showDialog(<DiscardWorktreeSheet repo={repo} path={w.path} branch={w.branch} changes={r.changes} onDone={onChange} back={back} />);
+      return;
+    }
+    void app.call("worktree.remove", { repo, path: w.path }).then((x) => {
+      if (x !== undefined) toast.success(`Worktree ${tail} removed`); // a refusal is the host's error toast
+      onChange();
+    });
+  });
+}
+
+/** Removing a worktree with changed or untracked files: lists them, and Discard and remove deletes
+ *  them with the folder. The branch and its commits stay. */
+const SHOWN_MAX = 200;
+export function DiscardWorktreeSheet({ repo, path, branch, changes: first, onDone, back }: { repo: string; path: string; branch: string; changes: string[]; onDone: () => void; back?: () => void }): ReactElement {
+  const app = useApp();
+  const close = (): void => (back !== undefined ? back() : app.showDialog(null));
+  const [busy, setBusy] = useState(false);
+  const [changes, setChanges] = useState(first);
+  const tail = path.split("/").filter(Boolean).pop() ?? path;
+  const n = changes.length;
+  const more = n - Math.min(n, SHOWN_MAX);
+  const discard = async (): Promise<void> => {
+    setBusy(true);
+    try {
+      await app.conn.request("worktree.remove", { repo, path, force: true });
+      toast.success(`Worktree ${tail} removed`);
+      onDone();
+      close();
+    } catch (e) {
+      // The host's words, without the transport's "conflict: " in front.
+      const why = (e instanceof Error ? e.message : String(e)).replace(/^\w+: /, "");
+      toast.error(`Couldn't remove ${tail}: ${why}`);
+      onDone();
+      // The folder may have changed meanwhile: show what a retry would discard.
+      void app.call<{ changes: string[] }>("worktree.changes", { repo, path }).then((r) => {
+        if (r !== undefined) setChanges(r.changes);
+      });
+    } finally {
+      setBusy(false);
+    }
+  };
+  return (
+    <Sheet
+      title={`Discard changes in ${tail}?`}
+      description={<span className="font-mono [overflow-wrap:anywhere]">{path}</span>}
+      onClose={close}
+      footer={
+        <>
+          <Button variant="ghost" onClick={close}>
+            Cancel
+          </Button>
+          <Button variant="danger" disabled={busy} onClick={() => void discard()}>
+            {busy ? "Removing…" : "Discard and remove"}
+          </Button>
+        </>
+      }
+    >
+      <p className="mb-3 text-label text-muted-foreground">
+        {n === 0
+          ? "No changed or untracked files are left. "
+          : `${n === 1 ? "This file is" : `These ${n.toLocaleString()} files are`} changed or untracked, in no commit: removing the worktree deletes ${n === 1 ? "it" : "them"} for good. `}
+        Ignored files there (such as .env or build output) go too.{" "}
+        {branch !== "" ? (
+          <>
+            Branch <span className="font-mono">{branch}</span> and its commits are kept.
+          </>
+        ) : (
+          "Its commits are kept."
+        )}
+      </p>
+      <ul className="grid max-h-60 grid-cols-1 gap-1 overflow-y-auto rounded-md border border-border p-2 font-mono text-caption [overflow-wrap:anywhere]" aria-label="Files that will be deleted">
+        {changes.slice(0, SHOWN_MAX).map((f) => (
+          <li key={f}>{f}</li>
+        ))}
+        {more > 0 ? <li className="font-sans text-muted-foreground">and {more.toLocaleString()} more</li> : null}
+      </ul>
+    </Sheet>
   );
 }
 

@@ -3,6 +3,7 @@ import { toast } from "sonner";
 
 import { ago, useApp } from "../../app/ctx";
 import { Button } from "../../components/ui/button";
+import { ConfirmButton } from "../../components/ui/confirm";
 import { Input, Label, Switch } from "../../components/ui/controls";
 import { Sheet } from "../../components/ui/dialog";
 import type { Team } from "../../protocol/domain";
@@ -87,7 +88,6 @@ export function CloseTeamSheet({ team }: { team: Team }): ReactElement {
 export function ClosedTeamsSheet(): ReactElement {
   const app = useApp();
   const [busy, setBusy] = useState("");
-  const [armed, setArmed] = useState(""); // the first click asks, the second deletes
   const closed = app.domain.teams.filter((t) => t.state !== "active");
   return (
     <Sheet
@@ -101,20 +101,19 @@ export function ClosedTeamsSheet(): ReactElement {
           <li key={t.id} className="flex items-center gap-3">
             <span className="min-w-0 flex-1 truncate font-medium">{t.name}</span>
             <span className="text-caption text-faint">started {ago(t.created_at)}</span>
-            <Button
-              size="sm"
-              variant="ghost"
-              className="text-danger"
-              disabled={busy !== ""}
-              onClick={async () => {
-                if (armed !== t.id) return setArmed(t.id);
+            <ConfirmButton
+              idle="Delete"
+              idleLabel={`Delete ${t.name}…`}
+              armed="Delete for good"
+              busy="Deleting…"
+              disabled={busy !== "" && busy !== t.id}
+              idleClassName="inline-flex h-7 items-center rounded-md px-2.5 text-label font-medium text-danger hover:bg-hover disabled:opacity-50"
+              onConfirm={async () => {
                 setBusy(t.id);
                 await app.call("team.delete", { team_id: t.id });
                 setBusy("");
               }}
-            >
-              {busy === t.id ? "Deleting…" : armed === t.id ? "Delete for good" : "Delete"}
-            </Button>
+            />
           </li>
         ))}
       </ul>

@@ -2,6 +2,7 @@ package pool
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"os"
 	"os/exec"
@@ -253,5 +254,59 @@ func TestLFSHookIsMatchedWhole(t *testing.T) {
 		if got := lfsHook(f); got != c.want {
 			t.Errorf("%s: generated %v, want %v", name, got, c.want)
 		}
+	}
+}
+
+// A card stays in the folder it started in. The agent may make another worktree and work there,
+// or switch branches in its own folder; at the end of its turn the card still shows its own folder,
+// with that folder's branch. A relaunch starts it in the same folder again.
+func TestACardsFolderIsFixed(t *testing.T) {
+	p := testPool(t)
+	repo := t.TempDir()
+	gitIn(t, repo, "init", "-q", "-b", "main")
+	gitIn(t, repo, "commit", "-q", "--allow-empty", "-m", "base")
+	wt := launchWorktree(t, p, repo, "pengupool/web")
+	id := "card00000001"
+	_ = p.update(func(st *store.State) error {
+		st.Sessions = append(st.Sessions, store.Session{ID: id, Name: "web", Harness: "claude", Cwd: wt, State: "running", Branch: "pengupool/web"})
+		return nil
+	})
+	// The agent makes a worktree of its own and moves there (EnterWorktree, or git worktree add and cd).
+	elsewhere := filepath.Join(t.TempDir(), "agent-wt")
+	gitIn(t, repo, "worktree", "add", "-q", "-b", "worktree-agent", elsewhere)
+	gitIn(t, wt, "switch", "-q", "-c", "pengupool/web-2") // and switches its own folder's branch
+	pl, _ := json.Marshal(map[string]any{"cwd": elsewhere})
+	if _, err := p.hookEvent(context.Background(), hookIn{SessionID: id, Harness: "claude", Event: "Stop", Payload: pl}); err != nil {
+		t.Fatal(err)
+	}
+	s, _ := p.session(id)
+	if s.Cwd != wt {
+		t.Fatalf("the card moved to %s", s.Cwd)
+	}
+	if s.Branch != "pengupool/web-2" {
+		t.Fatalf("the card shows %q, not its own folder's branch", s.Branch)
+	}
+	var started string
+	p.testSpawn = func(r spawnReq) (store.Session, error) {
+		started = r.Cwd
+		return store.Session{ID: r.ID, Cwd: r.Cwd}, nil
+	}
+	if _, err := p.relaunch(context.Background(), s, ""); err != nil {
+		t.Fatal(err)
+	}
+	if started != wt {
+		t.Fatalf("relaunched in %s", started)
+	}
+	// repo.worktrees says which worktrees PenguPool made, for New session's Existing worktree list.
+	r, err := call(t, p, true, "repo.worktrees", map[string]string{"path": repo})
+	if err != nil {
+		t.Fatal(err)
+	}
+	made := map[string]bool{}
+	for _, w := range r.([]Worktree) {
+		made[filepath.Base(w.Path)] = w.Ours
+	}
+	if !made[filepath.Base(wt)] || made["agent-wt"] {
+		t.Fatalf("made in PenguPool: %v", made)
 	}
 }

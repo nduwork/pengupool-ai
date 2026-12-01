@@ -299,7 +299,7 @@ export function CloseSheet({ s }: { s: SessionView }): ReactElement {
       description={
         helper !== undefined
           ? "Stops the member and takes it off its team. Its worktree is removed when nothing would be lost, otherwise it stays on disk."
-          : "Stops the agent and removes the session from the map. Its transcript stays, so you can add it back later."
+          : "Stops the agent and removes the session from the map. Its transcript stays, so you can add it back later. Its folder stays on disk; a worktree with no session can be removed in New session › Existing worktree."
       }
       onClose={close}
       footer={

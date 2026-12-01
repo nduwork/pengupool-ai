@@ -25,6 +25,11 @@ export function Sheet({
       <RDialog.Portal>
         <RDialog.Overlay className="fixed inset-0 z-40 bg-black/50 backdrop-blur-[1px]" />
         <RDialog.Content
+          // An armed ConfirmButton keeps Escape: it disarms instead of closing the sheet. Radix hears
+          // Escape on the document before React, so the check is here, not on the button.
+          onEscapeKeyDown={(e) => {
+            if (e.target instanceof Element && e.target.closest("[data-armed]") !== null) e.preventDefault();
+          }}
           className={cn(
             "fixed left-1/2 top-[12vh] z-50 flex max-h-[76vh] w-[min(560px,94vw)] -translate-x-1/2 flex-col rounded-xl border border-border bg-panel shadow-2xl",
             wide === true && "w-[min(880px,96vw)]",
