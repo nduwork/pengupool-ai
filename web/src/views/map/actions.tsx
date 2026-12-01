@@ -1,4 +1,4 @@
-import { ArrowUpToLine, ChevronDown, ChevronRight, Copy, Eraser, ExternalLink, FolderOpen, FoldVertical, History, IdCard, Pencil, Plus, RotateCcw, SquareTerminal, Users, X } from "lucide-react";
+import { ArrowUpToLine, ChevronDown, ChevronRight, Copy, Eraser, ExternalLink, FolderOpen, FoldVertical, GitBranch, History, IdCard, Pencil, Plus, RotateCcw, SquareTerminal, Users, X } from "lucide-react";
 import { ContextMenu } from "radix-ui";
 import { useEffect, useState, type ReactElement, type ReactNode } from "react";
 import { toast } from "sonner";
@@ -12,6 +12,7 @@ import type { SessionView } from "../../protocol/control";
 import type { Team } from "../../protocol/domain";
 import { cn } from "../../lib/utils";
 import { NewSessionDialog } from "../NewSession";
+import { SwitchBranchSheet } from "../worktrees";
 import { busyNow, followInSettings } from "../restartAll";
 
 // The session actions v1 offered on a card's right-click menu, and the background menu.
@@ -107,6 +108,9 @@ export function SessionMenu({ s, folded, canFold, onFold }: { s: SessionView; fo
         Add previous session as child…
       </Item>
       <Sep />
+      <Item icon={<GitBranch />} disabled={s.branch === undefined || s.branch === ""} onSelect={() => show(<SwitchBranchSheet path={s.cwd} session={s} />)}>
+        Switch branch…
+      </Item>
       <Item icon={<FolderOpen />} onSelect={() => localDesktop?.revealPath(s.cwd)} disabled={localDesktop === undefined}>
         Reveal session folder
       </Item>

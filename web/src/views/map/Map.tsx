@@ -1,4 +1,4 @@
-import { Archive, BookOpen, FoldVertical, History, UnfoldVertical, Layers, ListTree, Minus, Pencil, Plus, RefreshCw, Rocket, RotateCw, Scan, Settings2, Unplug, Users, X } from "lucide-react";
+import { Archive, BookOpen, FolderGit2, FoldVertical, History, UnfoldVertical, Layers, ListTree, Minus, Pencil, Plus, RefreshCw, Rocket, RotateCw, Scan, Settings2, Unplug, Users, X } from "lucide-react";
 import { ContextMenu } from "radix-ui";
 import { toast } from "sonner";
 import { useEffect, useMemo, useState, type ReactElement } from "react";
@@ -15,6 +15,7 @@ import { ProposalSheet } from "../Approvals";
 import { FormationSheet, leadOf, roleOf } from "../Formation";
 import { SessionHover, UnreadDot } from "./SessionBits";
 import { NewSessionDialog } from "../NewSession";
+import { MidTrunc, SwitchBranchSheet, branchLabel } from "../worktrees";
 import { PATH_MIME, UNSAFE_NOTICE, typePath } from "../explorerPaths";
 import { Item, MenuContent, PreviousSheet, RenameSheet, SessionMenu, Sep } from "./actions";
 import { olderThan, type RecordedMessage } from "./olderMessages";
@@ -287,22 +288,50 @@ export function TeamMap(): ReactElement {
               <UnreadDot id={s.id} />
             </span>
             <span className="line-clamp-2 pr-8 text-[12px] font-semibold text-foreground [overflow-wrap:anywhere]">{s.name}</span>
-            <span className={cn("truncate text-muted-foreground", mine.length > 1 ? "pr-[4.5rem]" : mine.length > 0 && "pr-10")} title={harnessLabel(s.harness)}>
-              {harnessLabel(s.harness)}
-              {s.hooks_missing === true ? (
-                <span className="ml-1 inline-flex items-center gap-0.5 align-bottom text-foreground">
-                  <Unplug className="size-2.5 shrink-0" aria-hidden />
-                  no hooks
-                </span>
+            {/* One line, kept inside the card: a branch gives way first, in its middle (its end tells
+                branches apart), then the agent and context; then the repository or skill name. */}
+            <span className={cn("flex min-w-0 items-baseline overflow-hidden whitespace-nowrap text-muted-foreground", mine.length > 1 ? "pr-[4.5rem]" : mine.length > 0 && "pr-10")} title={[harnessLabel(s.harness), repoName, branchLabel(s.branch)].filter((x) => x !== "").join(" · ")}>
+              {/* Gives way before the branch does (shrink 3 vs 1): the branch tells cards apart, and the
+                  agent is in the title and the hover card too. */}
+              <span className="min-w-[3ch] truncate [flex-shrink:3]">
+                {harnessLabel(s.harness)}
+                {s.hooks_missing === true ? (
+                  <span className="ml-1 inline-flex items-center gap-0.5 align-bottom text-foreground">
+                    <Unplug className="size-2.5 shrink-0" aria-hidden />
+                    no hooks
+                  </span>
+                ) : null}
+                {s.context_pct !== undefined ? (
+                  <>
+                    {" · "}
+                    <span className={ctxClass(s.context_pct)}>{s.context_pct}%</span>
+                  </>
+                ) : null}
+              </span>
+              {(s.branch !== undefined && s.branch !== "") || repoName !== "" ? <span className="shrink-0">&nbsp;·&nbsp;</span> : null}
+              {/* The branch in place of the repository's name, which the hover card and the title still give. */}
+              {s.branch !== undefined && s.branch !== "" ? (
+                // The card's folder and its branch: pressing it switches the branch of this card's own
+                // folder, never another folder (a card stays where it started).
+                <button
+                  type="button"
+                  draggable={false}
+                  aria-label={`Switch the branch of ${s.name}, on ${branchLabel(s.branch)}`}
+                  title={`${s.cwd}: switch branch`}
+                  onKeyDown={(e) => (e.key === "Enter" || e.key === " ") && e.stopPropagation()} // Enter/Space press this button, not the card; other keys (shortcuts) go on
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    app.showDialog(<SwitchBranchSheet path={s.cwd} session={s} />);
+                  }}
+                  className="-my-0.5 inline-flex min-h-5 min-w-0 items-center gap-0.5 rounded border border-transparent px-1 font-mono hover:border-border hover:bg-hover hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
+                >
+                  <FolderGit2 className="size-3 shrink-0" aria-hidden />
+                  <MidTrunc text={branchLabel(s.branch)} />
+                </button>
+              ) : repoName !== "" ? (
+                <span className="min-w-0 truncate">{repoName}</span>
               ) : null}
-              {s.context_pct !== undefined ? (
-                <>
-                  {" · "}
-                  <span className={ctxClass(s.context_pct)}>{s.context_pct}%</span>
-                </>
-              ) : null}
-              {repoName !== "" ? ` · ${repoName}` : ""}
-              {member !== undefined && member.role !== "main" && member.skill_id !== undefined ? ` · ${skillName(domain, member.skill_id)}` : ""}
+              {member !== undefined && member.role !== "main" && member.skill_id !== undefined ? <span className="min-w-0 truncate">&nbsp;·&nbsp;{skillName(domain, member.skill_id)}</span> : null}
             </span>
             {roomy && chains[s.id] !== undefined ? <StepLine chain={chains[s.id]} /> : null}
             {opts.hasKids || isFolded ? (

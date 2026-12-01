@@ -1,0 +1,184 @@
+import { Check } from "lucide-react";
+import { useEffect, useRef, useState, type ReactElement } from "react";
+import { toast } from "sonner";
+
+import { useApp } from "../app/ctx";
+import { Button } from "../components/ui/button";
+import { Input } from "../components/ui/controls";
+import { Sheet } from "../components/ui/dialog";
+import { cn } from "../lib/utils";
+import type { SessionView } from "../protocol/control";
+
+// Worktrees, read with `git worktree list` (repo.worktrees), so worktrees made here, by an agent, in
+// another tool or by hand all show up. A session's card is one folder, and a card switches its own
+// folder's branch.
+
+export type Worktree = { path: string; branch: string; main: boolean };
+
+/** Branch → who has it checked out: the session in that worktree, else the folder's name. */
+export function branchesInUse(ws: Worktree[], sessions: { cwd: string; name: string }[]): Map<string, string> {
+  return new Map(ws.filter((w) => w.branch !== "").map((w) => [w.branch, sessions.find((s) => s.cwd === w.path)?.name ?? (w.path.split("/").pop() ?? w.path)]));
+}
+
+/** The worktree a folder is in (the longest worktree path at or above it), or the folder itself. */
+export function checkoutOf(path: string, ws: Worktree[]): string {
+  const holds = ws.filter((w) => path === w.path || path.startsWith(w.path + "/"));
+  return holds.sort((a, b) => b.path.length - a.path.length)[0]?.path ?? path;
+}
+
+/** In a checkout: at its root or below (a nested repository counts too; the warning errs on the safe side). */
+export function inCheckout(root: string, dir: string): boolean {
+  return dir === root || dir.startsWith(root + "/");
+}
+
+/** A session's branch as shown: git's "HEAD" for a detached checkout reads "detached", as on worktree rows. */
+export function branchLabel(b: string | undefined): string {
+  return b === undefined || b === "" ? "" : b === "HEAD" ? "detached" : b;
+}
+
+/** Where MidTrunc splits a name: not at all when it is short (one span, so "main" never reads
+ * "ma in"), else into a start that gives way and its last 10 characters. */
+export function midSplit(text: string): [string, string] | null {
+  return text.length <= 14 ? null : [text.slice(0, text.length - 10), text.slice(text.length - 10)];
+}
+
+/** A branch in a row that shrinks: the start gives way (ellipsis) while its last characters stay, at
+ * any width. The full name is the title. */
+export function MidTrunc({ text, className }: { text: string; className?: string }): ReactElement {
+  const parts = midSplit(text);
+  if (parts === null) {
+    return (
+      <span className={cn("min-w-0 truncate", className)} title={text}>
+        {text}
+      </span>
+    );
+  }
+  return (
+    // overflow-hidden: in a very narrow row the end is clipped rather than pushing the row wider.
+    <span className={cn("inline-flex min-w-0 justify-end overflow-hidden", className)} title={text}>
+      <span className="min-w-[2ch] truncate">{parts[0]}</span>
+      <span className="shrink-0">{parts[1]}</span>
+    </span>
+  );
+}
+
+/** Switch a folder (a session's, or a worktree's) to another local branch: a filterable list from
+ * repo.branches, the current one ticked, one checked out in another worktree dimmed with who has it.
+ * A session there mid-turn needs a second click. git's refusal comes back as an error toast. */
+export function SwitchBranchSheet({ path, session, onDone }: { path: string; session?: SessionView; onDone?: () => void }): ReactElement {
+  const app = useApp();
+  const close = (): void => app.showDialog(null);
+  const [branches, setBranches] = useState<string[] | null>(null);
+  const [inUse, setInUse] = useState<Map<string, string>>(new Map());
+  const [current, setCurrent] = useState("");
+  const [root, setRoot] = useState(path); // the checkout git switches, which a subfolder stands for
+  const [filter, setFilter] = useState("");
+  const [pick, setPick] = useState("");
+  const [sure, setSure] = useState(false);
+  const [busy, setBusy] = useState(false);
+  const filterRef = useRef<HTMLInputElement>(null);
+  useEffect(() => {
+    // After the menu that opened the sheet has handed focus back (autoFocus alone loses to it).
+    const t = setTimeout(() => filterRef.current?.focus(), 0);
+    void app.call<string[]>("repo.branches", { path }).then((bs) => setBranches(bs ?? []));
+    void app.call<Worktree[]>("repo.worktrees", { path }).then((ws) => {
+      const top = checkoutOf(path, ws ?? []);
+      setRoot(top);
+      setCurrent(ws?.find((w) => w.path === top)?.branch ?? session?.branch ?? "");
+      setInUse(branchesInUse((ws ?? []).filter((w) => w.path !== top), app.sessions));
+    });
+    return () => clearTimeout(t);
+  }, [path]);
+  // Live, not the snapshot the sheet opened with: a session may start a turn while the owner picks.
+  // Any agent working anywhere in the checkout: git switches the files under all of them.
+  // Waiting on a permission prompt counts: an approved command would then run against other files.
+  const midTurn = app.sessions.filter((x) => x.state === "running" && (x.status === "working" || x.status === "approval") && (x.id === session?.id || inCheckout(root, x.cwd)));
+  const working = midTurn.length > 0;
+  const shown = (branches ?? []).filter((b) => filter === "" || b.toLowerCase().includes(filter.toLowerCase()));
+  const open = shown.filter((b) => b !== current && !inUse.has(b));
+  const name = session?.name ?? (path.split("/").filter(Boolean).pop() ?? path);
+  const go = async (): Promise<void> => {
+    if (working && !sure) {
+      setSure(true);
+      return;
+    }
+    setBusy(true);
+    try {
+      const r = await app.conn.request<{ branch: string; warning?: string }>("repo.checkout", { path, branch: pick });
+      // git switched and a hook of the branch then failed: the switch stands, the hook's words are shown.
+      if (r?.warning !== undefined && r.warning !== "") toast.warning(`Switched ${name} to ${pick}. A git hook then failed: ${r.warning}`);
+      else toast.success(`Switched ${name} to ${pick}`);
+      onDone?.();
+      close();
+    } catch (e) {
+      // git's own words, without the transport's "conflict: git switch: error:" in front.
+      const why = (e instanceof Error ? e.message : String(e)).replace(/^\w+: /, "").replace(/^git switch: /, "").replace(/^(error|fatal): /, "");
+      toast.error(`Couldn't switch to ${pick}: ${why}`);
+    } finally {
+      setBusy(false);
+    }
+  };
+  return (
+    <Sheet
+      title={`Switch branch of ${name}`}
+      description={<span className="font-mono [overflow-wrap:anywhere]">{session?.cwd ?? path}</span>}
+      onClose={close}
+      footer={
+        <>
+          <Button variant="ghost" onClick={close}>
+            Cancel
+          </Button>
+          <Button variant="default" disabled={busy || pick === "" || pick === current} onClick={() => void go()}>
+            {busy ? "Switching…" : working && sure ? "Switch while it works" : "Switch"}
+          </Button>
+        </>
+      }
+    >
+      {working ? <p className="mb-3 rounded-md bg-muted p-2 text-label">{midTurn.map((x) => x.name).join(", ")} {midTurn.length === 1 ? "is" : "are"} mid-turn or waiting on a prompt: switching changes the files under {midTurn.length === 1 ? "it" : "them"}. Switch only if you mean to.</p> : null}
+      <Input
+        ref={filterRef}
+        value={filter}
+        onChange={(e) => setFilter(e.target.value)}
+        onKeyDown={(e) => {
+          // Enter picks the one branch the filter leaves that can be switched to.
+          if (e.key === "Enter" && open.length === 1) {
+            e.preventDefault();
+            setPick(open[0]);
+            setSure(false);
+          }
+        }}
+        placeholder="Filter branches"
+        className="mb-3"
+        autoFocus
+        aria-label="Filter branches"
+      />
+      {branches === null ? <p className="text-label text-faint">Reading branches…</p> : null}
+      {branches !== null && branches.length === 0 ? <p className="text-label text-muted-foreground">This folder has no local branches to switch to (it is outside Git, or a new repository with no commit yet).</p> : null}
+      {branches !== null && branches.length > 0 && shown.length === 0 ? <p className="text-label text-muted-foreground">No branches match.</p> : null}
+      <div className="grid max-h-80 grid-cols-1 gap-px overflow-y-auto" aria-label="Branches">
+        {shown.map((b) => {
+          const by = inUse.get(b);
+          const here = b === current;
+          return (
+            <button
+              key={b}
+              type="button"
+              aria-pressed={pick === b}
+              disabled={by !== undefined || here}
+              onClick={() => {
+                setPick(b);
+                setSure(false);
+              }}
+              className={cn("flex h-7 items-center gap-2 rounded-md px-2 text-left text-label hover:bg-hover disabled:hover:bg-transparent", pick === b && "bg-selected")}
+            >
+              <span className="grid size-4 shrink-0 place-items-center">{here ? <Check className="size-3.5" aria-hidden /> : null}</span>
+              <MidTrunc text={b} className={cn("flex-1 justify-start font-mono", by !== undefined && "opacity-50")} />
+              {here ? <span className="shrink-0 text-micro text-muted-foreground">current</span> : null}
+              {by !== undefined ? <span className="shrink-0 text-micro text-muted-foreground">in use by {by}</span> : null}
+            </button>
+          );
+        })}
+      </div>
+    </Sheet>
+  );
+}

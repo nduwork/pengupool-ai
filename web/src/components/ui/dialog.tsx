@@ -44,7 +44,7 @@ export function Sheet({
             </RDialog.Close>
           </div>
           {children !== null ? <div className="min-h-0 flex-1 overflow-auto px-5 py-4">{children}</div> : null}
-          {footer !== undefined ? <div className="flex justify-end gap-2 border-t border-border px-5 py-3">{footer}</div> : null}
+          {footer !== undefined ? <div className="flex flex-wrap justify-end gap-2 border-t border-border px-5 py-3">{footer}</div> : null}
         </RDialog.Content>
       </RDialog.Portal>
     </RDialog.Root>

@@ -193,6 +193,7 @@ func New(o Options) *Pool {
 	p.expireStaleApprovals()
 	p.dropRetiredProviders()
 	p.refreshAgentPermissions()
+	p.readBranches()
 	if db, err := agentdb.Open(filepath.Join(o.Store.Dir(), "agents.db")); err != nil {
 		logf("agent db: %v", err)
 	} else {
@@ -209,6 +210,30 @@ func New(o Options) *Pool {
 	}
 	p.st.OnChange(p.museChanged) // approvals, asks, team asks and sessions all live in state
 	return p
+}
+
+// readBranches records the branch of each running session that has none (a shell started before
+// shells' branches were read at start), so its card can offer Switch branch without a restart.
+func (p *Pool) readBranches() {
+	found := map[string]string{}
+	for _, s := range p.st.State().Sessions {
+		if s.State == "running" && s.Branch == "" {
+			if b := gitBranch(s.Cwd); b != "" {
+				found[s.ID] = b
+			}
+		}
+	}
+	if len(found) == 0 {
+		return
+	}
+	_ = p.update(func(st *store.State) error {
+		for i := range st.Sessions {
+			if b := found[st.Sessions[i].ID]; b != "" && st.Sessions[i].Branch == "" {
+				st.Sessions[i].Branch = b
+			}
+		}
+		return nil
+	})
 }
 
 // keyHelpers gives every helper registered without a repository key the key of its checkout's
@@ -367,6 +392,7 @@ func (p *Pool) handlers() map[string]handler {
 		"team.rename":           bind(p.teamRename),
 		"repo.worktrees":        bind(p.repoWorktrees),
 		"repo.branches":         bind(p.repoBranches),
+		"repo.checkout":         bind(p.repoCheckout),
 		"repo.pull":             bind(p.repoPull),
 		"worktree.remove":       bind(p.worktreeRemove),
 		"worktree.changes":      bind(p.worktreeChangesRPC),
