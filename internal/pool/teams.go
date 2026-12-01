@@ -9,6 +9,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"regexp"
 	"slices"
 	"sort"
 	"strings"
@@ -878,15 +879,12 @@ func worktreeState(repo, wt, branch, base string) (removable bool, reason string
 	if _, err := os.Stat(wt); errors.Is(err, fs.ErrNotExist) {
 		return true, "already gone"
 	}
-	out, err := exec.Command("git", "-C", wt, "status", "--porcelain", "--untracked-files=all").Output()
+	work, _, err := worktreeChanges(wt)
 	if err != nil {
 		return false, "git status failed"
 	}
-	if strings.TrimSpace(string(out)) != "" {
+	if len(work) > 0 {
 		return false, "uncommitted or untracked changes"
-	}
-	if strings.Contains(string(out), "UU ") {
-		return false, "unmerged paths"
 	}
 	head, _ := exec.Command("git", "-C", wt, "rev-parse", "HEAD").Output()
 	h := strings.TrimSpace(string(head))
@@ -900,10 +898,78 @@ func worktreeState(repo, wt, branch, base string) (removable bool, reason string
 	return false, "commits on " + branch + " are not integrated"
 }
 
-// removeWorktree removes a clean worktree without force. rollback also drops the branch a failed
-// launch just created (safe -d only: it refuses a branch with commits).
+// worktreeChanges lists a worktree's changed and untracked paths (ignored files do not count), apart
+// from hooks git-lfs generated into a hooks folder inside the worktree (core.hooksPath=.githooks):
+// git-lfs writes any of its hooks the checked-out branch does not track while git checks the worktree
+// out, so a worktree nobody touched would otherwise never be clean. Those come back as generated,
+// absolute paths.
+func worktreeChanges(wt string) (work, generated []string, err error) {
+	out, err := exec.Command("git", "-C", wt, "status", "--porcelain", "-z", "--untracked-files=all").Output()
+	if err != nil {
+		return nil, nil, err
+	}
+	hooks, _ := exec.Command("git", "-C", wt, "rev-parse", "--path-format=absolute", "--git-path", "hooks").Output()
+	hookDir := realPath(strings.TrimSpace(string(hooks)))
+	recs := strings.Split(string(out), "\x00")
+	for i := 0; i < len(recs); i++ {
+		r := recs[i]
+		if len(r) < 4 {
+			continue
+		}
+		xy, path := r[:2], r[3:]
+		if xy[0] == 'R' || xy[0] == 'C' {
+			i++ // the next record is the rename's or copy's source
+		}
+		if abs := filepath.Join(wt, path); xy == "??" && hookDir != "" && realPath(filepath.Dir(abs)) == hookDir && lfsHook(abs) {
+			generated = append(generated, abs)
+			continue
+		}
+		work = append(work, path)
+	}
+	return work, generated, nil
+}
+
+// lfsHook reports whether file is one of git-lfs's hooks exactly as git-lfs writes it: a standard LFS
+// hook name, and three lines — the /bin/sh shebang, git-lfs's "not found on your path" guard, and
+// `git lfs <name> "$@"`. A hook someone wrote or edited and has not committed is work, not this.
+func lfsHook(file string) bool {
+	name := filepath.Base(file)
+	if !slices.Contains([]string{"pre-push", "post-checkout", "post-commit", "post-merge"}, name) {
+		return false
+	}
+	if fi, err := os.Lstat(file); err != nil || !fi.Mode().IsRegular() || fi.Size() > 4096 {
+		return false
+	}
+	b, err := os.ReadFile(file)
+	if err != nil {
+		return false
+	}
+	var lines []string
+	for _, l := range strings.Split(string(b), "\n") {
+		if l = strings.TrimSpace(l); l != "" {
+			lines = append(lines, l)
+		}
+	}
+	return len(lines) == 3 && lines[0] == "#!/bin/sh" && lfsGuard.MatchString(lines[1]) &&
+		lines[2] == `git lfs `+name+` "$@"`
+}
+
+// lfsGuard is git-lfs's "not found on your path" line, whole: printf (3.x) or echo (2.x) of one
+// double-quoted message with nothing in it the shell would run or expand, then exactly "; exit 2; }".
+// Anything added to the line makes the hook someone's work.
+var lfsGuard = regexp.MustCompile(`^command -v git-lfs >/dev/null 2>&1 \|\| \{ (?:printf >&2 "\\n%s\\n\\n" |echo >&2 )"(?:[^"$` + "`" + `\\]|\\n)*"; exit 2; \}$`)
+
+// removeWorktree removes a worktree without force, so git refuses one with work in it. When the only
+// untracked files are hooks git-lfs generated, it forces: deleting them first would not do, as git's
+// own status check in a worktree checked out within the last second runs the LFS filter, and git-lfs
+// writes them again. rollback also drops the branch a failed launch just created (safe -d only: it
+// refuses a branch with commits).
 func removeWorktree(repo, wt, branch string, rollback bool) error {
-	if out, err := exec.Command("git", "-C", repo, "worktree", "remove", wt).CombinedOutput(); err != nil {
+	args := []string{"-C", repo, "worktree", "remove", wt}
+	if work, gen, err := worktreeChanges(wt); err == nil && len(work) == 0 && len(gen) > 0 {
+		args = append(args, "--force")
+	}
+	if out, err := exec.Command("git", args...).CombinedOutput(); err != nil {
 		if _, serr := os.Stat(wt); !errors.Is(serr, fs.ErrNotExist) {
 			return fmt.Errorf("git worktree remove: %s", strings.TrimSpace(string(out)))
 		}
@@ -969,7 +1035,7 @@ func (p *Pool) closeHelper(ctx context.Context, in closeIn) (any, error) {
 		return nil, conflict("the worktree has %s: preserve or integrate that work, or choose to keep the worktree, then retry", why)
 	}
 	result := map[string]any{}
-	_ = p.hub.Kill(ctx, m.SessionID)
+	_ = p.killWorker(ctx, m.SessionID)
 	if removable && m.Worktree != "" {
 		if err := removeWorktree(repo.Path, m.Worktree, "", false); err != nil {
 			result["worktree"] = "kept: " + err.Error()
@@ -1008,10 +1074,29 @@ func (p *Pool) teamClose(ctx context.Context, in teamCloseIn) (any, error) {
 	if t == nil || t.State != "active" {
 		return nil, conflict("the team is not active")
 	}
+	// Every helper's worktree is checked before any helper closes, so a close refused for one worktree
+	// leaves the whole team as it was instead of half closed.
+	if !in.KeepWorktrees {
+		var held []string
+		for _, m := range t.Members {
+			if m.Role == "main" || m.State != "active" {
+				continue
+			}
+			_, _, repo, _ := p.member(t.ID, m.SessionID)
+			if ok, why := worktreeState(repo.Path, m.Worktree, m.Branch, m.BaseCommit); !ok {
+				held = append(held, m.Name+" ("+why+")")
+			}
+		}
+		if len(held) > 0 {
+			return nil, conflict("nothing was closed: the worktree of %s holds work; preserve or integrate it, or keep the worktrees, then retry", strings.Join(held, ", "))
+		}
+	}
 	results := map[string]any{}
 	for _, m := range t.Members {
 		if m.Role != "main" && m.State == "active" {
-			r, err := p.closeHelper(ctx, closeIn{TeamID: t.ID, SessionID: m.SessionID, KeepWorktree: in.KeepWorktrees, reason: "team closed", by: "owner"})
+			// KeepWorktree: every worktree passed the check above, so one a builder wrote to since then
+			// is kept rather than refused, which would leave the team half closed.
+			r, err := p.closeHelper(ctx, closeIn{TeamID: t.ID, SessionID: m.SessionID, KeepWorktree: true, reason: "team closed", by: "owner"})
 			if err != nil {
 				return results, fmt.Errorf("%s: %w", m.Name, err)
 			}
