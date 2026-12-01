@@ -410,7 +410,10 @@ export function CloseSheet({ s }: { s: SessionView }): ReactElement {
     );
   }
   return (
+    // Its own key: without it React reuses the plain form's buttons, shown while the worktree is read,
+    // and Keep's autoFocus never fires.
     <Sheet
+      key="wt"
       title={`Close ${s.name}?`}
       description={<span className="font-mono [overflow-wrap:anywhere]">{wt.root}</span>}
       onClose={close}

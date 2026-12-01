@@ -8,6 +8,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -423,5 +424,28 @@ func TestCommitPushAndRemoveFollowsTheRemote(t *testing.T) {
 	files := gitIn(t, spaced, "ls-tree", "-r", "--name-only", "pengupool/save")
 	if !strings.Contains(files, "more.txt") || !strings.Contains(files, "new.txt") || strings.Contains(files, ".githooks") {
 		t.Fatalf("pushed files:\n%s", files)
+	}
+}
+
+// The host's environment is one slice shared by every git call: a call adds its own variables to a
+// copy, never into the slice's spare room, where concurrent previews and saves would overwrite each
+// other's (run with -race).
+func TestSavePreviewsDoNotShareTheHostEnvironment(t *testing.T) {
+	p := testPool(t)
+	repo, _, wt := savedRepo(t, p)
+	p.env = append(make([]string, 0, len(p.env)+8), p.env...) // spare room, as the host's own has
+	var wg sync.WaitGroup
+	for range 8 {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			_, _ = call(t, p, true, "worktree.save_preview", map[string]string{"repo": repo, "path": wt})
+		}()
+	}
+	wg.Wait()
+	for _, kv := range p.env[len(p.env):cap(p.env)] { // the spare room: empty unless a call appended in place
+		if kv != "" {
+			t.Fatalf("a git call wrote %q into the host's environment", kv)
+		}
 	}
 }

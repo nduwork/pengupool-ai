@@ -323,7 +323,8 @@ export function TeamMap(): ReactElement {
                     e.stopPropagation();
                     app.showDialog(<SwitchBranchSheet path={s.cwd} session={s} />);
                   }}
-                  className="-my-0.5 inline-flex min-h-5 min-w-0 items-center gap-0.5 rounded border border-transparent px-1 font-mono hover:border-border hover:bg-hover hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
+                  // A short branch is shown whole: only the agent label gives way for it.
+                  className={cn("-my-0.5 inline-flex min-h-5 min-w-0 items-center gap-0.5 rounded border border-transparent px-1 font-mono hover:border-border hover:bg-hover hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring", branchLabel(s.branch).length <= 14 && "shrink-0")}
                 >
                   <FolderGit2 className="size-3 shrink-0" aria-hidden />
                   <MidTrunc text={branchLabel(s.branch)} />

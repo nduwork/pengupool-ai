@@ -1261,7 +1261,8 @@ func remoteGit(env []string, dir string, limit time.Duration, args ...string) ([
 	ctx, cancel := context.WithTimeout(context.Background(), limit)
 	defer cancel()
 	cmd := exec.CommandContext(ctx, "git", append([]string{"-C", dir}, args...)...)
-	cmd.Env = append(env, "GIT_TERMINAL_PROMPT=0", "GIT_SSH_COMMAND=ssh -oBatchMode=yes -oConnectTimeout=15",
+	// A copy: env is the host's own slice, shared by every call, and append would write into its spare room.
+	cmd.Env = append(slices.Clone(env), "GIT_TERMINAL_PROMPT=0", "GIT_SSH_COMMAND=ssh -oBatchMode=yes -oConnectTimeout=15",
 		"GIT_HTTP_LOW_SPEED_LIMIT=1000", "GIT_HTTP_LOW_SPEED_TIME=15")
 	cmd.WaitDelay = 2 * time.Second
 	out, err := cmd.CombinedOutput()
@@ -1308,7 +1309,7 @@ func (p *Pool) worktreeSave(ctx context.Context, in saveIn) (any, error) {
 	}
 	git := func(args ...string) (string, error) {
 		cmd := exec.CommandContext(ctx, "git", append([]string{"-C", in.Path}, args...)...)
-		cmd.Env = append(p.env, "GIT_TERMINAL_PROMPT=0", "GIT_SSH_COMMAND=ssh -oBatchMode=yes")
+		cmd.Env = append(slices.Clone(p.env), "GIT_TERMINAL_PROMPT=0", "GIT_SSH_COMMAND=ssh -oBatchMode=yes")
 		out, err := cmd.CombinedOutput()
 		return strings.TrimSpace(string(out)), err
 	}
@@ -1385,9 +1386,13 @@ func (p *Pool) worktreeRemove(_ context.Context, in worktreeRmIn) (any, error) {
 			return nil, conflict("%s is running in that worktree", s.Name)
 		}
 	}
-	if _, busy := p.saving.Load(realPath(in.Path)); busy {
+	// The same marker a save takes, taken here too: whichever of a save and a remove comes first holds
+	// the worktree, so neither starts under the other.
+	key := realPath(in.Path)
+	if _, busy := p.saving.LoadOrStore(key, true); busy {
 		return nil, conflict("a save is still running in that worktree; wait for it to finish")
 	}
+	defer p.saving.Delete(key)
 	removed := map[string]string{"removed": in.Path}
 	if _, err := os.Stat(in.Path); errors.Is(err, os.ErrNotExist) {
 		return removed, removeWorktree(in.Repo, in.Path, "", false) // prunes git's record of it
