@@ -108,7 +108,7 @@ export function SessionMenu({ s, folded, canFold, onFold }: { s: SessionView; fo
         Add previous session as child…
       </Item>
       <Sep />
-      <Item icon={<GitBranch />} onSelect={() => show(<SwitchBranchSheet path={s.cwd} session={s} />)}>
+      <Item icon={<GitBranch />} disabled={s.branch === undefined || s.branch === ""} onSelect={() => show(<SwitchBranchSheet path={s.cwd} session={s} />)}>
         Switch branch…
       </Item>
       <Item icon={<FolderOpen />} onSelect={() => localDesktop?.revealPath(s.cwd)} disabled={localDesktop === undefined}>

@@ -1043,11 +1043,18 @@ func (p *Pool) repoCheckout(ctx context.Context, in checkoutIn) (any, error) {
 			}
 		}
 	}
+	// git switch also exits non-zero when it switched and the branch's post-checkout hook then failed
+	// (git-lfs's, with git-lfs not on the host's PATH). Whether the checkout is on the branch now
+	// decides it, not the exit code: a switch that happened is reported as one, with the hook's words.
+	warning := ""
 	if out, err := exec.CommandContext(ctx, "git", "-C", root, "switch", in.Branch).CombinedOutput(); err != nil {
-		for f, b := range aside {
-			_ = os.WriteFile(f, b, 0o755)
+		if gitBranch(root) != in.Branch {
+			for f, b := range aside {
+				_ = os.WriteFile(f, b, 0o755)
+			}
+			return nil, conflict("git switch: %s", strings.TrimSpace(string(out)))
 		}
-		return nil, conflict("git switch: %s", strings.TrimSpace(string(out)))
+		warning = strings.TrimSpace(string(out))
 	}
 	branch := gitBranch(root)
 	_ = p.update(func(st *store.State) error {
@@ -1058,7 +1065,11 @@ func (p *Pool) repoCheckout(ctx context.Context, in checkoutIn) (any, error) {
 		}
 		return nil
 	})
-	return map[string]string{"branch": branch}, nil
+	res := map[string]string{"branch": branch}
+	if warning != "" {
+		res["warning"] = warning
+	}
+	return res, nil
 }
 
 // repoPull fast-forwards a repository; it never merges or rewrites.

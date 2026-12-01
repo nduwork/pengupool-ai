@@ -129,3 +129,33 @@ func TestRepoCheckout(t *testing.T) {
 		t.Fatalf("a turn ending in a missing folder left the branch %q", branch())
 	}
 }
+
+// git switch exits non-zero when it switched and the branch's post-checkout hook then failed. That is
+// a switch: the session shows the new branch and the hook's words come back as a warning, not an error.
+func TestRepoCheckoutThatSwitchedButItsHookFailed(t *testing.T) {
+	p := testPool(t)
+	repo := t.TempDir()
+	gitIn(t, repo, "init", "-q", "-b", "main")
+	gitIn(t, repo, "commit", "-q", "--allow-empty", "-m", "base")
+	gitIn(t, repo, "branch", "feat")
+	hooks := filepath.Join(t.TempDir(), "hooks")
+	_ = os.MkdirAll(hooks, 0o755)
+	_ = os.WriteFile(filepath.Join(hooks, "post-checkout"), []byte("#!/bin/sh\necho 'the hook broke' >&2\nexit 2\n"), 0o755)
+	gitIn(t, repo, "config", "core.hooksPath", hooks)
+	const id = "hookaaaaaaaa"
+	_ = p.update(func(st *store.State) error {
+		st.Sessions = append(st.Sessions, store.Session{ID: id, Name: "web", Harness: "claude", Cwd: repo, State: "running", Branch: "main"})
+		return nil
+	})
+	r, err := call(t, p, true, "repo.checkout", map[string]string{"path": repo, "branch": "feat"})
+	if err != nil {
+		t.Fatalf("a switch that happened was reported as refused: %v", err)
+	}
+	res := r.(map[string]string)
+	if res["branch"] != "feat" || !strings.Contains(res["warning"], "the hook broke") {
+		t.Fatalf("result %v", res)
+	}
+	if s, _ := p.session(id); s.Branch != "feat" || gitBranch(repo) != "feat" {
+		t.Fatalf("session on %s, folder on %s", s.Branch, gitBranch(repo))
+	}
+}
