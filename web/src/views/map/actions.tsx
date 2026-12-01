@@ -410,10 +410,7 @@ export function CloseSheet({ s }: { s: SessionView }): ReactElement {
     );
   }
   return (
-    // Its own key: without it React reuses the plain form's buttons, shown while the worktree is read,
-    // and Keep's autoFocus never fires.
     <Sheet
-      key="wt"
       title={`Close ${s.name}?`}
       description={<span className="font-mono [overflow-wrap:anywhere]">{wt.root}</span>}
       onClose={close}
@@ -423,7 +420,10 @@ export function CloseSheet({ s }: { s: SessionView }): ReactElement {
           <Button variant="ghost" onClick={close}>
             Cancel
           </Button>
-          <Button variant="default" autoFocus disabled={busy !== ""} onClick={() => void act("keep", async () => undefined, `${s.name} closed; worktree ${tail} kept`)}>
+          {/* Its own key: the plain form shown while repo.worktrees loads has a Button in this place, and a
+              reused one never takes autoFocus. A key on the Sheet would rebuild the whole dialog instead,
+              which a screen reader announces twice. */}
+          <Button key="keep" variant="default" autoFocus disabled={busy !== ""} onClick={() => void act("keep", async () => undefined, `${s.name} closed; worktree ${tail} kept`)}>
             {stopped ? "Keep worktree" : "Close, keep worktree"}
           </Button>
           <ConfirmButton
