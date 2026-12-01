@@ -369,6 +369,7 @@ func (p *Pool) handlers() map[string]handler {
 		"repo.branches":         bind(p.repoBranches),
 		"repo.pull":             bind(p.repoPull),
 		"worktree.remove":       bind(p.worktreeRemove),
+		"worktree.changes":      bind(p.worktreeChangesRPC),
 		"history.read":          p.historyRead,
 		"runlog.read":           bind(p.runlogRead),
 		"runlog.delete":         bind(p.runlogDelete),

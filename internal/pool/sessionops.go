@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -992,21 +993,63 @@ func (p *Pool) repoPull(ctx context.Context, in pathIn) (any, error) {
 }
 
 type worktreeRmIn struct {
-	Repo string `json:"repo"`
-	Path string `json:"path"`
+	Repo  string `json:"repo"`
+	Path  string `json:"path"`
+	Force bool   `json:"force,omitempty"` // the owner saw worktree.changes and chose to discard them
 }
 
-// worktreeRemove removes a worktree only when nothing would be lost and no session runs there.
+// worktreeChangesRPC lists what removing a worktree would discard: its changed and untracked files
+// (not hooks git-lfs generated, see worktreeChanges), for the owner to look at before Discard and remove.
+func (p *Pool) worktreeChangesRPC(_ context.Context, in worktreeRmIn) (any, error) {
+	if _, err := os.Stat(in.Path); errors.Is(err, os.ErrNotExist) {
+		return map[string]any{"changes": []string{}}, nil
+	}
+	work, _, err := worktreeChanges(in.Path)
+	if err != nil {
+		return nil, conflict("git status failed in %s", in.Path)
+	}
+	return map[string]any{"changes": append([]string{}, work...)}, nil
+}
+
+// worktreeRemove removes a worktree no session runs in. Its branch stays, so its commits are never
+// lost by this; only a detached HEAD whose commits no branch or tag holds is refused. Changed or
+// untracked files refuse it unless force, which the owner sets after seeing them (worktree.changes).
 func (p *Pool) worktreeRemove(_ context.Context, in worktreeRmIn) (any, error) {
 	for _, s := range p.st.State().Sessions {
 		if s.State == "running" && (samePath(s.Cwd, in.Path) || strings.HasPrefix(realPath(s.Cwd), realPath(in.Path)+"/")) {
 			return nil, conflict("%s is running in that worktree", s.Name)
 		}
 	}
-	main, _ := exec.Command("git", "-C", in.Repo, "rev-parse", "HEAD").Output()
-	ok, why := worktreeState(in.Repo, in.Path, "", strings.TrimSpace(string(main)))
-	if !ok {
-		return nil, conflict("the worktree has %s; integrate or preserve that work first", why)
+	removed := map[string]string{"removed": in.Path}
+	if _, err := os.Stat(in.Path); errors.Is(err, os.ErrNotExist) {
+		return removed, removeWorktree(in.Repo, in.Path, "", false) // prunes git's record of it
 	}
-	return map[string]string{"removed": in.Path}, removeWorktree(in.Repo, in.Path, "", false)
+	if exec.Command("git", "-C", in.Path, "symbolic-ref", "-q", "HEAD").Run() != nil {
+		head, _ := exec.Command("git", "-C", in.Path, "rev-parse", "HEAD").Output()
+		if h := strings.TrimSpace(string(head)); h != "" {
+			held, _ := exec.Command("git", "-C", in.Repo, "for-each-ref", "--count=1", "--contains", h, "refs/heads", "refs/tags").Output()
+			if strings.TrimSpace(string(held)) == "" {
+				return nil, conflict("the worktree's detached HEAD has commits no branch or tag holds; make a branch there first")
+			}
+		}
+	}
+	work, _, err := worktreeChanges(in.Path)
+	if err != nil {
+		return nil, conflict("git status failed in %s", in.Path)
+	}
+	if len(work) > 0 && !in.Force {
+		shown := work[:min(len(work), 5)]
+		more := ""
+		if len(work) > len(shown) {
+			more = fmt.Sprintf(" and %d more", len(work)-len(shown))
+		}
+		return nil, conflict("the worktree has uncommitted or untracked changes (%s%s); commit them, or discard them and remove", strings.Join(shown, ", "), more)
+	}
+	if len(work) > 0 {
+		if out, err := exec.Command("git", "-C", in.Repo, "worktree", "remove", "--force", in.Path).CombinedOutput(); err != nil {
+			return nil, conflict("git worktree remove: %s", strings.TrimSpace(string(out)))
+		}
+		return removed, nil
+	}
+	return removed, removeWorktree(in.Repo, in.Path, "", false)
 }
