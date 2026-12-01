@@ -254,6 +254,11 @@ func (p *Pool) hookEvent(ctx context.Context, in hookIn) (any, error) {
 	case "Stop":
 		// The turn ends before the session goes idle: triage may continue it from here with the
 		// owner's go-ahead (then it stays working, and its queue waits for the next Stop).
+		// The agent may have switched branches during the turn: show the one it is on now. An empty
+		// read (the folder gone, as after a switch to a branch without it) keeps the last one.
+		if b := gitBranch(s.Cwd); b != "" && b != s.Branch {
+			p.setSession(s.ID, func(x *store.Session) { x.Branch = b })
+		}
 		active, _ := pl["stop_hook_active"].(bool)
 		p.nativeArrived(s.ID, "", entered) // a turn with no tool round: what it was sent is in it too
 		out := p.turnEnd(s, firstNonEmpty(str("last_assistant_message"), str("prompt_response")),

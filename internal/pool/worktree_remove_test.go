@@ -8,6 +8,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/nduwork/pengupool-ai/internal/protocol"
 	"github.com/nduwork/pengupool-ai/internal/store"
@@ -145,6 +146,40 @@ func TestAFailedLaunchCleansUpAnLFSWorktree(t *testing.T) {
 	}
 	if b := gitIn(t, repo, "branch", "--list", "pengupool/gone"); b != "" {
 		t.Fatalf("the failed launch left its branch %q", b)
+	}
+}
+
+// Switch branch in a worktree holding git-lfs's stray pre-push, to a branch that tracks pre-push; a
+// switch git refuses puts the hook back.
+func TestSwitchingBranchOverAGeneratedLFSHook(t *testing.T) {
+	p := testPool(t)
+	repo := lfsRepo(t)
+	gitIn(t, repo, "checkout", "-q", "-b", "hooks")
+	if err := os.WriteFile(filepath.Join(repo, ".githooks/pre-push"), []byte("#!/bin/sh\necho tracked\n"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	gitIn(t, repo, "add", "-f", ".githooks/pre-push")
+	gitIn(t, repo, "commit", "-q", "-m", "track pre-push")
+	gitIn(t, repo, "checkout", "-q", "-b", "hooks2") // hooks, and a different sub/a.bin
+	_ = os.WriteFile(filepath.Join(repo, "sub/a.bin"), []byte("other"), 0o644)
+	gitIn(t, repo, "commit", "-q", "-am", "other a.bin")
+	gitIn(t, repo, "checkout", "-q", "main")
+	wt, wt2 := launchWorktree(t, p, repo, "pengupool/web"), launchWorktree(t, p, repo, "pengupool/two")
+	// Not within the second git checked them out in: git would run the LFS filter over the racily clean
+	// files during the switch, and git-lfs would write the hook again. The owner switches later than that.
+	time.Sleep(1100 * time.Millisecond)
+	if _, err := call(t, p, true, "repo.checkout", map[string]string{"path": wt, "branch": "hooks"}); err != nil {
+		t.Fatalf("switch: %v", err)
+	}
+	if b, _ := os.ReadFile(filepath.Join(wt, ".githooks/pre-push")); !strings.Contains(string(b), "echo tracked") {
+		t.Fatalf("pre-push is not the branch's: %q", b)
+	}
+	_ = os.WriteFile(filepath.Join(wt2, "sub/a.bin"), []byte("edited"), 0o644)
+	if _, err := call(t, p, true, "repo.checkout", map[string]string{"path": wt2, "branch": "hooks2"}); err == nil {
+		t.Fatal("switched over an edited file")
+	}
+	if !lfsHook(filepath.Join(wt2, ".githooks/pre-push")) {
+		t.Fatal("a refused switch did not put git-lfs's pre-push back")
 	}
 }
 

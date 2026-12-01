@@ -981,6 +981,86 @@ func (p *Pool) repoBranches(ctx context.Context, in pathIn) (any, error) {
 	return branches, nil
 }
 
+type checkoutIn struct {
+	Path   string `json:"path"`
+	Branch string `json:"branch"`
+}
+
+// repoCheckout switches a folder (a repository's checkout or one of its worktrees) to another of its
+// local branches, for the owner only. A team builder's worktree is refused: its branch is part of the
+// team's record. git's own refusal (work that would be lost, a branch checked out in another worktree)
+// is the error, and nothing changes. A subfolder stands for its checkout. The sessions anywhere in that
+// checkout show the new branch at once.
+func (p *Pool) repoCheckout(ctx context.Context, in checkoutIn) (any, error) {
+	bs, _ := p.repoBranches(ctx, pathIn{Path: in.Path})
+	if in.Branch == "" || strings.HasPrefix(in.Branch, "-") || !slices.Contains(bs.([]string), in.Branch) {
+		return nil, invalid("choose one of the repository's branches")
+	}
+	// git switches the whole checkout a subfolder is in: work on its root.
+	top, err := exec.CommandContext(ctx, "git", "-C", in.Path, "rev-parse", "--show-toplevel").Output()
+	if err != nil {
+		return nil, invalid("%s is not in a Git checkout", in.Path)
+	}
+	root := realPath(strings.TrimSpace(string(top)))
+	// A session in this checkout: under its root and not in a repository nested there (a submodule, a
+	// nested clone or worktree), which keeps its own branch.
+	inRoot := func(dir string) bool {
+		r := realPath(dir)
+		if r != root && !strings.HasPrefix(r, root+string(filepath.Separator)) {
+			return false
+		}
+		t, err := exec.CommandContext(ctx, "git", "-C", dir, "rev-parse", "--show-toplevel").Output()
+		return err == nil && realPath(strings.TrimSpace(string(t))) == root
+	}
+	st := p.st.State()
+	for _, t := range st.Domain.Teams {
+		for _, m := range t.Members {
+			if m.Worktree != "" && samePath(m.Worktree, root) {
+				return nil, conflict("%s is %s's worktree on team %s; its branch belongs to the team", m.Worktree, m.Name, t.Name)
+			}
+		}
+	}
+	// Before the switch, while every session's folder still exists (the new branch may not have it).
+	// git runs outside the state lock.
+	here := map[string]bool{}
+	for _, s := range st.Sessions {
+		if inRoot(s.Cwd) {
+			here[s.ID] = true
+		}
+	}
+	// A hook git-lfs generated into a hooks folder in the checkout is untracked, and git will not switch
+	// to a branch that tracks that file ("would be overwritten"): set it aside, the branch's own copy
+	// replaces it, and put it back if git refuses.
+	aside := map[string][]byte{}
+	if _, gen, err := worktreeChanges(root); err == nil {
+		for _, f := range gen {
+			rel, _ := filepath.Rel(root, f)
+			if exec.CommandContext(ctx, "git", "-C", root, "cat-file", "-e", in.Branch+":"+filepath.ToSlash(rel)).Run() != nil {
+				continue
+			}
+			if b, err := os.ReadFile(f); err == nil && os.Remove(f) == nil {
+				aside[f] = b
+			}
+		}
+	}
+	if out, err := exec.CommandContext(ctx, "git", "-C", root, "switch", in.Branch).CombinedOutput(); err != nil {
+		for f, b := range aside {
+			_ = os.WriteFile(f, b, 0o755)
+		}
+		return nil, conflict("git switch: %s", strings.TrimSpace(string(out)))
+	}
+	branch := gitBranch(root)
+	_ = p.update(func(st *store.State) error {
+		for i := range st.Sessions {
+			if here[st.Sessions[i].ID] {
+				st.Sessions[i].Branch = branch
+			}
+		}
+		return nil
+	})
+	return map[string]string{"branch": branch}, nil
+}
+
 // repoPull fast-forwards a repository; it never merges or rewrites.
 func (p *Pool) repoPull(ctx context.Context, in pathIn) (any, error) {
 	cmd := exec.CommandContext(ctx, "git", "-C", in.Path, "pull", "--ff-only")
