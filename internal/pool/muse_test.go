@@ -592,3 +592,25 @@ func TestMuseRefusedLog(t *testing.T) {
 		t.Fatal("a device read muse.connection")
 	}
 }
+
+// A builder works in a folder the owner picks while approving, and the phone has no folder picker:
+// approving one from the phone is refused with where to do it, and the ask stays pending for the app.
+func TestMuseCannotApproveABuilder(t *testing.T) {
+	p, st := musePool(t)
+	_ = st.Update(func(s *store.State) error {
+		s.Domain.Approvals = append(s.Domain.Approvals, protocol.Approval{
+			ID: "b1", Kind: "formation", TeamID: "team1", SessionID: "leadaaaaaaaa", Version: 1,
+			State: "pending", Detail: "add a builder", CreatedAt: "2026-10-27T10:00:00Z",
+			Change: &protocol.FormationChange{Op: "add", RepoID: "r1"},
+		})
+		return nil
+	})
+	hash := payloadHash("formation\x00b1\x00add a builder")
+	in := map[string]any{"ask_id": "approval:b1", "action": "allow", "payload_hash": hash, "idempotency_key": "kb"}
+	if _, err := p.RPC(context.Background(), museCaller(), "muse.answer", toJSON(t, in)); err == nil || !strings.Contains(err.Error(), "in the PenguPool app") {
+		t.Fatalf("a builder approved from the phone: %v", err)
+	}
+	if a := st.State().Domain.Approvals; a[len(a)-1].State != "pending" {
+		t.Fatalf("the ask changed: %+v", a[len(a)-1])
+	}
+}

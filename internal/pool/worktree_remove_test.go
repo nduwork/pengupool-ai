@@ -341,8 +341,15 @@ func TestRemovingAWorktreeWithOnlyIgnoredFiles(t *testing.T) {
 	if _, err := os.Stat(filepath.Join(wt, ".env")); err != nil {
 		t.Fatalf("the .env went: %v", err)
 	}
-	if _, err := call(t, p, true, "worktree.remove", map[string]any{"repo": repo, "path": wt, "force": true}); err != nil {
-		t.Fatalf("force: %v", err)
+	// The Close sheet tells the owner ignored files go with the folder: "ignored" lets those go, and
+	// still refuses a file that is changed or untracked.
+	_ = os.WriteFile(filepath.Join(wt, "new.txt"), []byte("x"), 0o644)
+	if _, err := call(t, p, true, "worktree.remove", map[string]any{"repo": repo, "path": wt, "ignored": true}); err == nil || !strings.Contains(err.Error(), "new.txt") {
+		t.Fatalf("an untracked file went with ignored: %v", err)
+	}
+	_ = os.Remove(filepath.Join(wt, "new.txt"))
+	if _, err := call(t, p, true, "worktree.remove", map[string]any{"repo": repo, "path": wt, "ignored": true}); err != nil {
+		t.Fatalf("ignored: %v", err)
 	}
 	if _, err := os.Stat(wt); !errors.Is(err, os.ErrNotExist) {
 		t.Fatalf("still there: %v", err)

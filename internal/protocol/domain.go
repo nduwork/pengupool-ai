@@ -115,6 +115,7 @@ type ProposedMember struct {
 	Model       string `json:"model,omitempty"`
 	Harness     string `json:"harness,omitempty"` // empty: the team's default
 	Copy        int    `json:"copy,omitempty"`    // the Member's Copy (placeHelper sets it)
+	Folder      string `json:"folder,omitempty"`  // a builder's folder, as the owner picked it
 }
 
 // Proposal is a versioned team proposal waiting for the launch approval.
@@ -150,6 +151,9 @@ type Member struct {
 	// scratch folder comes from it, never from the name, which the owner may change.
 	Copy  int    `json:"copy,omitempty"`
 	State string `json:"state"` // active | closed
+	// OwnerFolder: its worktree is the folder the owner picked; PenguPool never removes it (a builder
+	// started before owners picked folders has a worktree PenguPool made, removed on close as before).
+	OwnerFolder bool `json:"owner_folder,omitempty"`
 	// Parent is the member this one hangs under on the map (empty: the team's root).
 	Parent string `json:"parent,omitempty"`
 }
@@ -224,6 +228,13 @@ type FormationChange struct {
 	Harness     string `json:"harness,omitempty"`      // add: the agent to run it on; empty: the helper's default
 	Model       string `json:"model,omitempty"`        // add: the model; empty: the agent's default
 	Parent      string `json:"parent,omitempty"`       // add (helper): the member it goes under; empty: the main member
+	// add (builder): the folder the owner picked for it, an existing linked worktree of the repository
+	// (Folder), or a new worktree the owner makes while adding it (Branch, NewBranch, From). PenguPool
+	// never picks or makes a builder's folder by itself, and never uses the main checkout.
+	Folder    string `json:"folder,omitempty"`
+	Branch    string `json:"branch,omitempty"`
+	NewBranch bool   `json:"new_branch,omitempty"`
+	From      string `json:"from,omitempty"`
 }
 
 // TeamMessage is one routed message between members of one team.

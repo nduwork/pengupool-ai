@@ -148,6 +148,16 @@ func (p *Pool) spawn(ctx context.Context, r spawnReq) (store.Session, error) {
 	if st, err := os.Stat(r.Cwd); err != nil || !st.IsDir() {
 		return store.Session{}, invalid("workspace %s is not a directory", r.Cwd)
 	}
+	saving := ""
+	p.saving.Range(func(k, _ any) bool { // a save removes its worktree when it ends: nothing starts there
+		if within(r.Cwd, k.(string)) {
+			saving = k.(string)
+		}
+		return saving == ""
+	})
+	if saving != "" {
+		return store.Session{}, conflict("%s is being committed, pushed and removed; wait for that to finish", filepath.Base(saving))
+	}
 	dec, model, dirs := r.Decorate, r.Model, slices.Clone(r.ReadDirs)
 	r.Decorate = func(s *store.Session) { // kept for a restart or a restore
 		s.LaunchModel, s.LaunchReadDirs, s.Launched = model, dirs, true

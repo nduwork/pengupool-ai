@@ -438,6 +438,11 @@ func (p *Pool) museAnswerApproval(ctx context.Context, c gateway.Caller, id stri
 	if in.Action == "allow" {
 		decision = "approve"
 	}
+	// A builder works in a folder the owner picks while approving, and the phone has no folder picker:
+	// said here, before anything is decided, so the ask stays for the app.
+	if decision == "approve" && a.Kind == "formation" && a.Change != nil && a.Change.Op == "add" && a.Change.SkillID == "" {
+		return nil, invalid("a builder needs a folder: approve this one in the PenguPool app, where you pick its worktree")
+	}
 	raw, _ := json.Marshal(decideIn{ID: a.ID, Decision: decision, Version: a.Version})
 	res, err := p.approvalDecide(ctx, c, raw)
 	p.logf("owner via %s: answer %s %s", c.Device, a.ID, decision)

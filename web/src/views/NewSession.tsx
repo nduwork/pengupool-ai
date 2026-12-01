@@ -1,17 +1,16 @@
-import { FolderCheck, FolderGit2, FolderOpen, GitBranch, Trash2 } from "lucide-react";
+import { FolderCheck, FolderGit2, FolderOpen, GitBranch } from "lucide-react";
 import { useEffect, useId, useRef, useState, type ReactElement } from "react";
 
 import { AGENTS, CLAUDE_OLLAMA, agentOptions, checkFailed, choosePick, harnessLabel, pickReady, launchAgent, parentPick, pickable, useApp, usePersisted, type Found } from "../app/ctx";
 import { localDesktop } from "../app/desktop";
 import { FolderBrowser } from "../components/FolderBrowser";
 import { Button } from "../components/ui/button";
-import { ConfirmButton } from "../components/ui/confirm";
 import { Input, Label, Select } from "../components/ui/controls";
 import { Sheet } from "../components/ui/dialog";
 import { cn } from "../lib/utils";
 import type { SessionView } from "../protocol/control";
 import { GitHubRepoPicker } from "./GitHub";
-import { branchesInUse, checkoutOf, freeOf, removeWorktree, type Worktree } from "./worktrees";
+import { branchesInUse, checkoutOf, FreeWorktrees, type Worktree } from "./worktrees";
 
 // New session: an agent runtime (Claude Code, OMP, pi, Codex or Copilot) in a folder. Four paths: use a
 // local repository or folder as it is, start in a new worktree of a local repository (in PenguPool's own
@@ -55,40 +54,10 @@ export function NewSessionDialog({ onClose, initialPath, parentId, initialKind =
   const [branchList, setBranches] = useState<string[] | null>(null);
   const branches = branchList ?? [];
   const [inUse, setInUse] = useState<Map<string, string>>(new Map());
-  // Existing worktree: the repository's linked worktrees no running session is in. null while loading.
-  // The repository's linked worktrees as git lists them; "not-git": the folder is missing or no Git
-  // repository, said as such rather than "none free". Which are free is worked out at each render from
-  // the sessions as they are now, so one a session starts in meanwhile (here or from another client)
-  // leaves the list, and a pick of it no longer counts.
-  const [linked, setLinked] = useState<Worktree[] | "not-git" | null>(null);
+  // Existing worktree: the folder picked from FreeWorktrees, which drops a pick a session takes meanwhile.
   const [picked, setPicked] = useState("");
-  const [tick, setTick] = useState(0);
-  const [lastPath, setLastPath] = useState(path);
-  useEffect(() => {
-    setLinked(null);
-    // Another repository: its pick goes. A re-read after a remove keeps a pick that is still listed.
-    if (path !== lastPath) {
-      setPicked("");
-      setLastPath(path);
-    }
-    if (kind !== "existing" || path.trim() === "") return;
-    let live = true;
-    void app.conn.request<Worktree[]>("repo.worktrees", { path: path.trim() }).then(
-      (ws) => {
-        if (!live) return;
-        setLinked(ws?.[0]?.main === true ? ws.slice(1) : "not-git");
-      },
-      () => live && setLinked("not-git"),
-    );
-    return () => {
-      live = false;
-    };
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [kind, path, tick]);
-  const free = Array.isArray(linked) ? freeOf(linked, app.sessions) : linked;
-  const freeList = Array.isArray(free) ? free : [];
-  const pick = freeList.some((w) => w.path === picked) ? picked : ""; // a pick a session took meanwhile is no pick
-  const repoOf = (): string => path.trim();
+  useEffect(() => setPicked(""), [path]); // another repository: nothing picked in the last one carries over
+  const pick = picked;
   useEffect(() => {
     // Another repository: nothing picked in the last one carries over.
     setBranch(null);
@@ -370,40 +339,14 @@ export function NewSessionDialog({ onClose, initialPath, parentId, initialKind =
           </>
         ) : null}
         {kind === "existing" ? (
-          <div className="grid grid-cols-1 gap-1">
-            <p className="text-label font-medium">Worktree</p>
-            {free === null && path.trim() !== "" ? <p className="text-label text-faint">Reading worktrees…</p> : null}
-            {free === "not-git" ? <p className="text-label text-muted-foreground">Not a Git repository, or the folder is missing. Choose a local Git repository above.</p> : null}
-            {Array.isArray(free) && free.length === 0 ? <p className="text-label text-muted-foreground">No worktree of this repository is free: each has a session, or there are none. Choose New worktree to add one.</p> : null}
-            <div role="radiogroup" aria-label="Worktrees with no session" className="grid grid-cols-1 gap-px">
-              {freeList.map((w) => {
-                const tail = w.path.split("/").filter(Boolean).pop() ?? w.path;
-                return (
-                  <div key={w.path} className={cn("flex items-start gap-2 rounded-md px-2 py-1.5 text-label hover:bg-hover", pick === w.path && "bg-selected")}>
-                    <button type="button" role="radio" aria-checked={pick === w.path} onClick={() => setPicked(w.path)} className="grid min-w-0 flex-1 grid-cols-1 text-left focus-visible:outline-2 focus-visible:outline-ring">
-                      <span className="flex items-baseline gap-2">
-                        <span className="font-medium [overflow-wrap:anywhere]">{tail}</span>
-                        <span className="font-mono text-caption text-muted-foreground [overflow-wrap:anywhere]">{w.branch !== "" ? w.branch : "detached"}</span>
-                        <span className="ml-auto shrink-0 text-micro text-muted-foreground">{w.ours === true ? "made by PenguPool" : "made elsewhere"}</span>
-                      </span>
-                      <span className="font-mono text-micro text-muted-foreground [overflow-wrap:anywhere]">{w.path}</span>
-                    </button>
-                    <ConfirmButton
-                      idle={<Trash2 className="size-3.5" />}
-                      idleLabel={`Remove worktree ${tail}…`}
-                      armed="Remove"
-                      idleClassName="grid size-7 shrink-0 place-items-center rounded text-muted-foreground hover:text-danger"
-                      onConfirm={() => {
-                        // The Discard sheet takes this dialog's place: reopen it on Existing worktree after.
-                        const reopen = (): void => app.showDialog(<NewSessionDialog onClose={onClose} initialPath={repoOf()} parentId={parentId} initialKind="existing" />);
-                        removeWorktree(app, repoOf(), w, () => setTick((n) => n + 1), reopen);
-                      }}
-                    />
-                  </div>
-                );
-              })}
-            </div>
-          </div>
+          <FreeWorktrees
+            repo={path.trim()}
+            picked={picked}
+            onPick={setPicked}
+            // The Discard sheet takes this dialog's place: reopen it on Existing worktree after.
+            back={() => app.showDialog(<NewSessionDialog onClose={onClose} initialPath={path.trim()} parentId={parentId} initialKind="existing" />)}
+            emptyHint="Choose New worktree to add one."
+          />
         ) : null}
         {kind === "clone" ? (
           <>

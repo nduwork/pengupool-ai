@@ -727,6 +727,8 @@ interface Preview {
   worktree?: string;
   worktree_removable?: boolean;
   worktree_state?: string;
+  /** The folder the owner picked for it: it stays, whatever is in it. */
+  worktree_kept?: boolean;
   skill?: string;
 }
 
@@ -760,7 +762,7 @@ export function CloseHelperSheet({ team, member }: { team: Team; member: Member 
           </Button>
           <Button
             variant="default"
-            disabled={p === null || (p.worktree_removable === false && !keep)}
+            disabled={p === null || (p.worktree_removable === false && p.worktree_kept !== true && !keep)}
             onClick={async () => {
               const r = await app.call("team.close_helper", {
                 team_id: team.id,
@@ -785,10 +787,14 @@ export function CloseHelperSheet({ team, member }: { team: Team; member: Member 
           <div className="rounded-md border border-border p-3">
             <p className="font-mono text-caption">{p.worktree ?? "no worktree"}</p>
             <p className="mt-1 text-muted-foreground">
-              {p.worktree_state}
-              {p.worktree_removable === true ? " — will be removed; its branch is kept." : " — cannot be removed without losing work."}
+              {p.worktree_kept === true
+                ? "The folder you picked for it stays on disk; remove it in New session › Existing worktree."
+                : <>
+                    {p.worktree_state}
+                    {p.worktree_removable === true ? " — will be removed; its branch is kept." : " — cannot be removed without losing work."}
+                  </>}
             </p>
-            {p.worktree_removable === false ? (
+            {p.worktree_removable === false && p.worktree_kept !== true ? (
               <label className="mt-2 flex items-center gap-2">
                 <input type="checkbox" checked={keep} onChange={(e) => setKeep(e.target.checked)} /> Keep the worktree on disk and close the helper anyway
               </label>

@@ -68,13 +68,15 @@ func TestRepoCheckout(t *testing.T) {
 		st.Domain.Teams = append(st.Domain.Teams, protocol.Team{ID: "team3", Name: "build", State: "active", Members: []protocol.Member{{SessionID: "x", Name: "builder", Worktree: wt, Branch: "other", State: "active"}}})
 		return nil
 	})
-	if err := checkout(true, wt, "main"); err == nil || !strings.Contains(err.Error(), "belongs to the team") || gitBranch(wt) != "other" {
-		t.Fatalf("a team builder's worktree: %v, on %s", err, gitBranch(wt))
+	// A builder stays in its folder and switches branch there as its work needs; the team's record follows.
+	memberBranch := func() string { d := p.st.State().Domain; return findTeam(&d, "team3").Members[0].Branch }
+	if err := checkout(true, wt, "main"); err != nil || gitBranch(wt) != "main" || memberBranch() != "main" {
+		t.Fatalf("a team builder's worktree: %v, on %s, recorded %s", err, gitBranch(wt), memberBranch())
 	}
 	sub := filepath.Join(wt, "sub")
 	_ = os.MkdirAll(sub, 0o755)
-	if err := checkout(true, sub, "main"); err == nil || gitBranch(wt) != "other" {
-		t.Fatalf("a subfolder of a team builder's worktree: %v, on %s", err, gitBranch(wt))
+	if err := checkout(true, sub, "other"); err != nil || gitBranch(wt) != "other" || memberBranch() != "other" {
+		t.Fatalf("a subfolder of a team builder's worktree: %v, on %s, recorded %s", err, gitBranch(wt), memberBranch())
 	}
 
 	// A subfolder stands for its checkout, and every session in that checkout shows the switch.

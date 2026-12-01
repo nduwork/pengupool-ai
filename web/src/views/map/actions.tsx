@@ -1,18 +1,19 @@
 import { ArrowUpToLine, ChevronDown, ChevronRight, Copy, Eraser, ExternalLink, FolderOpen, FoldVertical, GitBranch, History, IdCard, Pencil, Plus, RotateCcw, SquareTerminal, Users, X } from "lucide-react";
 import { ContextMenu } from "radix-ui";
-import { useEffect, useState, type ReactElement, type ReactNode } from "react";
+import { useEffect, useRef, useState, type ReactElement, type ReactNode } from "react";
 import { toast } from "sonner";
 
 import { AGENTS, ago, harnessLabel, isAgent, teamOf, useApp } from "../../app/ctx";
 import { localDesktop, onSSHHost } from "../../app/desktop";
 import { Button } from "../../components/ui/button";
+import { ConfirmButton } from "../../components/ui/confirm";
 import { Badge, Input, Label, Textarea } from "../../components/ui/controls";
 import { Sheet } from "../../components/ui/dialog";
 import type { SessionView } from "../../protocol/control";
 import type { Team } from "../../protocol/domain";
 import { cn } from "../../lib/utils";
 import { NewSessionDialog } from "../NewSession";
-import { SwitchBranchSheet } from "../worktrees";
+import { checkoutOf, gitReason, inCheckout, SwitchBranchSheet, type Worktree } from "../worktrees";
 import { busyNow, followInSettings } from "../restartAll";
 
 // The session actions v1 offered on a card's right-click menu, and the background menu.
@@ -288,39 +289,229 @@ export function DeleteRunLogSheet({ s }: { s: SessionView }): ReactElement {
   );
 }
 
+/** What Commit, push and remove would do (worktree.save_preview). */
+interface SaveView {
+  changes: string[];
+  branch: string;
+  remote?: string;
+  target?: string;
+  upstream?: boolean;
+  /** The branch is already on the remote, as the remote answered. */
+  exists?: boolean;
+  /** Where the push really goes, when it is not the remote's own URL (remote.<name>.pushurl). */
+  push_url?: string;
+  ahead: number;
+  /** Why it cannot push at all: a detached HEAD, no remote, the remote's default branch. */
+  refused?: string;
+}
+
+
+const LISTED_MAX = 200;
+
 export function CloseSheet({ s }: { s: SessionView }): ReactElement {
   const app = useApp();
   const close = (): void => app.showDialog(null);
   const team = teamOf(app.domain, s.id);
   const helper = team?.members.find((m) => m.session_id === s.id && m.worktree !== undefined && m.role !== "main");
+  // A session of its own in a linked worktree: closing it asks what becomes of the worktree. Keep it
+  // (the default), commit and push its work then remove it, or remove it without saving.
+  const [wt, setWt] = useState<{ repo: string; root: string } | null>(null);
+  const [view, setView] = useState<SaveView | null>(null);
+  const [message, setMessage] = useState(`${s.name}: work in progress`);
+  const [stopped, setStopped] = useState(false); // closed already, by an earlier try in this sheet (an ended card is still closed: that forgets it)
+  const [busy, setBusy] = useState("");
+  const [failed, setFailed] = useState(""); // the last refusal, said in the sheet
+  // Closed mid-save, the sheet is gone but the save goes on: its outcome then comes as a toast.
+  const open = useRef(true);
+  useEffect(
+    () => () => {
+      open.current = false;
+    },
+    [],
+  );
+  useEffect(() => {
+    if (helper !== undefined) return;
+    void app.conn.request<Worktree[]>("repo.worktrees", { path: s.cwd }).then((ws) => {
+      if (ws?.[0]?.main !== true) return;
+      const root = checkoutOf(s.cwd, ws);
+      if (root === ws[0].path || !ws.some((w) => w.path === root)) return;
+      setWt({ repo: ws[0].path, root });
+      void app.conn.request<SaveView>("worktree.save_preview", { repo: ws[0].path, path: root }).then(setView, () => setView(null));
+    }, () => undefined);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [s.cwd]);
+  const tail = wt?.root.split("/").filter(Boolean).pop() ?? "";
+  const n = view?.changes.length ?? 0;
+  const toPush = view !== null && (n > 0 || view.ahead !== 0);
+  const pushable = view !== null && (view.refused ?? "") === "";
+  const noMessage = n > 0 && message.trim() === "";
+  // Another session that writes works there too: nothing is removed, and this one is not even stopped.
+  const sharing = wt === null ? [] : app.sessions.filter((x) => x.id !== s.id && x.state === "running" && (x.skill_id ?? "") === "" && inCheckout(wt.root, x.cwd));
+  const canSave = pushable && !noMessage && sharing.length === 0;
+  // The session stops first, so nothing writes to the worktree while it is saved or removed; a
+  // failure after that leaves the worktree as it was, and the sheet open to try again or keep it.
+  const stop = async (): Promise<boolean> => {
+    if (stopped) return true;
+    const ok = (await app.call("session.close", { session_id: s.id })) !== undefined;
+    setStopped(ok);
+    return ok;
+  };
+  const act = async (label: string, run: () => Promise<unknown>, done: string): Promise<void> => {
+    setBusy(label);
+    setFailed("");
+    try {
+      if (!(await stop())) return;
+      await run();
+      toast.success(done);
+      if (open.current) close();
+    } catch (e) {
+      // Said in the sheet, short, with git's reason; the worktree is as it was, so the owner can retry or keep
+      // it. But a request that timed out here says nothing about the host, where the save may still run.
+      const why = gitReason(e);
+      setFailed(/timed out/i.test(why) ? "pending" : why);
+      if (!open.current) toast.error(/timed out/i.test(why) ? `${tail}: no answer yet; the save may still be running` : `${tail}: ${why}`);
+      void app.conn.request<SaveView>("worktree.save_preview", { repo: wt?.repo, path: wt?.root }).then(setView, () => undefined);
+    } finally {
+      setBusy("");
+    }
+  };
+  if (wt === null) {
+    return (
+      <Sheet
+        title={`Close ${s.name}?`}
+        description={
+          helper !== undefined
+            ? helper.owner_folder === true
+              ? "Stops the member and takes it off its team. Its folder, which you picked for it, stays on disk; remove it in New session › Existing worktree."
+              : "Stops the member and takes it off its team. Its worktree is removed when nothing would be lost, otherwise it stays on disk."
+            : "Stops the agent and removes the session from the map. Its transcript stays, so you can add it back later."
+        }
+        onClose={close}
+        footer={
+          <>
+            <Button variant="ghost" onClick={close}>
+              Cancel
+            </Button>
+            <Button
+              variant="danger"
+              onClick={async () => {
+                if ((await app.call("session.close", { session_id: s.id })) !== undefined) close();
+              }}
+            >
+              Close session
+            </Button>
+          </>
+        }
+      >
+        <p className="text-label text-muted-foreground">
+          {harnessLabel(s.harness)} · {s.cwd}
+        </p>
+      </Sheet>
+    );
+  }
   return (
+    // Its own key: without it React reuses the plain form's buttons, shown while the worktree is read,
+    // and Keep's autoFocus never fires.
     <Sheet
+      key="wt"
       title={`Close ${s.name}?`}
-      description={
-        helper !== undefined
-          ? "Stops the member and takes it off its team. Its worktree is removed when nothing would be lost, otherwise it stays on disk."
-          : "Stops the agent and removes the session from the map. Its transcript stays, so you can add it back later. Its folder stays on disk; a worktree with no session can be removed in New session › Existing worktree."
-      }
+      description={<span className="font-mono [overflow-wrap:anywhere]">{wt.root}</span>}
       onClose={close}
+      wide
       footer={
         <>
           <Button variant="ghost" onClick={close}>
             Cancel
           </Button>
-          <Button
-            variant="danger"
-            onClick={async () => {
-              if ((await app.call("session.close", { session_id: s.id })) !== undefined) close();
-            }}
-          >
-            Close session
+          <Button variant="default" autoFocus disabled={busy !== ""} onClick={() => void act("keep", async () => undefined, `${s.name} closed; worktree ${tail} kept`)}>
+            {stopped ? "Keep worktree" : "Close, keep worktree"}
           </Button>
+          <ConfirmButton
+            idle="Remove without saving"
+            idleLabel={`Close ${s.name} and remove worktree ${tail} without saving…`}
+            armed="Discard and remove"
+            disabled={busy !== "" || view === null || sharing.length > 0}
+            idleClassName="inline-flex h-8 items-center rounded-md border border-danger/30 px-3 font-medium text-danger hover:bg-danger/10 disabled:opacity-50"
+            onConfirm={() => act("discard", () => app.conn.request("worktree.remove", { repo: wt.repo, path: wt.root, force: true }), `${s.name} closed; worktree ${tail} removed`)}
+          />
+          {pushable ? (
+          <Button
+            disabled={busy !== "" || !canSave}
+            onClick={() =>
+              void act(
+                "save",
+                () => (toPush ? app.conn.request("worktree.save", { repo: wt.repo, path: wt.root, message: message.trim() }) : app.conn.request("worktree.remove", { repo: wt.repo, path: wt.root, ignored: true })), // the sheet says ignored files go with the folder
+                toPush ? `Pushed ${view?.branch} to ${view?.target}; worktree ${tail} removed` : `${s.name} closed; worktree ${tail} removed`,
+              )
+            }
+          >
+            {busy === "save" ? "Saving…" : !toPush ? "Remove worktree" : n > 0 ? "Commit, push and remove" : "Push and remove"}
+          </Button>
+          ) : null}
         </>
       }
     >
-      <p className="text-label text-muted-foreground">
-        {harnessLabel(s.harness)} · {s.cwd}
-      </p>
+      <div className="grid grid-cols-1 gap-3 text-label">
+        <p className="text-muted-foreground">
+          {stopped ? "The session is closed. " : "Stops the agent and removes the session from the map; its transcript stays. "}
+          Its worktree <span className="font-medium text-foreground">{tail}</span>
+          {view !== null && view.branch !== "" ? (
+            <>
+              {" "}
+              on <span className="font-mono">{view.branch}</span>
+            </>
+          ) : null}
+          : keep it, save its work to the branch's remote and remove it, or remove it without saving. The branch stays either way.
+        </p>
+        {view === null ? <p className="text-faint">Reading the worktree…</p> : null}
+        {sharing.length > 0 ? (
+          <p className="rounded-md bg-muted p-2 text-foreground">
+            {sharing.map((x) => x.name).join(", ")} {sharing.length === 1 ? "works" : "work"} in this worktree too, so it can only be kept. Close {sharing.length === 1 ? "that session" : "those sessions"} first to save or remove it.
+          </p>
+        ) : null}
+        {view !== null ? (
+          // Where it would push, before the file list, so the owner reads it before anything else.
+          <p className="text-muted-foreground">
+            {!pushable
+              ? `It cannot be pushed: ${view.refused}. Keep it, or remove it without saving.`
+              : toPush
+                ? <>Pushes <span className="font-mono text-foreground">{view.branch}</span> to <span className="font-mono text-foreground">{view.target}</span>{view.exists === true ? "" : " (a new branch there)"}
+                    {(view.push_url ?? "") !== "" ? <>, at <span className="font-mono text-foreground [overflow-wrap:anywhere]">{view.push_url}</span></> : null}. If the remote refuses the push, nothing changes; if it gives no answer in time, the commit and the worktree are kept.</>
+                : <><span className="font-mono">{view.branch}</span> is already on <span className="font-mono">{view.target}</span>.</>}{" "}
+            Ignored files (such as .env or build output) are never committed, and go with the folder when it is removed.
+          </p>
+        ) : null}
+        {failed === "pending" ? (
+          <p role="alert" className="rounded-md bg-muted p-2 text-foreground">
+            No answer yet: the save may still be running, and only one runs at a time. Once its push has started, its commit is kept whatever happens; check the worktree again in a minute.
+          </p>
+        ) : failed !== "" ? (
+          <p role="alert" className="rounded-md border border-danger/30 bg-danger/10 p-2 text-foreground [overflow-wrap:anywhere]">
+            {/* The host's own words: it says whether anything changed. */}
+            {failed}
+          </p>
+        ) : null}
+        {view !== null && n === 0 ? <p className="text-muted-foreground">No uncommitted changes.</p> : null}
+        {view !== null && n > 0 ? (
+          <>
+            <p className="text-muted-foreground">
+              {n === 1 ? "This file is" : `These ${n.toLocaleString()} files are`} changed or untracked: {pushable ? `Commit, push and remove commits ${n === 1 ? "it" : "them"}; ` : ""}Remove without saving deletes {n === 1 ? "it" : "them"} for good.
+            </p>
+            <ul className="grid max-h-48 grid-cols-1 gap-1 overflow-y-auto rounded-md border border-border p-2 font-mono text-caption [overflow-wrap:anywhere]" aria-label="Changed and untracked files">
+              {view.changes.slice(0, LISTED_MAX).map((f) => (
+                <li key={f}>{f}</li>
+              ))}
+              {n > LISTED_MAX ? <li className="font-sans text-muted-foreground">and {(n - LISTED_MAX).toLocaleString()} more</li> : null}
+            </ul>
+            {pushable ? (
+              <Label hint={noMessage ? "Write a commit message to commit and push." : undefined}>
+                Commit message
+                <Textarea value={message} onChange={(e) => setMessage(e.target.value)} aria-invalid={noMessage} rows={3} />
+              </Label>
+            ) : null}
+          </>
+        ) : null}
+      </div>
     </Sheet>
   );
 }

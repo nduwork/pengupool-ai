@@ -105,7 +105,8 @@ func TestHelperHasNoWorktree(t *testing.T) {
 	}
 }
 
-// A builder (no skill, not main) still works in a worktree of its own.
+// A builder (no skill, not main) works in the folder the owner picked for it, and in no other: PenguPool
+// Agent makes no worktree for it.
 func TestSMEKeepsWorktree(t *testing.T) {
 	st, err := store.Open(t.TempDir())
 	if err != nil {
@@ -120,9 +121,16 @@ func TestSMEKeepsWorktree(t *testing.T) {
 		}
 	}
 	team := protocol.Team{ID: "team1111", Name: "app", Harness: "claude"}
-	m, err := p.startMember(context.Background(), &team, protocol.Repo{ID: "r1", Path: repo, Git: true}, protocol.Task{Title: "t"},
-		protocol.ProposedMember{Name: "sme", Role: "helper"}, headCommit(repo))
-	if err != nil || m.Worktree == "" || m.Branch == "" {
+	r := protocol.Repo{ID: "r1", Path: repo, Git: true}
+	if _, err := p.startMember(context.Background(), &team, r, protocol.Task{Title: "t"}, protocol.ProposedMember{Name: "sme", Role: "helper"}, ""); err == nil {
+		t.Fatal("a builder started with no folder picked for it")
+	}
+	folder := filepath.Join(t.TempDir(), "wt")
+	if out, err := exec.Command("git", "-C", repo, "worktree", "add", "-q", "-b", "picked", folder).CombinedOutput(); err != nil {
+		t.Fatalf("%s", out)
+	}
+	m, err := p.startMember(context.Background(), &team, r, protocol.Task{Title: "t"}, protocol.ProposedMember{Name: "sme", Role: "helper", Folder: folder}, "")
+	if err != nil || m.Worktree != folder || m.Branch != "picked" || !m.OwnerFolder {
 		t.Fatalf("%+v %v", m, err)
 	}
 }

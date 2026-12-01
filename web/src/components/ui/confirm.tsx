@@ -1,5 +1,6 @@
 import { useRef, useState, type ReactElement, type ReactNode } from "react";
 
+import { cn } from "../../lib/utils";
 import { Button } from "./button";
 
 /** How long after arming a second click is still taken as part of the first gesture. */
@@ -42,7 +43,7 @@ export function ConfirmButton({
         aria-label={idleLabel}
         title={idleLabel}
         disabled={disabled === true || running}
-        className={idleClassName}
+        className={cn("whitespace-nowrap", idleClassName)}
         onClick={() => {
           armedAt.current = Date.now();
           setArmed(true);

@@ -1,9 +1,10 @@
-import { Check } from "lucide-react";
+import { Check, Trash2 } from "lucide-react";
 import { useEffect, useRef, useState, type ReactElement } from "react";
 import { toast } from "sonner";
 
 import { useApp } from "../app/ctx";
 import { Button } from "../components/ui/button";
+import { ConfirmButton } from "../components/ui/confirm";
 import { Input } from "../components/ui/controls";
 import { Sheet } from "../components/ui/dialog";
 import { cn } from "../lib/utils";
@@ -62,9 +63,85 @@ export function MidTrunc({ text, className }: { text: string; className?: string
   );
 }
 
-/** The worktrees no running session is in (at its root or in a subfolder). */
-export function freeOf(ws: Worktree[], sessions: { cwd: string; state: string }[]): Worktree[] {
-  return ws.filter((w) => !sessions.some((x) => x.state === "running" && inCheckout(w.path, x.cwd)));
+/** The worktrees no running session that writes is in (at its root or in a subfolder). A helper does
+ *  not count: it writes only in its temp folder, so a builder or a session may share a folder with it. */
+export function freeOf(ws: Worktree[], sessions: { cwd: string; state: string; skill_id?: string }[]): Worktree[] {
+  return ws.filter((w) => !sessions.some((x) => x.state === "running" && (x.skill_id ?? "") === "" && inCheckout(w.path, x.cwd)));
+}
+
+/** A repository's linked worktrees no running session is in, from git (so ones made outside PenguPool
+ *  Agent too), to pick one: New session's Existing worktree, and a builder's folder. Each row can be
+ *  removed (two clicks; the Discard sheet when it holds changes, after which back reopens the caller).
+ *  Which are free follows the sessions live, and a pick a session takes meanwhile is dropped. */
+export function FreeWorktrees({ repo, picked, onPick, back, emptyHint }: { repo: string; picked: string; onPick: (path: string) => void; back: () => void; emptyHint: string }): ReactElement {
+  const app = useApp();
+  // As git lists them; "not-git": the folder is missing or no Git repository. null while loading.
+  const [linked, setLinked] = useState<Worktree[] | "not-git" | null>(null);
+  const [tick, setTick] = useState(0);
+  useEffect(() => {
+    setLinked(null);
+    if (repo === "") return;
+    let live = true;
+    void app.conn.request<Worktree[]>("repo.worktrees", { path: repo }).then(
+      (ws) => live && setLinked(ws?.[0]?.main === true ? ws.slice(1) : "not-git"),
+      () => live && setLinked("not-git"),
+    );
+    return () => {
+      live = false;
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [repo, tick]);
+  const free = Array.isArray(linked) ? freeOf(linked, app.sessions) : [];
+  const gone = picked !== "" && linked !== null && !free.some((w) => w.path === picked);
+  useEffect(() => {
+    if (gone) onPick("");
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [gone]);
+  return (
+    <div className="grid grid-cols-1 gap-1">
+      <p className="text-label font-medium">Worktree</p>
+      {linked === null && repo !== "" ? <p className="text-label text-faint">Reading worktrees…</p> : null}
+      {linked === "not-git" ? <p className="text-label text-muted-foreground">Not a Git repository, or the folder is missing. Choose a local Git repository.</p> : null}
+      {Array.isArray(linked) && free.length === 0 ? <p className="text-label text-muted-foreground">No worktree of this repository is free: each has a session, or there are none. {emptyHint}</p> : null}
+      <div role="radiogroup" aria-label="Worktrees with no session" className="grid grid-cols-1 gap-px">
+        {free.map((w) => {
+          const tail = w.path.split("/").filter(Boolean).pop() ?? w.path;
+          const on = picked === w.path && !gone;
+          return (
+            <div key={w.path} className={cn("flex items-start gap-2 rounded-md px-2 py-1.5 text-label hover:bg-hover", on && "bg-selected")}>
+              <button type="button" role="radio" aria-checked={on} onClick={() => onPick(w.path)} className="grid min-w-0 flex-1 grid-cols-1 text-left focus-visible:outline-2 focus-visible:outline-ring">
+                <span className="flex items-baseline gap-2">
+                  <span className="font-medium [overflow-wrap:anywhere]">{tail}</span>
+                  <span className="font-mono text-caption text-muted-foreground [overflow-wrap:anywhere]">{w.branch !== "" ? w.branch : "detached"}</span>
+                  <span className="ml-auto shrink-0 text-micro text-muted-foreground">{w.ours === true ? "made by PenguPool" : "made elsewhere"}</span>
+                </span>
+                <span className="font-mono text-micro text-muted-foreground [overflow-wrap:anywhere]">{w.path}</span>
+              </button>
+              <ConfirmButton
+                idle={<Trash2 className="size-3.5" />}
+                idleLabel={`Remove worktree ${tail}…`}
+                armed="Remove"
+                idleClassName="grid size-7 shrink-0 place-items-center rounded text-muted-foreground hover:text-danger"
+                onConfirm={() => removeWorktree(app, repo, w, () => setTick((x) => x + 1), back)}
+              />
+            </div>
+          );
+        })}
+      </div>
+    </div>
+  );
+}
+
+/** A git refusal, short: the transport's "conflict: " off, and the lines that say why (a rejected
+ *  ref, the remote's own words, an error), at most three; git's "hint:" advice is left out. */
+export function gitReason(e: unknown): string {
+  const text = (e instanceof Error ? e.message : String(e)).replace(/^\w+: /, "");
+  const lines = text
+    .split("\n")
+    .map((l) => l.trim())
+    .filter((l) => l !== "" && !l.startsWith("hint:"));
+  const why = lines.filter((l) => /^(remote:|!|error:|fatal:)/.test(l) || /rejected|denied|nothing was changed/.test(l));
+  return (why.length > 0 ? why : lines).slice(0, 3).join(" ");
 }
 
 /** Remove a worktree no session is in: at once when nothing would be lost, else the Discard sheet,
