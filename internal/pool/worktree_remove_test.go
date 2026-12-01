@@ -2,10 +2,12 @@ package pool
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -253,5 +255,96 @@ func TestLFSHookIsMatchedWhole(t *testing.T) {
 		if got := lfsHook(f); got != c.want {
 			t.Errorf("%s: generated %v, want %v", name, got, c.want)
 		}
+	}
+}
+
+// A card stays in the folder it started in. The agent may make another worktree and work there,
+// or switch branches in its own folder; at the end of its turn the card still shows its own folder,
+// with that folder's branch. A relaunch starts it in the same folder again.
+func TestACardsFolderIsFixed(t *testing.T) {
+	p := testPool(t)
+	repo := t.TempDir()
+	gitIn(t, repo, "init", "-q", "-b", "main")
+	gitIn(t, repo, "commit", "-q", "--allow-empty", "-m", "base")
+	wt := launchWorktree(t, p, repo, "pengupool/web")
+	id := "card00000001"
+	_ = p.update(func(st *store.State) error {
+		st.Sessions = append(st.Sessions, store.Session{ID: id, Name: "web", Harness: "claude", Cwd: wt, State: "running", Branch: "pengupool/web"})
+		return nil
+	})
+	// The agent makes a worktree of its own and moves there (EnterWorktree, or git worktree add and cd).
+	elsewhere := filepath.Join(t.TempDir(), "agent-wt")
+	gitIn(t, repo, "worktree", "add", "-q", "-b", "worktree-agent", elsewhere)
+	gitIn(t, wt, "switch", "-q", "-c", "pengupool/web-2") // and switches its own folder's branch
+	pl, _ := json.Marshal(map[string]any{"cwd": elsewhere})
+	if _, err := p.hookEvent(context.Background(), hookIn{SessionID: id, Harness: "claude", Event: "Stop", Payload: pl}); err != nil {
+		t.Fatal(err)
+	}
+	s, _ := p.session(id)
+	if s.Cwd != wt {
+		t.Fatalf("the card moved to %s", s.Cwd)
+	}
+	if s.Branch != "pengupool/web-2" {
+		t.Fatalf("the card shows %q, not its own folder's branch", s.Branch)
+	}
+	var started string
+	p.testSpawn = func(r spawnReq) (store.Session, error) {
+		started = r.Cwd
+		return store.Session{ID: r.ID, Cwd: r.Cwd}, nil
+	}
+	if _, err := p.relaunch(context.Background(), s, ""); err != nil {
+		t.Fatal(err)
+	}
+	if started != wt {
+		t.Fatalf("relaunched in %s", started)
+	}
+	// repo.worktrees says which worktrees PenguPool made, for New session's Existing worktree list.
+	r, err := call(t, p, true, "repo.worktrees", map[string]string{"path": repo})
+	if err != nil {
+		t.Fatal(err)
+	}
+	made := map[string]bool{}
+	for _, w := range r.([]Worktree) {
+		made[filepath.Base(w.Path)] = w.Ours
+	}
+	if !made[filepath.Base(wt)] || made["agent-wt"] {
+		t.Fatalf("made in PenguPool: %v", made)
+	}
+}
+
+// git removes a worktree that holds only ignored files without a word, deleting them: a .env, build
+// output. worktree.changes names them, a remove without force is refused, and force removes.
+func TestRemovingAWorktreeWithOnlyIgnoredFiles(t *testing.T) {
+	p := testPool(t)
+	repo := t.TempDir()
+	gitIn(t, repo, "init", "-q", "-b", "main")
+	_ = os.WriteFile(filepath.Join(repo, ".gitignore"), []byte(".env\nbuild/\n"), 0o644)
+	gitIn(t, repo, "add", ".gitignore")
+	gitIn(t, repo, "commit", "-q", "-m", "base")
+	wt := filepath.Join(t.TempDir(), "wt")
+	gitIn(t, repo, "worktree", "add", "-q", "-b", "pengupool/env", wt)
+	_ = os.WriteFile(filepath.Join(wt, ".env"), []byte("SECRET=1"), 0o600)
+	_ = os.MkdirAll(filepath.Join(wt, "build", "deep"), 0o755)
+	_ = os.WriteFile(filepath.Join(wt, "build", "deep", "out.bin"), []byte("x"), 0o644)
+
+	r, err := call(t, p, true, "worktree.changes", map[string]string{"repo": repo, "path": wt})
+	if err != nil {
+		t.Fatal(err)
+	}
+	got := r.(map[string]any)
+	if len(got["changes"].([]string)) != 0 || !slices.Equal(got["ignored"].([]string), []string{".env", "build/"}) {
+		t.Fatalf("changes %v", got)
+	}
+	if _, err := call(t, p, true, "worktree.remove", map[string]string{"repo": repo, "path": wt}); err == nil || !strings.Contains(err.Error(), ".env") {
+		t.Fatalf("removed a worktree with a .env unasked: %v", err)
+	}
+	if _, err := os.Stat(filepath.Join(wt, ".env")); err != nil {
+		t.Fatalf("the .env went: %v", err)
+	}
+	if _, err := call(t, p, true, "worktree.remove", map[string]any{"repo": repo, "path": wt, "force": true}); err != nil {
+		t.Fatalf("force: %v", err)
+	}
+	if _, err := os.Stat(wt); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("still there: %v", err)
 	}
 }

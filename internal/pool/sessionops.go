@@ -879,6 +879,7 @@ type Worktree struct {
 	Path   string `json:"path"`
 	Branch string `json:"branch"`
 	Main   bool   `json:"main"`
+	Ours   bool   `json:"ours,omitempty"` // made in PenguPool's own worktrees folder, not elsewhere
 }
 
 type pathIn struct {
@@ -902,6 +903,7 @@ func (p *Pool) repoWorktrees(ctx context.Context, in pathIn) (any, error) {
 		case line == "":
 			if cur.Path != "" {
 				cur.Main = len(wts) == 0
+				cur.Ours = within(cur.Path, filepath.Join(p.st.Dir(), "worktrees"))
 				wts = append(wts, cur)
 				cur = Worktree{}
 			}
@@ -1089,22 +1091,28 @@ type worktreeRmIn struct {
 	Force bool   `json:"force,omitempty"` // the owner saw worktree.changes and chose to discard them
 }
 
-// worktreeChangesRPC lists what removing a worktree would discard: its changed and untracked files
-// (not hooks git-lfs generated, see worktreeChanges), for the owner to look at before Discard and remove.
+// worktreeChangesRPC lists what removing a worktree would discard, for the owner to look at before
+// Discard and remove: its changed and untracked files (not hooks git-lfs generated, see
+// worktreeChanges), and separately what git ignores there, which goes with the folder too.
 func (p *Pool) worktreeChangesRPC(_ context.Context, in worktreeRmIn) (any, error) {
 	if _, err := os.Stat(in.Path); errors.Is(err, os.ErrNotExist) {
-		return map[string]any{"changes": []string{}}, nil
+		return map[string]any{"changes": []string{}, "ignored": []string{}}, nil
 	}
 	work, _, err := worktreeChanges(in.Path)
 	if err != nil {
 		return nil, conflict("git status failed in %s", in.Path)
 	}
-	return map[string]any{"changes": append([]string{}, work...)}, nil
+	ignored, err := worktreeIgnored(in.Path)
+	if err != nil {
+		return nil, conflict("git status failed in %s", in.Path)
+	}
+	return map[string]any{"changes": append([]string{}, work...), "ignored": append([]string{}, ignored...)}, nil
 }
 
 // worktreeRemove removes a worktree no session runs in. Its branch stays, so its commits are never
-// lost by this; only a detached HEAD whose commits no branch or tag holds is refused. Changed or
-// untracked files refuse it unless force, which the owner sets after seeing them (worktree.changes).
+// lost by this; only a detached HEAD whose commits no branch or tag holds is refused. Changed,
+// untracked or ignored files refuse it unless force, which the owner sets after seeing them
+// (worktree.changes): git removes a worktree holding only ignored files without a word, .env and all.
 func (p *Pool) worktreeRemove(_ context.Context, in worktreeRmIn) (any, error) {
 	for _, s := range p.st.State().Sessions {
 		if s.State == "running" && (samePath(s.Cwd, in.Path) || strings.HasPrefix(realPath(s.Cwd), realPath(in.Path)+"/")) {
@@ -1135,6 +1143,20 @@ func (p *Pool) worktreeRemove(_ context.Context, in worktreeRmIn) (any, error) {
 			more = fmt.Sprintf(" and %d more", len(work)-len(shown))
 		}
 		return nil, conflict("the worktree has uncommitted or untracked changes (%s%s); commit them, or discard them and remove", strings.Join(shown, ", "), more)
+	}
+	if !in.Force {
+		ignored, err := worktreeIgnored(in.Path)
+		if err != nil {
+			return nil, conflict("git status failed in %s", in.Path)
+		}
+		if len(ignored) > 0 {
+			shown := ignored[:min(len(ignored), 5)]
+			more := ""
+			if len(ignored) > len(shown) {
+				more = fmt.Sprintf(" and %d more", len(ignored)-len(shown))
+			}
+			return nil, conflict("the worktree has files git ignores (%s%s), which removing it deletes too; discard them and remove", strings.Join(shown, ", "), more)
+		}
 	}
 	if len(work) > 0 {
 		if out, err := exec.Command("git", "-C", in.Repo, "worktree", "remove", "--force", in.Path).CombinedOutput(); err != nil {
