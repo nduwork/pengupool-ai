@@ -208,9 +208,10 @@ func (p *Pool) spawn(ctx context.Context, r spawnReq) (store.Session, error) {
 			s.RunLog, s.Via = runlog, r.Via
 			// Starting until the agent's SessionStart hook says it is up: a first-run dialog (folder
 			// trust, login) must never receive a typed team message.
+			// A shell in a Git folder shows its branch like an agent there.
+			s.Branch = gitBranch(r.Cwd)
 			if !plain {
 				s.Status = "starting"
-				s.Branch = gitBranch(r.Cwd)
 			}
 			if r.Decorate != nil {
 				r.Decorate(s)

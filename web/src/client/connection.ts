@@ -68,6 +68,9 @@ export class Connection {
   private decoder = new FrameDecoder();
   private readonly frameHandlers = new Map<number, FrameListener>();
   private readonly controlListeners = new Set<ControlListener>();
+  /** Replies to this page's own requests, by request id: delivered to the request alone, so another
+   * listener (an attached terminal) never takes a request's error for its own. */
+  private readonly pending = new Map<string, ControlListener>();
   private readonly frameListeners = new Set<FrameListener>();
   private readonly statusListeners = new Set<StatusListener>();
   private info: ConnectionInfo = INITIAL;
@@ -163,11 +166,10 @@ export class Connection {
       }
       const id = newID();
       const off = (): void => {
-        this.controlListeners.delete(listener);
+        this.pending.delete(id);
         window.clearTimeout(timer);
       };
       const listener: ControlListener = (m) => {
-        if (m.id !== id) return;
         off();
         if (m.type === T.Error) reject(Object.assign(new Error(m.message ?? m.code ?? "error"), { code: m.code }));
         else resolve(m.result as R);
@@ -176,7 +178,7 @@ export class Connection {
         off();
         reject(Object.assign(new Error(`${type} timed out`), { code: "unavailable" }));
       }, timeoutMs);
-      this.controlListeners.add(listener);
+      this.pending.set(id, listener);
       this.ws.send(encodeControl({ id, type, params }));
     });
   }
@@ -337,6 +339,11 @@ export class Connection {
     }
     if (m.type === T.Error && m.code === Codes.IncompatibleVersion) {
       this.refuse(m.message ?? `daemon refused v${VERSION}`);
+      return;
+    }
+    const reply = m.id !== undefined ? this.pending.get(m.id) : undefined;
+    if (reply !== undefined) {
+      reply(m);
       return;
     }
     for (const fn of this.controlListeners) fn(m);

@@ -196,8 +196,10 @@ export function SwitchBranchSheet({ path, session, onDone }: { path: string; ses
     }
     setBusy(true);
     try {
-      await app.conn.request<{ branch: string }>("repo.checkout", { path, branch: pick });
-      toast.success(`Switched ${name} to ${pick}`);
+      const r = await app.conn.request<{ branch: string; warning?: string }>("repo.checkout", { path, branch: pick });
+      // git switched and a hook of the branch then failed: the switch stands, the hook's words are shown.
+      if (r?.warning !== undefined && r.warning !== "") toast.warning(`Switched ${name} to ${pick}. A git hook then failed: ${r.warning}`);
+      else toast.success(`Switched ${name} to ${pick}`);
       onDone?.();
       close();
     } catch (e) {
@@ -219,7 +221,7 @@ export function SwitchBranchSheet({ path, session, onDone }: { path: string; ses
             Cancel
           </Button>
           <Button variant="default" disabled={busy || pick === "" || pick === current} onClick={() => void go()}>
-            {busy ? "Switching…" : working && sure ? `Switch to ${pick} while it works` : pick !== "" ? `Switch to ${pick}` : "Switch"}
+            {busy ? "Switching…" : working && sure ? "Switch while it works" : "Switch"}
           </Button>
         </>
       }
@@ -262,7 +264,7 @@ export function SwitchBranchSheet({ path, session, onDone }: { path: string; ses
               className={cn("flex h-7 items-center gap-2 rounded-md px-2 text-left text-label hover:bg-hover disabled:hover:bg-transparent", pick === b && "bg-selected")}
             >
               <span className="grid size-4 shrink-0 place-items-center">{here ? <Check className="size-3.5" aria-hidden /> : null}</span>
-              <span className={cn("min-w-0 flex-1 truncate font-mono", by !== undefined && "opacity-50")}>{b}</span>
+              <MidTrunc text={b} className={cn("flex-1 justify-start font-mono", by !== undefined && "opacity-50")} />
               {here ? <span className="shrink-0 text-micro text-muted-foreground">current</span> : null}
               {by !== undefined ? <span className="shrink-0 text-micro text-muted-foreground">in use by {by}</span> : null}
             </button>

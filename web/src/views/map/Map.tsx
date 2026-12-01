@@ -291,8 +291,9 @@ export function TeamMap(): ReactElement {
             {/* One line, kept inside the card: a branch gives way first, in its middle (its end tells
                 branches apart), then the agent and context; then the repository or skill name. */}
             <span className={cn("flex min-w-0 items-baseline overflow-hidden whitespace-nowrap text-muted-foreground", mine.length > 1 ? "pr-[4.5rem]" : mine.length > 0 && "pr-10")} title={[harnessLabel(s.harness), repoName, branchLabel(s.branch)].filter((x) => x !== "").join(" · ")}>
-              {/* Gives way after the branch has (shrink 3 vs 1), so ask badges never sit on top of it. */}
-              <span className="min-w-0 truncate [flex-shrink:0.33]">
+              {/* Gives way before the branch does (shrink 3 vs 1): the branch tells cards apart, and the
+                  agent is in the title and the hover card too. */}
+              <span className="min-w-[3ch] truncate [flex-shrink:3]">
                 {harnessLabel(s.harness)}
                 {s.hooks_missing === true ? (
                   <span className="ml-1 inline-flex items-center gap-0.5 align-bottom text-foreground">
@@ -306,8 +307,8 @@ export function TeamMap(): ReactElement {
                     <span className={ctxClass(s.context_pct)}>{s.context_pct}%</span>
                   </>
                 ) : null}
-                {(s.branch !== undefined && s.branch !== "") || repoName !== "" ? "\u00a0·\u00a0" : ""}
               </span>
+              {(s.branch !== undefined && s.branch !== "") || repoName !== "" ? <span className="shrink-0">&nbsp;·&nbsp;</span> : null}
               {/* The branch in place of the repository's name, which the hover card and the title still give. */}
               {s.branch !== undefined && s.branch !== "" ? (
                 // The card's folder and its branch: pressing it switches the branch of this card's own
@@ -322,7 +323,7 @@ export function TeamMap(): ReactElement {
                     e.stopPropagation();
                     app.showDialog(<SwitchBranchSheet path={s.cwd} session={s} />);
                   }}
-                  className="-my-0.5 inline-flex min-h-5 min-w-0 items-center gap-0.5 rounded border border-transparent px-1 font-mono hover:border-border hover:bg-hover hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+                  className="-my-0.5 inline-flex min-h-5 min-w-0 items-center gap-0.5 rounded border border-transparent px-1 font-mono hover:border-border hover:bg-hover hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
                 >
                   <FolderGit2 className="size-3 shrink-0" aria-hidden />
                   <MidTrunc text={branchLabel(s.branch)} />
