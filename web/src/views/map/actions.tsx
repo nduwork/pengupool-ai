@@ -437,7 +437,7 @@ export function CloseSheet({ s }: { s: SessionView }): ReactElement {
             onClick={() =>
               void act(
                 "save",
-                () => (toPush ? app.conn.request("worktree.save", { repo: wt.repo, path: wt.root, message: message.trim() }) : app.conn.request("worktree.remove", { repo: wt.repo, path: wt.root })),
+                () => (toPush ? app.conn.request("worktree.save", { repo: wt.repo, path: wt.root, message: message.trim() }) : app.conn.request("worktree.remove", { repo: wt.repo, path: wt.root, ignored: true })), // the sheet says ignored files go with the folder
                 toPush ? `Pushed ${view?.branch} to ${view?.target}; worktree ${tail} removed` : `${s.name} closed; worktree ${tail} removed`,
               )
             }

@@ -955,6 +955,23 @@ func worktreeChanges(wt string) (work, generated []string, err error) {
 	return work, generated, nil
 }
 
+// worktreeIgnored lists what git ignores in a worktree (a .env, build output): not work git tracks,
+// but removing the worktree deletes it with the folder all the same. An ignored folder is one entry
+// ("node_modules/"), never its files.
+func worktreeIgnored(wt string) ([]string, error) {
+	out, err := exec.Command("git", "-C", wt, "status", "--porcelain", "-z", "--ignored=traditional", "--untracked-files=normal").Output()
+	if err != nil {
+		return nil, err
+	}
+	var ignored []string
+	for _, r := range strings.Split(string(out), "\x00") {
+		if strings.HasPrefix(r, "!! ") {
+			ignored = append(ignored, r[3:])
+		}
+	}
+	return ignored, nil
+}
+
 // lfsHook reports whether file is one of git-lfs's hooks exactly as git-lfs writes it: a standard LFS
 // hook name, and three lines — the /bin/sh shebang, git-lfs's "not found on your path" guard, and
 // `git lfs <name> "$@"`. A hook someone wrote or edited and has not committed is work, not this.

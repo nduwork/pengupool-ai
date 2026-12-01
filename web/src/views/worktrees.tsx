@@ -145,13 +145,15 @@ export function gitReason(e: unknown): string {
 }
 
 /** Remove a worktree no session is in: at once when nothing would be lost, else the Discard sheet,
- *  which lists what would be. back reopens the view the sheet replaced (Cancel, or after a remove). */
+ *  which lists what would be: changed and untracked files, and what git ignores there (a .env, build
+ *  output), which git deletes with the folder without a word. back reopens the view the sheet replaced
+ *  (Cancel, or after a remove). */
 export function removeWorktree(app: ReturnType<typeof useApp>, repo: string, w: Worktree, onChange: () => void, back?: () => void): void {
   const tail = w.path.split("/").filter(Boolean).pop() ?? w.path;
-  void app.call<{ changes: string[] }>("worktree.changes", { repo, path: w.path }).then((r) => {
+  void app.call<Lost>("worktree.changes", { repo, path: w.path }).then((r) => {
     if (r === undefined) return;
-    if (r.changes.length > 0) {
-      app.showDialog(<DiscardWorktreeSheet repo={repo} path={w.path} branch={w.branch} changes={r.changes} onDone={onChange} back={back} />);
+    if (r.changes.length > 0 || (r.ignored ?? []).length > 0) {
+      app.showDialog(<DiscardWorktreeSheet repo={repo} path={w.path} branch={w.branch} changes={r.changes} ignored={r.ignored ?? []} onDone={onChange} back={back} />);
       return;
     }
     void app.call("worktree.remove", { repo, path: w.path }).then((x) => {
@@ -161,14 +163,19 @@ export function removeWorktree(app: ReturnType<typeof useApp>, repo: string, w: 
   });
 }
 
-/** Removing a worktree with changed or untracked files: lists them, and Discard and remove deletes
- *  them with the folder. The branch and its commits stay. */
+/** What removing a worktree deletes for good: files changed or untracked, and what git ignores there
+ *  (an ignored folder is one entry). */
+type Lost = { changes: string[]; ignored?: string[] };
+
+/** Removing a worktree with changed, untracked or ignored files: lists them, and Discard and remove
+ *  deletes them with the folder. The branch and its commits stay. */
 const SHOWN_MAX = 200;
-export function DiscardWorktreeSheet({ repo, path, branch, changes: first, onDone, back }: { repo: string; path: string; branch: string; changes: string[]; onDone: () => void; back?: () => void }): ReactElement {
+export function DiscardWorktreeSheet({ repo, path, branch, changes: first, ignored: firstIgnored, onDone, back }: { repo: string; path: string; branch: string; changes: string[]; ignored: string[]; onDone: () => void; back?: () => void }): ReactElement {
   const app = useApp();
   const close = (): void => (back !== undefined ? back() : app.showDialog(null));
   const [busy, setBusy] = useState(false);
   const [changes, setChanges] = useState(first);
+  const [ignored, setIgnored] = useState(firstIgnored);
   const tail = path.split("/").filter(Boolean).pop() ?? path;
   const n = changes.length;
   const more = n - Math.min(n, SHOWN_MAX);
@@ -185,8 +192,10 @@ export function DiscardWorktreeSheet({ repo, path, branch, changes: first, onDon
       toast.error(`Couldn't remove ${tail}: ${why}`);
       onDone();
       // The folder may have changed meanwhile: show what a retry would discard.
-      void app.call<{ changes: string[] }>("worktree.changes", { repo, path }).then((r) => {
-        if (r !== undefined) setChanges(r.changes);
+      void app.call<Lost>("worktree.changes", { repo, path }).then((r) => {
+        if (r === undefined) return;
+        setChanges(r.changes);
+        setIgnored(r.ignored ?? []);
       });
     } finally {
       setBusy(false);
@@ -210,9 +219,9 @@ export function DiscardWorktreeSheet({ repo, path, branch, changes: first, onDon
     >
       <p className="mb-3 text-label text-muted-foreground">
         {n === 0
-          ? "No changed or untracked files are left. "
+          ? ignored.length > 0 ? "No file is changed or untracked. " : "No changed or untracked files are left. "
           : `${n === 1 ? "This file is" : `These ${n.toLocaleString()} files are`} changed or untracked, in no commit: removing the worktree deletes ${n === 1 ? "it" : "them"} for good. `}
-        Ignored files there (such as .env or build output) go too.{" "}
+        {ignored.length === 0 ? "" : "What git ignores there (listed below) is deleted too. "}
         {branch !== "" ? (
           <>
             Branch <span className="font-mono">{branch}</span> and its commits are kept.
@@ -221,12 +230,25 @@ export function DiscardWorktreeSheet({ repo, path, branch, changes: first, onDon
           "Its commits are kept."
         )}
       </p>
-      <ul className="grid max-h-60 grid-cols-1 gap-1 overflow-y-auto rounded-md border border-border p-2 font-mono text-caption [overflow-wrap:anywhere]" aria-label="Files that will be deleted">
-        {changes.slice(0, SHOWN_MAX).map((f) => (
-          <li key={f}>{f}</li>
-        ))}
-        {more > 0 ? <li className="font-sans text-muted-foreground">and {more.toLocaleString()} more</li> : null}
-      </ul>
+      {n > 0 ? (
+        <ul className="grid max-h-60 grid-cols-1 gap-1 overflow-y-auto rounded-md border border-border p-2 font-mono text-caption [overflow-wrap:anywhere]" aria-label="Files that will be deleted">
+          {changes.slice(0, SHOWN_MAX).map((f) => (
+            <li key={f}>{f}</li>
+          ))}
+          {more > 0 ? <li className="font-sans text-muted-foreground">and {more.toLocaleString()} more</li> : null}
+        </ul>
+      ) : null}
+      {ignored.length > 0 ? (
+        <>
+          <p className="mb-1 mt-3 text-label text-muted-foreground">Ignored by git, in no commit either, deleted with the folder (a folder stands for everything in it):</p>
+          <ul className="grid max-h-40 grid-cols-1 gap-1 overflow-y-auto rounded-md border border-border p-2 font-mono text-caption [overflow-wrap:anywhere]" aria-label="Ignored files that will be deleted">
+            {ignored.slice(0, SHOWN_MAX).map((f) => (
+              <li key={f}>{f}</li>
+            ))}
+            {ignored.length > SHOWN_MAX ? <li className="font-sans text-muted-foreground">and {(ignored.length - SHOWN_MAX).toLocaleString()} more</li> : null}
+          </ul>
+        </>
+      ) : null}
     </Sheet>
   );
 }
