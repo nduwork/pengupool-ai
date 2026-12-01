@@ -1034,8 +1034,15 @@ func (p *Pool) closeHelper(ctx context.Context, in closeIn) (any, error) {
 	if !removable && !in.KeepWorktree {
 		return nil, conflict("the worktree has %s: preserve or integrate that work, or choose to keep the worktree, then retry", why)
 	}
+	// Stopped first, and nothing else is torn down unless it stopped: a worker that could not be
+	// stopped keeps its session record and worktree, so the close can be retried.
+	if s, ok := p.session(m.SessionID); ok && s.State == "running" {
+		// not_found: the hub has no worker for it, so nothing runs to stop.
+		if err := p.killWorker(ctx, m.SessionID); err != nil && protocol.CodeOf(err) != protocol.CodeNotFound {
+			return nil, fmt.Errorf("%s was not closed: its worker could not be stopped: %w", m.Name, err)
+		}
+	}
 	result := map[string]any{}
-	_ = p.killWorker(ctx, m.SessionID)
 	if removable && m.Worktree != "" {
 		if err := removeWorktree(repo.Path, m.Worktree, "", false); err != nil {
 			result["worktree"] = "kept: " + err.Error()
@@ -1336,8 +1343,43 @@ func (p *Pool) teamDelete(_ context.Context, in teamIDIn) (any, error) {
 	}); err != nil {
 		return nil, err
 	}
-	// Its team-hub agents' scratch folders (t.ID is the id the store gave it, never a path).
-	return nil, os.RemoveAll(p.workDir(t.ID))
+	// Its team-hub agents' scratch folders (t.ID is the id the store gave it, never a path), except one
+	// a session still works in: the lead outlives its team's close and may be resumed there.
+	return nil, p.removeWorkDir(t.ID)
+}
+
+// removeWorkDir deletes a team's scratch folders, keeping each member folder a remaining session's
+// working directory is in (the folder or below it).
+func (p *Pool) removeWorkDir(teamID string) error {
+	dir := p.workDir(teamID)
+	var live []string
+	for _, s := range p.st.State().Sessions {
+		if s.Cwd != "" && (samePath(s.Cwd, dir) || strings.HasPrefix(realPath(s.Cwd), realPath(dir)+"/")) {
+			live = append(live, realPath(s.Cwd))
+		}
+	}
+	if len(live) == 0 {
+		return os.RemoveAll(dir)
+	}
+	if slices.Contains(live, realPath(dir)) { // a session works in the team folder itself: keep all of it
+		p.logf("pool: team %s deleted; kept %s, a session still works there", teamID, dir)
+		return nil
+	}
+	ents, err := os.ReadDir(dir)
+	if err != nil {
+		return err
+	}
+	for _, e := range ents {
+		sub := realPath(filepath.Join(dir, e.Name()))
+		if slices.ContainsFunc(live, func(c string) bool { return c == sub || strings.HasPrefix(c, sub+"/") }) {
+			p.logf("pool: team %s deleted; kept %s, a session still works there", teamID, sub)
+			continue
+		}
+		if err := os.RemoveAll(filepath.Join(dir, e.Name())); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 // workDir is the scratch folder of a team's members that work outside any repository (team-hub agents):
