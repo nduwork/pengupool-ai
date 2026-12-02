@@ -12,7 +12,7 @@ import type { SessionView } from "../protocol/control";
 import { GitHubRepoPicker } from "./GitHub";
 import { branchesInUse, checkoutOf, FreeWorktrees, type Worktree } from "./worktrees";
 
-// New session: an agent runtime (Claude Code, OMP, pi, Codex or Copilot) in a folder. Four paths: use a
+// New session: an agent runtime (Claude Code, Grok, OMP, pi, Codex or Copilot) in a folder. Four paths: use a
 // local repository or folder as it is, start in a new worktree of a local repository (in PenguPool's own
 // folder, on a new or an existing branch), pick one of its existing worktrees no session is in (made
 // here or anywhere else: git lists them all; each can be removed from the list too), or clone a Git

@@ -58,7 +58,7 @@ var StopBudget = 8 * time.Second
 // to give them triage's go-ahead (Claude and Codex Stop, Gemini AfterAgent, Copilot agentStop). A
 // message from outside is what Claude, rightly, will not take as the owner's word.
 func stopContinues(h string) bool {
-	return h == harness.Claude || h == harness.Codex || h == harness.Gemini || h == harness.Copilot
+	return h == harness.Claude || h == harness.Grok || h == harness.Codex || h == harness.Gemini || h == harness.Copilot
 }
 
 // sendsGoAhead: harnesses that take the go-ahead as a user message through their own extension or

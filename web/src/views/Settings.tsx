@@ -935,6 +935,7 @@ function KeyChoice({ checked, onSelect, title, children }: { checked: boolean; o
 }
 
 const CLAUDE_INSTALL = "curl -fsSL https://claude.ai/install.sh | bash";
+const GROK_INSTALL = "curl -fsSL https://x.ai/cli/install.sh | bash";
 
 /** The host: its data, its command-line tool, a restart, updates; how far terminals scroll back; the daily backup. */
 function General(): ReactElement {
@@ -1016,7 +1017,18 @@ function Agents(): ReactElement {
             <Row
               key={a.id}
               title={a.label}
-              hint={failed ? "Not checked." : v === undefined ? "Checking…" : (v.error ?? (a.id === "claude" ? `${v.version}. It asks you to sign in to your Anthropic account in its first session.` : v.version))}
+              hint={
+                failed
+                  ? "Not checked."
+                  : v === undefined
+                    ? "Checking…"
+                    : (v.error ??
+                      (a.id === "claude"
+                        ? `${v.version}. It asks you to sign in to your Anthropic account in its first session.`
+                        : a.id === "grok"
+                          ? `${v.version}. It asks you to sign in to your xAI account in its first session.`
+                          : v.version))
+              }
             >
               {status(v === undefined ? "" : v.error === undefined ? "installed" : "not installed", v?.error === undefined)}
             </Row>
@@ -1030,6 +1042,11 @@ function Agents(): ReactElement {
             <span className="min-w-0 flex-1 space-y-1 text-caption text-muted-foreground">
               <span className="block">Claude Code installs from a terminal with Anthropic&apos;s installer:</span>
               <Cmd text={CLAUDE_INSTALL} />
+            </span>
+          ) : r?.grok !== undefined && r.grok.error !== undefined ? (
+            <span className="min-w-0 flex-1 space-y-1 text-caption text-muted-foreground">
+              <span className="block">Grok installs from a terminal with xAI&apos;s installer:</span>
+              <Cmd text={GROK_INSTALL} />
             </span>
           ) : (
             <span className="flex-1" />
@@ -1072,7 +1089,7 @@ function RestartAll(): ReactElement {
         title="Restart and resume all sessions"
         hint={
           running
-            ? "After you update an agent (Claude Code, Codex, pi or OMP): every running agent session restarts on the new version and resumes its conversation, in its team and folder. A busy session waits until its turn ends."
+            ? "After you update an agent (Claude Code, Grok, Codex, pi or OMP): every running agent session restarts on the new version and resumes its conversation, in its team and folder. A busy session waits until its turn ends."
             : "No agent session is running, so there is nothing to restart."
         }
       >
@@ -1223,6 +1240,9 @@ function AgentPermissions(): ReactElement | null {
         </Row>
         {written("claude", "Claude Code")}
         {written("codex", "Codex")}
+        <Row title="Grok" hint="Approvals stay in its TUI for now. PenguPool writes no permission rules for it yet.">
+          <Badge tone="neutral">not yet</Badge>
+        </Row>
         <Row title="OMP" hint="Only when its approval mode asks; its default (yolo) never asks. PenguPool writes no rules for it yet.">
           <Badge tone="neutral">not yet</Badge>
         </Row>

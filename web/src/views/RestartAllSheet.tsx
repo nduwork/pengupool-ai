@@ -39,7 +39,7 @@ export function RestartAllSheet({ onStarted }: { onStarted?: (items: RestartItem
   return (
     <Sheet
       title="Restart all sessions"
-      description="For after you update an agent (Claude Code, Codex, pi or OMP): each session restarts on the new version and resumes its conversation, in its team and folder."
+      description="For after you update an agent (Claude Code, Grok, Codex, pi or OMP): each session restarts on the new version and resumes its conversation, in its team and folder."
       onClose={close}
       footer={
         <>

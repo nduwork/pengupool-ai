@@ -259,9 +259,14 @@ func (p *Pool) hookEvent(ctx context.Context, in hookIn) (any, error) {
 		if b := gitBranch(s.Cwd); b != "" && b != s.Branch {
 			p.setSession(s.ID, func(x *store.Session) { x.Branch = b })
 		}
-		active, _ := pl["stop_hook_active"].(bool)
+		// Claude/Codex use snake_case; Grok's Terminal UI hooks send camelCase (lastAssistantMessage,
+		// stopHookActive). Prefer the snake_case key when both are present.
+		active, hasActive := pl["stop_hook_active"].(bool)
+		if !hasActive {
+			active, _ = pl["stopHookActive"].(bool)
+		}
 		p.nativeArrived(s.ID, "", entered) // a turn with no tool round: what it was sent is in it too
-		out := p.turnEnd(s, firstNonEmpty(str("last_assistant_message"), str("prompt_response")),
+		out := p.turnEnd(s, firstNonEmpty(str("last_assistant_message"), str("lastAssistantMessage"), str("prompt_response")),
 			firstNonEmpty(str("transcript_path"), str("transcriptPath")), active, entered.Add(StopDeadline))
 		if out.Stdout != "" {
 			return out, nil

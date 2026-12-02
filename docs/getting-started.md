@@ -3,7 +3,7 @@
 ## What you need
 
 - A Mac with Apple Silicon.
-- At least one coding agent installed and signed in on its own: Claude Code, Codex, pi or OMP. This
+- At least one coding agent installed and signed in on its own: Claude Code, Grok, Codex, pi or OMP. This
   walkthrough uses **Claude Code**. PenguPool runs the agents it finds on your login `PATH`; it never
   installs or signs in to them.
 - A decision model for triage: a System One model, local through [Ollama](https://ollama.com) or
