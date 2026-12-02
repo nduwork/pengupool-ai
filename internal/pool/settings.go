@@ -6,6 +6,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"maps"
 	"net/http"
 	"os"
 	"os/exec"
@@ -25,8 +26,9 @@ import (
 )
 
 // Decision model settings: two kinds of decision model, each saved separately; saving one does not
-// activate it. Online is Jev (System One); local is a model Ollama serves on this machine. Keys live
-// in the macOS Keychain or behind an env: reference; config.json keeps only the reference.
+// activate it. Online is Jev (System One); local is a model Ollama serves on this machine. A pasted key
+// lives in a file only this account can read (keys/<type>, 0600) or behind an env: reference;
+// config.json keeps only the reference.
 
 var providerTypes = map[string]bool{"ollama": true, "jev": true}
 
@@ -98,12 +100,14 @@ func (p *Pool) providerSave(ctx context.Context, in providerSaveIn) (any, error)
 	if !providerTypes[pc.Type] {
 		return nil, invalid("unknown provider type %q", pc.Type)
 	}
+	p.keySaveMu.Lock()
+	defer p.keySaveMu.Unlock()
 	if in.Key != "" {
-		account := "provider-" + pc.Type
-		if err := decision.StoreKey(account, in.Key); err != nil {
+		ref, err := decision.StoreKeyFile(p.keyDir(), pc.Type, in.Key)
+		if err != nil {
 			return nil, protocol.Errorf(protocol.CodeUnavailable, "%v", err)
 		}
-		pc.KeyRef = "keychain:" + account
+		pc.KeyRef = ref
 	}
 	if err := decision.Validate(pc); err != nil {
 		return nil, invalid("%v", err)
@@ -147,7 +151,7 @@ func (p *Pool) providerCheck(ctx context.Context, in providerTypeIn) (any, error
 	if !ok {
 		return nil, notFound("save the %s provider first", in.Type)
 	}
-	res, items, err := decision.Check(ctx, pc)
+	res, items, err := decision.Check(ctx, pc, p.keyDir())
 	pass := err == nil && !slices.ContainsFunc(items, func(c decision.CheckItem) bool { return !c.OK })
 	p.mu.Lock()
 	stale := p.saves[in.Type] != saves // saved while it ran: its answer is about what was there before
@@ -1301,7 +1305,7 @@ func (p *Pool) providerModels(ctx context.Context, in providerModelsIn) (any, er
 	}
 	key := in.Key
 	if key == "" && savedKey && pc.KeyRef != "" {
-		key, _ = decision.ResolveKey(pc.KeyRef)
+		key, _ = decision.ResolveKey(p.keyDir(), pc.KeyRef)
 	}
 	list, err := listProviderModels(ctx, in.Type, pc, key)
 	if err != nil || in.Type != "ollama" || in.Capability == "" {
@@ -1406,4 +1410,53 @@ func listProviderModels(ctx context.Context, typ string, pc store.ProviderConfig
 	}
 	slices.Sort(out)
 	return out, nil
+}
+
+// keyDir is where pasted provider keys live: one file per provider, only this account can read it.
+func (p *Pool) keyDir() string { return filepath.Join(p.st.Dir(), "keys") }
+
+// moveKeychainKeys moves an earlier version's keychain: key to a key file and switches the
+// reference, the first time it is read this run. A key the Keychain will not give stays where it
+// is (saving the key again moves it); the Keychain item itself is left alone.
+func (p *Pool) moveKeychainKeys() {
+	for t, pc := range p.st.Config().Decision.Providers {
+		if !strings.HasPrefix(pc.KeyRef, "keychain:") || !providerTypes[t] {
+			continue
+		}
+		if _, tried := p.keyMoveTried.LoadOrStore(t, true); tried {
+			continue
+		}
+		p.moveKeychainKey(t)
+	}
+}
+
+func (p *Pool) moveKeychainKey(t string) {
+	p.keySaveMu.Lock()
+	defer p.keySaveMu.Unlock()
+	pc := p.st.Config().Decision.Providers[t] // read again under the lock: a save may have come first
+	if !strings.HasPrefix(pc.KeyRef, "keychain:") {
+		return
+	}
+	key, err := decision.ResolveKey("", pc.KeyRef)
+	if err != nil || key == "" {
+		p.logf("decision: the %s key stays in the Keychain: it could not be read", t)
+		return
+	}
+	ref, err := decision.StoreKeyFile(p.keyDir(), t, key)
+	if err != nil {
+		p.logf("decision: the %s key stays in the Keychain: %v", t, err)
+		return
+	}
+	old := pc.KeyRef
+	err = p.st.UpdateConfig(func(c *store.Config) error {
+		c.Decision.Providers = maps.Clone(c.Decision.Providers)
+		if cur, ok := c.Decision.Providers[t]; ok && cur.KeyRef == old { // not saved again meanwhile
+			cur.KeyRef = ref
+			c.Decision.Providers[t] = cur
+		}
+		return nil
+	})
+	if err != nil {
+		p.logf("decision: the %s key file is written but the setting was not switched: %v", t, err)
+	}
 }

@@ -344,7 +344,7 @@ function Providers(): ReactElement {
         </Label>
         {type !== "ollama" ? (
           <div className="grid grid-cols-2 gap-3">
-            <Label hint={saved?.key_ref?.startsWith("keychain:") === true ? "A key is saved in the macOS Keychain." : "Stored in the macOS Keychain, never in settings."}>
+            <Label hint={keyHint(saved?.key_ref, type)}>
               API key
               <Input type="password" value={key} onChange={(e) => setKey(e.target.value)} autoComplete="off" />
             </Label>
@@ -1734,4 +1734,13 @@ function TailscaleChecklist({ rev, onChanged }: { rev: number; onChanged: () => 
       ) : null}
     </Card>
   );
+}
+
+/** Where a decision model's key lives, for the API key field's hint. */
+function keyHint(ref: string | undefined, type: string): string {
+  const file = `keys/${type} in PenguPool's data folder`;
+  if (ref?.startsWith("keyfile:") === true) return `A key is saved in ${file}: only your account can read it.`;
+  if (ref?.startsWith("keychain:") === true) return `A key from an earlier version is in the macOS Keychain; it moves to ${file} when next used.`;
+  if (ref?.startsWith("env:") === true) return `Read from the host's ${ref.slice(4)} environment variable.`;
+  return `Saved in ${file}, a file only your account can read; never in settings.`;
 }

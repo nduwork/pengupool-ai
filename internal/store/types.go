@@ -180,7 +180,8 @@ type AgentModels struct {
 }
 
 // ProviderConfig is one saved decision provider. KeyRef names where the key lives:
-// "keychain:<account>" or "env:<VAR>"; the key itself is never in this file.
+// "keyfile:<name>" (the store's keys folder), "env:<VAR>", or an earlier version's
+// "keychain:<account>"; the key itself is never in this file.
 type ProviderConfig struct {
 	Type    string `json:"type"`   // ollama | jev
 	Format  string `json:"format"` // systemone | ollama-systemone

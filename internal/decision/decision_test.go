@@ -33,7 +33,7 @@ func TestOllamaSystemOne(t *testing.T) {
 		t.Skip("set PENGUPOOL_TEST_OLLAMA=1 to call a local Ollama")
 	}
 	res, items, err := Check(context.Background(), store.ProviderConfig{Type: "ollama", Format: "ollama-systemone",
-		Address: "http://127.0.0.1:11434", Model: cmp.Or(os.Getenv("PENGUPOOL_TEST_OLLAMA_MODEL"), "tev1:4b")})
+		Address: "http://127.0.0.1:11434", Model: cmp.Or(os.Getenv("PENGUPOOL_TEST_OLLAMA_MODEL"), "tev1:4b")}, "")
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -2,6 +2,10 @@
 
 Every PenguPool AI release, newest first. Each entry describes that release as it shipped; later releases may have changed or removed what it describes. Downloads are on [GitHub Releases](https://github.com/nduwork/pengupool-ai/releases).
 
+## Unreleased
+
+A decision model's API key no longer goes to the macOS Keychain, so saving it no longer fails with "a keychain cannot be found". A key pasted in Settings → Decision model is saved in `keys/<type>` in PenguPool's data folder (for example `~/.pengupool-ai/v2/keys/jev`), a file only your account can read (folder 0700, file 0600); settings keep only a `keyfile:` reference, and the key is read when it is used, never put into any agent's environment. A key an earlier version saved in the Keychain moves to the file the first time PenguPool reads it; the Keychain item is left as it was, and you can delete it in Keychain Access (service `PenguPool`, account `provider-<type>`). An `env:` reference still reads the host's own environment.
+
 ## 0.12.0
 
 PenguPool is now a general application, no longer tied to one vendor's tools. Muse Code and Muse Spark are removed; the Muse app on your phone works as before (pairing, waiting questions, Chat, the companion tools).

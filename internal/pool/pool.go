@@ -150,6 +150,8 @@ type Pool struct {
 	db              *agentdb.DB               // agents.db: the Compass and logs; nil if it could not open
 	formMu          sync.Mutex                // formation changes apply one at a time
 	saving          sync.Map                  // worktree (real path) → a Commit, push and remove running there: one at a time
+	keySaveMu       sync.Mutex                // one key save or keychain move at a time: a move never writes over a key just saved
+	keyMoveTried    sync.Map                  // provider type → true: its keychain: key was tried this run (moveKeychainKeys)
 
 	reposCache atomic.Pointer[ghRepos] // the GitHub account's repositories
 	// syncFor is the sync repository checked this run (private, writable) and the account's
@@ -641,7 +643,8 @@ func (p *Pool) decider() decision.Provider {
 	p.mu.Unlock()
 	prov := td
 	if prov == nil {
-		prov = decision.FromConfig(p.st.Config().Decision, p.logf)
+		p.moveKeychainKeys()
+		prov = decision.FromConfig(p.st.Config().Decision, p.keyDir(), p.logf)
 	}
 	if prov == nil {
 		return nil
@@ -695,7 +698,7 @@ func (p *Pool) checkTriage(ctx context.Context) {
 	}
 	ctx, cancel := context.WithTimeout(ctx, 30*time.Second)
 	defer cancel()
-	_, items, err := decision.Check(ctx, pc)
+	_, items, err := decision.Check(ctx, pc, p.keyDir())
 	if err == nil && slices.ContainsFunc(items, func(i decision.CheckItem) bool { return !i.OK }) {
 		err = errors.New("it answered plain questions wrong")
 	}

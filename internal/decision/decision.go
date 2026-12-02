@@ -18,6 +18,7 @@ import (
 	"net/url"
 	"os"
 	"os/exec"
+	"path/filepath"
 	"regexp"
 	"slices"
 	"sort"
@@ -90,7 +91,8 @@ var Thresholds = map[string]float64{"route": 0.80, "model": 0.75, "skill": 0.30,
 var Formats = []string{"systemone", "ollama-systemone"}
 
 // FromConfig returns the active provider, or nil when only rules are configured.
-func FromConfig(c store.DecisionConfig, logf func(string, ...any)) Provider {
+// keyDir is the store's keys folder, where keyfile: references point.
+func FromConfig(c store.DecisionConfig, keyDir string, logf func(string, ...any)) Provider {
 	if c.Active == "" {
 		return nil
 	}
@@ -98,7 +100,7 @@ func FromConfig(c store.DecisionConfig, logf func(string, ...any)) Provider {
 	if !ok {
 		return nil
 	}
-	p, err := New(pc)
+	p, err := New(pc, keyDir)
 	if err != nil {
 		logf("decision: %v", err)
 		return nil
@@ -107,11 +109,11 @@ func FromConfig(c store.DecisionConfig, logf func(string, ...any)) Provider {
 }
 
 // New builds a provider from saved settings.
-func New(pc store.ProviderConfig) (Provider, error) {
+func New(pc store.ProviderConfig, keyDir string) (Provider, error) {
 	if err := Validate(pc); err != nil {
 		return nil, err
 	}
-	return &httpProvider{cfg: pc, client: &http.Client{Timeout: 30 * time.Second}}, nil
+	return &httpProvider{cfg: pc, keyDir: keyDir, client: &http.Client{Timeout: 30 * time.Second}}, nil
 }
 
 // Validate checks address syntax and required fields. It says nothing about reachability; that is
@@ -135,8 +137,10 @@ func Validate(pc store.ProviderConfig) error {
 	if needModel && strings.TrimSpace(pc.Model) == "" {
 		return fmt.Errorf("the %s format needs a model string", pc.Format)
 	}
-	if pc.KeyRef != "" && !strings.HasPrefix(pc.KeyRef, "keychain:") && !strings.HasPrefix(pc.KeyRef, "env:") {
-		return fmt.Errorf("key reference must be keychain:<name> or env:<VAR>")
+	if name, ok := strings.CutPrefix(pc.KeyRef, "keyfile:"); ok && !keyName.MatchString(name) {
+		return fmt.Errorf("key file name must be lowercase letters, digits and dashes")
+	} else if !ok && pc.KeyRef != "" && !strings.HasPrefix(pc.KeyRef, "keychain:") && !strings.HasPrefix(pc.KeyRef, "env:") {
+		return fmt.Errorf("key reference must be keyfile:<name>, keychain:<name> or env:<VAR>")
 	}
 	if pc.Type == "jev" && pc.KeyRef == "" {
 		return fmt.Errorf("this provider needs an API key")
@@ -146,6 +150,7 @@ func Validate(pc store.ProviderConfig) error {
 
 type httpProvider struct {
 	cfg    store.ProviderConfig
+	keyDir string
 	client *http.Client
 }
 
@@ -183,7 +188,7 @@ func (p *httpProvider) Decide(ctx context.Context, req Request) (Response, error
 	if err := validQuestions(req.Questions); err != nil {
 		return Response{}, err
 	}
-	key, err := ResolveKey(p.cfg.KeyRef)
+	key, err := ResolveKey(p.keyDir, p.cfg.KeyRef)
 	if err != nil {
 		return Response{}, err
 	}
@@ -440,14 +445,39 @@ func Redact(v any) any {
 	return v
 }
 
-// KeychainService is the macOS Keychain service name for provider keys.
+// KeychainService is the macOS Keychain service name earlier versions saved provider keys under.
+// Those keys are still read (and then moved to a key file); none are written there any more.
 const KeychainService = "PenguPool"
 
-// ResolveKey reads a key from its reference: keychain:<account> or env:<VAR>.
-func ResolveKey(ref string) (string, error) {
+// keyName is what a keyfile: reference may name: a plain file in the keys folder, never a path.
+var keyName = regexp.MustCompile(`^[a-z0-9-]+$`)
+
+// ReadKeychain reads an earlier version's key. Tests replace it: they never call security(1).
+var ReadKeychain = func(account string) (string, error) {
+	out, err := exec.Command("security", "find-generic-password", "-s", KeychainService, "-a", account, "-w").Output()
+	if err != nil {
+		return "", err
+	}
+	return strings.TrimRight(string(out), "\n"), nil
+}
+
+// ResolveKey reads a key from its reference: keyfile:<name> (a file in keyDir), env:<VAR> (the
+// daemon's own environment) or keychain:<account> (an earlier version's). It reads at call time and
+// puts the key in no process environment. Errors never carry the key.
+func ResolveKey(keyDir, ref string) (string, error) {
 	switch {
 	case ref == "":
 		return "", nil
+	case strings.HasPrefix(ref, "keyfile:"):
+		name := strings.TrimPrefix(ref, "keyfile:")
+		if keyDir == "" || !keyName.MatchString(name) {
+			return "", fmt.Errorf("bad key file reference")
+		}
+		b, err := os.ReadFile(filepath.Join(keyDir, name))
+		if err != nil {
+			return "", fmt.Errorf("the saved key file is missing or unreadable; save the key again")
+		}
+		return strings.TrimRight(string(b), "\r\n"), nil
 	case strings.HasPrefix(ref, "env:"):
 		v := os.Getenv(strings.TrimPrefix(ref, "env:"))
 		if v == "" {
@@ -455,26 +485,47 @@ func ResolveKey(ref string) (string, error) {
 		}
 		return v, nil
 	case strings.HasPrefix(ref, "keychain:"):
-		out, err := exec.Command("security", "find-generic-password", "-s", KeychainService, "-a", strings.TrimPrefix(ref, "keychain:"), "-w").Output()
+		k, err := ReadKeychain(strings.TrimPrefix(ref, "keychain:"))
 		if err != nil {
-			return "", fmt.Errorf("the key is not in the OS vault (%v); save it again", err)
+			return "", fmt.Errorf("the key is not in the Keychain (%v); save it again", err)
 		}
-		return strings.TrimRight(string(out), "\n"), nil
+		return k, nil
 	}
 	return "", fmt.Errorf("bad key reference")
 }
 
-// StoreKey saves a key in the macOS Keychain. The key goes to security(1) on stdin, never in argv.
-func StoreKey(account, key string) error {
-	if strings.ContainsAny(account+key, "\"\n\\") {
-		return fmt.Errorf("the key contains characters the vault command cannot take")
+// StoreKeyFile saves a key as keyDir/<name>: the folder 0700, the file 0600, written to a temporary
+// file first and renamed over the old one, so a reader sees the old key or the new one, never half.
+// It returns the keyfile: reference to save in config.
+func StoreKeyFile(keyDir, name, key string) (string, error) {
+	if !keyName.MatchString(name) {
+		return "", fmt.Errorf("bad key file name")
 	}
-	cmd := exec.Command("security", "-i")
-	cmd.Stdin = strings.NewReader(fmt.Sprintf("add-generic-password -U -s %s -a \"%s\" -w \"%s\"\n", KeychainService, account, key))
-	if out, err := cmd.CombinedOutput(); err != nil || strings.Contains(string(out), "error") {
-		return fmt.Errorf("OS vault unavailable: %v %s", err, strings.TrimSpace(string(out)))
+	if strings.ContainsAny(key, "\r\n") {
+		return "", fmt.Errorf("the key must be one line")
 	}
-	return nil
+	if err := os.MkdirAll(keyDir, 0o700); err != nil {
+		return "", fmt.Errorf("cannot make the keys folder: %w", err)
+	}
+	if err := os.Chmod(keyDir, 0o700); err != nil { // MkdirAll leaves an existing folder's mode alone
+		return "", fmt.Errorf("cannot make the keys folder private: %w", err)
+	}
+	f, err := os.CreateTemp(keyDir, "."+name+"-*") // CreateTemp makes it 0600
+	if err != nil {
+		return "", fmt.Errorf("cannot write the key file: %w", err)
+	}
+	_, werr := f.WriteString(key)
+	if cerr := f.Close(); werr == nil {
+		werr = cerr
+	}
+	if werr == nil {
+		werr = os.Rename(f.Name(), filepath.Join(keyDir, name))
+	}
+	if werr != nil {
+		_ = os.Remove(f.Name())
+		return "", fmt.Errorf("cannot write the key file: %w", werr)
+	}
+	return "keyfile:" + name, nil
 }
 
 func sortedKeys(m map[string]string) []string {
@@ -506,8 +557,8 @@ type CheckItem struct {
 // Check asks one question of each type PenguPool asks, about a state whose answers are plain, and
 // grades the answers: a reply in the decision format that gets them wrong is not fit to decide.
 // A calibrated (System One) model must also give the choice's probabilities, which matching weighs.
-func Check(ctx context.Context, pc store.ProviderConfig) (Response, []CheckItem, error) {
-	p, err := New(pc)
+func Check(ctx context.Context, pc store.ProviderConfig, keyDir string) (Response, []CheckItem, error) {
+	p, err := New(pc, keyDir)
 	if err != nil {
 		return Response{}, nil, err
 	}
