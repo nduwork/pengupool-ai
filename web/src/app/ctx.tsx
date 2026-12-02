@@ -122,6 +122,7 @@ const STALE_MS = 10 * 60 * 1000;
  * not offered; their old sessions still run and resume. */
 export const AGENTS = [
   { id: "claude", label: "Claude Code", hint: "Anthropic's coding agent", clear: "/clear", hidden: false },
+  { id: "grok", label: "Grok", hint: "xAI's coding agent", clear: "/new", hidden: false },
   { id: "codex", label: "Codex", hint: "OpenAI's coding agent", clear: "/new", hidden: false },
   { id: "pi", label: "pi", hint: "pi coding agent", clear: "/new", hidden: false },
   { id: "omp", label: "OMP", hint: "oh-my-pi agent", clear: "/new", hidden: false },

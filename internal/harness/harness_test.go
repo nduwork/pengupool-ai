@@ -12,7 +12,7 @@ import (
 
 func TestAgentSpecsWireHooksPerLaunch(t *testing.T) {
 	dir := t.TempDir()
-	for _, k := range []string{Codex, Copilot, Pi} {
+	for _, k := range []string{Codex, Copilot, Pi, Grok} {
 		bin := filepath.Join(dir, k)
 		if err := os.WriteFile(bin, []byte("#!/bin/sh\n"), 0o755); err != nil {
 			t.Fatal(err)
@@ -40,6 +40,18 @@ func TestAgentSpecsWireHooksPerLaunch(t *testing.T) {
 	}
 	if cmd, _, err = Spec(Pi, p); err != nil || cmd[1] != "-e" {
 		t.Fatalf("pi: %v %v", cmd, err)
+	}
+	cmd, _, err = Spec(Grok, p)
+	if err != nil {
+		t.Fatal(err)
+	}
+	b, err = os.ReadFile(filepath.Join(cmd[2], "hooks", "hooks.json"))
+	if err != nil || !strings.Contains(string(b), "hook grok Stop") || !strings.Contains(string(b), "PreToolUse") ||
+		!strings.Contains(strings.Join(cmd, " "), "--plugin-dir") || !strings.Contains(strings.Join(cmd, " "), "--session-id s1") {
+		t.Fatalf("grok plugin: %v %s %v", err, b, cmd)
+	}
+	if strings.Contains(string(b), "PermissionRequest") {
+		t.Fatalf("grok has no PermissionRequest: %s", b)
 	}
 }
 
@@ -93,12 +105,12 @@ func TestWrapAndNewAgents(t *testing.T) {
 // A helper's skills load for its own session only: a flag or a per-session overlay, never an install.
 func TestHelperSkillsLoadPerSession(t *testing.T) {
 	dir := t.TempDir()
-	for _, k := range []string{Claude, OMP, Pi, Copilot, Gemini} {
+	for _, k := range []string{Claude, Grok, OMP, Pi, Copilot, Gemini} {
 		os.WriteFile(filepath.Join(dir, k), []byte("#!/bin/sh\n"), 0o755)
 	}
 	p := Params{SessionID: "s1", Name: "n", Exe: "/x/pengupool", StoreDir: dir, Env: []string{"PATH=" + dir, "HOME=" + t.TempDir()}, SkillRepo: "/skills/ci-debug"}
 	// Read access too: a helper works outside its skill repository and must not be asked to read it.
-	want := map[string]string{Claude: "--add-dir /skills/ci-debug --plugin-dir /skills/ci-debug", Pi: "--skill /skills/ci-debug/skills", OMP: "--config=" + filepath.Join(dir, "harness", "omp-skills-s1.yml"),
+	want := map[string]string{Claude: "--add-dir /skills/ci-debug --plugin-dir /skills/ci-debug", Grok: "--plugin-dir /skills/ci-debug", Pi: "--skill /skills/ci-debug/skills", OMP: "--config=" + filepath.Join(dir, "harness", "omp-skills-s1.yml"),
 		Copilot: "--add-dir /skills/ci-debug", Gemini: "--include-directories /skills/ci-debug"}
 	for k, w := range want {
 		cmd, _, err := Spec(k, p)
@@ -119,19 +131,20 @@ func TestHelperSkillsLoadPerSession(t *testing.T) {
 
 func TestSpecEffort(t *testing.T) {
 	dir := t.TempDir()
-	for _, k := range []string{Claude, Codex, OMP, Pi, Gemini, Copilot} {
+	for _, k := range []string{Claude, Grok, Codex, OMP, Pi, Gemini, Copilot} {
 		if err := os.WriteFile(filepath.Join(dir, k), []byte("#!/bin/sh\n"), 0o755); err != nil {
 			t.Fatal(err)
 		}
 	}
 	for _, c := range []struct{ kind, effort, want string }{
 		{Claude, "high", "--effort high"},
+		{Grok, "high", "--effort high"},
 		{Codex, "low", `-c model_reasoning_effort="low"`},
 		{OMP, "medium", "--thinking medium"},
 		{Pi, "medium", "--thinking medium"},
 		{Gemini, "high", ""},
 		{Copilot, "high", ""},
-		{Claude, "", ""}, {Codex, "", ""}, {OMP, "", ""}, {Pi, "", ""},
+		{Claude, "", ""}, {Grok, "", ""}, {Codex, "", ""}, {OMP, "", ""}, {Pi, "", ""},
 	} {
 		p := Params{SessionID: "s1", Name: "n", Exe: "/x/pengupool", StoreDir: dir, Env: []string{"PATH=" + dir}, Effort: c.effort}
 		cmd, _, err := Spec(c.kind, p)
@@ -194,7 +207,7 @@ func TestShiftEnterPerHarness(t *testing.T) {
 	// (0.84.3: ESC CR is Alt+Enter, which submits; Ctrl+J is its new line). Established: Claude Code
 	// reads ESC CR (what Option+Enter types) as a new line. The rest are not checked live.
 	want := map[string]string{
-		Claude: "\x1b\r", Codex: "\x1b\r", Pi: "\n", OMP: "\x1b\r",
+		Claude: "\x1b\r", Grok: "\x1b\r", Codex: "\x1b\r", Pi: "\n", OMP: "\x1b\r",
 		Copilot: "\x1b\r", Gemini: "\x1b\r", Shell: "\x1b\r", Custom: "\x1b\r",
 	}
 	kinds := []string{Shell, Custom}

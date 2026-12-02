@@ -2,7 +2,8 @@
 // and wired to PenguPool's hooks, and how a team message reaches it.
 //
 // Nothing here edits the user's global harness configuration; every hook arrives per launch.
-// Claude gets hooks, status line and inbound-message policy through --settings; OMP and pi load
+// Claude gets hooks, status line and inbound-message policy through --settings; Grok loads a
+// PenguPool plugin directory (--plugin-dir) whose hooks call back the same way; OMP and pi load
 // PenguPool's extension (--hook / -e); Codex gets hooks through -c overrides; Copilot loads a
 // PenguPool plugin directory (--plugin-dir). So v1 and v2 can be installed side by side.
 package harness
@@ -22,6 +23,7 @@ import (
 
 const (
 	Claude  = "claude"
+	Grok    = "grok"
 	OMP     = "omp"
 	Pi      = "pi"
 	Codex   = "codex"
@@ -54,6 +56,8 @@ type Agent struct {
 // team messages go through PenguPool, which delivers each in the recipient's own way.
 var Agents = []Agent{
 	{ID: Claude, Label: "Claude Code", Hint: "Anthropic's coding agent", Compact: "/compact", Clear: "/clear"},
+	// Typed: Grok has no Claude-style messaging inbox; team messages paste when idle (like Codex).
+	{ID: Grok, Label: "Grok", Hint: "xAI's coding agent", Compact: "/compact", Clear: "/new", Typed: true},
 	{ID: Codex, Label: "Codex", Hint: "OpenAI's coding agent", Compact: "/compact", Clear: "/new", Typed: true},
 	{ID: Pi, Label: "pi", Hint: "pi coding agent", Compact: "/compact", Clear: "/new"},
 	{ID: OMP, Label: "OMP", Hint: "oh-my-pi agent", Compact: "/compact", Clear: "/new"},
@@ -91,6 +95,13 @@ var ClaudeEvents = []string{
 	"PermissionRequest", "Stop", "Notification", "SessionEnd",
 }
 
+// GrokEvents are the Grok Build Terminal UI hooks PenguPool listens to. Same names as Claude's
+// where they overlap; Grok has no PermissionRequest (approvals stay in its TUI).
+var GrokEvents = []string{
+	"SessionStart", "UserPromptSubmit", "PreToolUse", "PostToolUse",
+	"Stop", "Notification", "SessionEnd",
+}
+
 //go:embed omp_extension.ts
 var ompExtension []byte
 
@@ -119,7 +130,7 @@ type Params struct {
 	// exists: Claude and Copilot --add-dir, Gemini --include-directories.
 	// ponytail: Codex, OMP and pi read anywhere already.
 	ReadDirs []string
-	// Effort is "" or a level the agent takes; Claude, Codex, omp and pi take it,
+	// Effort is "" or a level the agent takes; Claude, Grok, Codex, omp and pi take it,
 	// the others ignore it.
 	Effort string
 }
@@ -166,6 +177,31 @@ func spec(kind string, p Params) ([]string, []string, error) {
 		}
 		for _, d := range p.ReadDirs {
 			cmd = append(cmd, "--add-dir", d)
+		}
+		return cmd, env, nil
+	case Grok:
+		bin, err := Lookup(Grok, p.Env)
+		if err != nil {
+			return nil, nil, err
+		}
+		dir, err := WriteGrokPlugin(p.StoreDir, p.Exe)
+		if err != nil {
+			return nil, nil, err
+		}
+		cmd := []string{bin, "--plugin-dir", dir}
+		if p.Resume != "" {
+			cmd = append(cmd, "--resume", p.Resume)
+		} else {
+			cmd = append(cmd, "--session-id", p.SessionID)
+		}
+		if p.Model != "" {
+			cmd = append(cmd, "--model", p.Model)
+		}
+		if p.Effort != "" {
+			cmd = append(cmd, "--effort", p.Effort)
+		}
+		if p.SkillRepo != "" {
+			cmd = append(cmd, "--plugin-dir", p.SkillRepo)
 		}
 		return cmd, env, nil
 	case OMP:
@@ -416,6 +452,39 @@ var copilotEvents = [][2]string{
 	{"postToolUse", "PostToolUse"}, {"agentStop", "Stop"}, {"sessionEnd", "SessionEnd"},
 }
 
+// WriteGrokPlugin places a Grok Build plugin under the store whose hooks call back into PenguPool.
+// It is loaded per launch with --plugin-dir, never installed into ~/.grok.
+func WriteGrokPlugin(storeDir, exe string) (string, error) {
+	dir := filepath.Join(storeDir, "harness", "grok-plugin")
+	hooks := map[string]any{}
+	for _, ev := range GrokEvents {
+		hooks[ev] = []any{map[string]any{"hooks": []any{map[string]any{
+			"type": "command", "command": shellQuote(exe) + " hook grok " + ev, "timeout": 15,
+		}}}}
+	}
+	files := map[string]any{
+		"plugin.json":      map[string]any{"name": "pengupool", "version": "2.0.0", "description": "PenguPool session status and team context"},
+		"hooks/hooks.json": map[string]any{"hooks": hooks},
+	}
+	for name, v := range files {
+		b, _ := json.MarshalIndent(v, "", "  ")
+		path := filepath.Join(dir, name)
+		if old, err := os.ReadFile(path); err == nil && string(old) == string(b) {
+			continue
+		}
+		if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
+			return "", err
+		}
+		if err := os.WriteFile(path+".tmp", b, 0o600); err != nil {
+			return "", err
+		}
+		if err := os.Rename(path+".tmp", path); err != nil {
+			return "", err
+		}
+	}
+	return dir, nil
+}
+
 // WriteCopilotPlugin places a Copilot plugin under the store whose hooks call back into PenguPool.
 // It is loaded per launch with --plugin-dir, never installed into ~/.copilot.
 func WriteCopilotPlugin(storeDir, exe string) (string, error) {
@@ -460,11 +529,15 @@ func Lookup(kind string, env []string) (string, error) {
 		}
 	}
 	// Installers (claude) put binaries in ~/.local/bin, which a GUI-launched daemon's PATH
-	// often lacks.
+	// often lacks. Grok's installer links into ~/.grok/bin.
 	if home, err := os.UserHomeDir(); err == nil {
-		p := filepath.Join(home, ".local", "bin", kind)
-		if st, err := os.Stat(p); err == nil && !st.IsDir() && st.Mode()&0o111 != 0 {
-			return p, nil
+		for _, p := range []string{
+			filepath.Join(home, ".local", "bin", kind),
+			filepath.Join(home, ".grok", "bin", kind),
+		} {
+			if st, err := os.Stat(p); err == nil && !st.IsDir() && st.Mode()&0o111 != 0 {
+				return p, nil
+			}
 		}
 	}
 	return "", fmt.Errorf("harness_unavailable: %s is not on PATH", kind)
