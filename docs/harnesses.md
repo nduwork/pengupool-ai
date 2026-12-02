@@ -8,6 +8,7 @@ finds installed. Source of truth: the agent list in `internal/harness`.
 | --- | --- |
 | **Claude Code** | Hooks and a status line passed in each session's own launch settings |
 | **Claude Code (Ollama)** | Claude Code started through `ollama launch claude`, with the same hooks (below) |
+| **Grok** | A PenguPool plugin directory passed per launch with `--plugin-dir` (Claude-compatible hook events) |
 | **Codex** | Hooks passed per launch with `-c hooks.*` |
 | **pi** and **OMP** | One PenguPool extension shared by both |
 
@@ -20,7 +21,7 @@ Muse Code and OpenCode are no longer supported: their old sessions say so and do
 
 | Job | Done by | Notes |
 | --- | --- | --- |
-| Coding | The agent you pick: Claude Code, Codex, pi or OMP | Each agent chooses its own model; PenguPool passes a model only when you set one, and pins none |
+| Coding | The agent you pick: Claude Code, Grok, Codex, pi or OMP | Each agent chooses its own model; PenguPool passes a model only when you set one, and pins none |
 | Triage: where a preference belongs, whether a check-in can go on, who does a task | Your System One decision model, local or online | Required. Local default: Together AI's Tev1, a Qwen fine-tune, through Ollama; or an online System One endpoint (Jev). Both are calibrated |
 | Send-path triage: who does a task a lead or builder hands one of its members (`Task:` or `--type task`) | The same decision model | Its pick governs: a task it would give another running member of the sender's goes there at p >= 0.80 (a less sure pick leaves it as addressed, marked unsure), with its pick and probability on the message; the sender can keep its own pick with `--override "<reason>"`, which is recorded. A note that hands over no work is not checked. No usable answer within 10 s: the task goes as addressed, marked unavailable. No decision model: no check |
 | Hand-off check: whether the lead should hand its next step to a member | The same decision model | One yes/no before each lead turn (not short answers, notices, or owner prompts that name a member or say "yourself"). A calibrated yes at p >= 0.80 holds the lead's working tools until it sends one of its members a task; a less sure yes is a note only. No answer within 8 s: nothing |
@@ -47,6 +48,7 @@ also apply to sessions you start outside PenguPool:
 | --- | --- | --- |
 | Claude Code | `~/.claude/settings.json` (or `$CLAUDE_CONFIG_DIR`), merged into `permissions.allow` | 10 rules |
 | Codex | `~/.codex/rules/pengupool.rules` (or `$CODEX_HOME`), a file PenguPool owns | 10 rules |
+| Grok | nothing yet: approvals stay in its TUI | — |
 | OMP | nothing: its default approval mode asks nothing | — |
 | pi | nothing: it has no permission prompts | — |
 

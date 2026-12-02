@@ -990,7 +990,11 @@ func stopTurn(t *testing.T, p *Pool, id, h, reply string, active bool, during ..
 	for _, f := range during { // while the agent works
 		f()
 	}
-	return hook("Stop", map[string]any{"last_assistant_message": reply, "stop_hook_active": active})
+	pl := map[string]any{"last_assistant_message": reply, "stop_hook_active": active}
+	if h == harness.Grok { // Grok's hooks send camelCase; snake_case keys stay for the others
+		pl = map[string]any{"lastAssistantMessage": reply, "stopHookActive": active}
+	}
+	return hook("Stop", pl)
 }
 
 func TestGoAheadThroughTheStopHook(t *testing.T) {
@@ -999,7 +1003,7 @@ func TestGoAheadThroughTheStopHook(t *testing.T) {
 		b, _ := json.Marshal(map[string]any{"decision": decision, "reason": autoProceed})
 		return string(b)
 	}
-	for h, shape := range map[string]string{harness.Claude: "block", harness.Codex: "block", harness.Copilot: "block", harness.Gemini: "deny"} {
+	for h, shape := range map[string]string{harness.Claude: "block", harness.Grok: "block", harness.Codex: "block", harness.Copilot: "block", harness.Gemini: "deny"} {
 		t.Run(h, func(t *testing.T) {
 			p, _, sent := gateTeam(t)
 			guide(t, p)
