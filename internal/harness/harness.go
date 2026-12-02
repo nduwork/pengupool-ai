@@ -120,15 +120,16 @@ type Params struct {
 	// agent's own arguments follow it.
 	Wrap string
 	// SkillRepo is a helper's skill repository: its skills/ load natively for this one session
-	// (Claude --plugin-dir, pi --skill, OMP a per-run config overlay); nothing is installed. A helper
+	// (Claude and Grok --plugin-dir, pi --skill, OMP a per-run config overlay); nothing is installed. A helper
 	// works outside it (a worktree or a scratch folder), so the agents that ask before reading
 	// outside their working directory are given read access to it (Claude and Copilot --add-dir,
-	// Gemini --include-directories); Codex, OMP and pi read anywhere.
+	// Gemini --include-directories); Codex, Grok, OMP and pi read anywhere.
 	SkillRepo string
 	// ReadDirs are folders an agent may use outside its working directory (a helper's team
 	// repositories to read, and a team session's own temp folder to write), given where a clean flag
 	// exists: Claude and Copilot --add-dir, Gemini --include-directories.
-	// ponytail: Codex, OMP and pi read anywhere already.
+	// ponytail: Codex, Grok, OMP and pi read anywhere already (Grok has no add-dir flag; its default
+	// sandbox is off).
 	ReadDirs []string
 	// Effort is "" or a level the agent takes; Claude, Grok, Codex, omp and pi take it,
 	// the others ignore it.
@@ -188,6 +189,8 @@ func spec(kind string, p Params) ([]string, []string, error) {
 		if err != nil {
 			return nil, nil, err
 		}
+		// ReadDirs: Grok has no --add-dir (a Claude alias is a no-op); with sandbox off it reads
+		// anywhere, like Codex. SkillRepo loads as a second --plugin-dir when set.
 		cmd := []string{bin, "--plugin-dir", dir}
 		if p.Resume != "" {
 			cmd = append(cmd, "--resume", p.Resume)

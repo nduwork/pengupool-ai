@@ -105,7 +105,7 @@ func TestWrapAndNewAgents(t *testing.T) {
 // A helper's skills load for its own session only: a flag or a per-session overlay, never an install.
 func TestHelperSkillsLoadPerSession(t *testing.T) {
 	dir := t.TempDir()
-	for _, k := range []string{Claude, Grok, OMP, Pi, Copilot, Gemini} {
+	for _, k := range []string{Claude, Grok, Codex, OMP, Pi, Copilot, Gemini} {
 		os.WriteFile(filepath.Join(dir, k), []byte("#!/bin/sh\n"), 0o755)
 	}
 	p := Params{SessionID: "s1", Name: "n", Exe: "/x/pengupool", StoreDir: dir, Env: []string{"PATH=" + dir, "HOME=" + t.TempDir()}, SkillRepo: "/skills/ci-debug"}
@@ -125,6 +125,17 @@ func TestHelperSkillsLoadPerSession(t *testing.T) {
 	for _, k := range []string{Claude, Copilot, Gemini} {
 		if cmd, _, _ := Spec(k, p); strings.Contains(strings.Join(cmd, " "), "/skills/ci-debug") {
 			t.Errorf("%s: a session without a skill got one: %v", k, cmd)
+		}
+	}
+	// Grok (and Codex) take no --add-dir for ReadDirs: they read outside the cwd already.
+	p.ReadDirs = []string{"/tmp/pengupool/team/s1", "/other/repo"}
+	for _, k := range []string{Grok, Codex} {
+		cmd, _, err := Spec(k, p)
+		if err != nil {
+			t.Fatalf("%s: %v", k, err)
+		}
+		if line := strings.Join(cmd, " "); strings.Contains(line, "--add-dir") || strings.Contains(line, "/tmp/pengupool") {
+			t.Errorf("%s: ReadDirs must not become launch flags: %v", k, cmd)
 		}
 	}
 }
