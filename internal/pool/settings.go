@@ -86,7 +86,7 @@ func (p *Pool) providers(_ context.Context, _ struct{}) (any, error) {
 	return map[string]any{
 		"active": c.Active, "providers": c.Providers, "checked": checked, "removed": c.Removed,
 		"formats": decision.Formats, "thresholds": decision.Thresholds,
-		"defaults": defaults,
+		"defaults": defaults, "key_dir": tildePath(p.keyDir()),
 	}, nil
 }
 
@@ -116,10 +116,16 @@ func (p *Pool) providerSave(ctx context.Context, in providerSaveIn) (any, error)
 	if cfg.Decision.Providers == nil {
 		cfg.Decision.Providers = map[string]store.ProviderConfig{}
 	}
+	old := cfg.Decision.Providers[pc.Type].KeyRef
 	cfg.Decision.Providers[pc.Type] = pc
 	cfg.Decision.Removed = slices.DeleteFunc(cfg.Decision.Removed, func(r store.RemovedProvider) bool { return r.Type == pc.Type || !providerTypes[r.Type] })
 	if err := p.st.SaveConfig(cfg); err != nil {
 		return nil, err
+	}
+	if old == "keyfile:"+pc.Type && pc.KeyRef != old { // the pasted key is no longer used: don't keep it
+		if err := os.Remove(filepath.Join(p.keyDir(), pc.Type)); err != nil && !os.IsNotExist(err) {
+			p.logf("decision: the old %s key file was not removed: %v", pc.Type, err)
+		}
 	}
 	p.mu.Lock()
 	delete(p.passed, pc.Type) // saved again (maybe a new key under the same reference): check it again
@@ -168,13 +174,15 @@ func (p *Pool) providerCheck(ctx context.Context, in providerTypeIn) (any, error
 		return map[string]any{"ok": false, "error": "The provider was saved again while it was checked: run Check connection again."}, nil
 	}
 	if err != nil {
-		hint := ""
-		if errors.Is(err, decision.ErrRefused) {
+		hint, msg := "", strings.TrimPrefix(err.Error(), decision.ErrRefused.Error()+": ")
+		if errors.Is(err, decision.ErrKeyRejected) {
+			msg = "The provider rejected the API key: check the key and address"
+		} else if errors.Is(err, decision.ErrRefused) {
 			hint = "The model answered, but not in the decision format: pick a System One decision model."
 		} else if pc.Type == "ollama" {
 			hint = "Is Ollama running (`ollama serve`) and is the model pulled (`ollama pull " + pc.Model + "`)? System One needs Ollama 0.35 or later. PenguPool never installs Ollama or pulls weights."
 		}
-		return map[string]any{"ok": false, "error": err.Error(), "hint": hint}, nil
+		return map[string]any{"ok": false, "error": msg, "hint": hint}, nil
 	}
 	out := map[string]any{"ok": pass, "model": res.Model, "latency_ms": res.Latency.Milliseconds(), "calibrated": res.Calibrated, "checks": items}
 	if !pass {
@@ -1459,4 +1467,14 @@ func (p *Pool) moveKeychainKey(t string) {
 	if err != nil {
 		p.logf("decision: the %s key file is written but the setting was not switched: %v", t, err)
 	}
+}
+
+// tildePath shows a path under the home folder as ~/…, the way the owner would type it.
+func tildePath(path string) string {
+	if home, err := os.UserHomeDir(); err == nil && home != "" {
+		if rest, ok := strings.CutPrefix(path, home+string(filepath.Separator)); ok {
+			return "~/" + rest
+		}
+	}
+	return path
 }

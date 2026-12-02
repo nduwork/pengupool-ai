@@ -3,6 +3,9 @@ package pool
 import (
 	"context"
 	"errors"
+	"io"
+	"net/http"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"strings"
@@ -113,5 +116,52 @@ func TestAKeyFileReferenceIsNotAPath(t *testing.T) {
 	}
 	if _, err := decision.StoreKeyFile(t.TempDir(), "jev", "two\nlines"); err == nil {
 		t.Fatal("a two-line key was saved")
+	}
+}
+
+// A provider that echoes the key in its refusal never gets it onto the screen: a 401 or 403 shows
+// only a plain message, and any other refusal shows the key, whole or as a printed prefix, as [key].
+func TestACheckNeverShowsTheKey(t *testing.T) {
+	noKeychain(t, nil)
+	const key = "sk-audit-PASTE-1234567890"
+	for _, c := range []struct {
+		code int
+		want string
+	}{{401, "rejected the API key"}, {403, "rejected the API key"}, {500, "[key]"}} {
+		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			w.WriteHeader(c.code)
+			_, _ = io.WriteString(w, `{"error":{"message":"Incorrect API key provided: `+key+` (shown as `+key[:12]+`…)"}}`)
+		}))
+		p := testPool(t)
+		if _, err := p.providerSave(context.Background(), providerSaveIn{Provider: store.ProviderConfig{Type: "jev", Format: "systemone", Address: srv.URL}, Key: key}); err != nil {
+			t.Fatal(err)
+		}
+		r, err := p.providerCheck(context.Background(), providerTypeIn{Type: "jev"})
+		srv.Close()
+		if err != nil {
+			t.Fatal(err)
+		}
+		m := r.(map[string]any)
+		shown := m["error"].(string) + " " + m["hint"].(string)
+		if strings.Contains(shown, key[:12]) || strings.Contains(shown, "provider_refused") || !strings.Contains(shown, c.want) {
+			t.Fatalf("HTTP %d showed %q", c.code, shown)
+		}
+	}
+}
+
+// Switching from a pasted key to an env: reference removes the pasted key's file.
+func TestASwitchedReferenceRemovesTheKeyFile(t *testing.T) {
+	noKeychain(t, nil)
+	p := testPool(t)
+	jev := store.ProviderConfig{Type: "jev", Format: "systemone", Address: "https://jev.example/v1"}
+	if _, err := p.providerSave(context.Background(), providerSaveIn{Provider: jev, Key: "sk-pasted"}); err != nil {
+		t.Fatal(err)
+	}
+	jev.KeyRef = "env:JEV_KEY"
+	if _, err := p.providerSave(context.Background(), providerSaveIn{Provider: jev}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(filepath.Join(p.keyDir(), "jev")); !os.IsNotExist(err) {
+		t.Fatalf("keys/jev is still there: %v", err)
 	}
 }

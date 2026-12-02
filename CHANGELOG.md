@@ -4,7 +4,9 @@ Every PenguPool AI release, newest first. Each entry describes that release as i
 
 ## Unreleased
 
-A decision model's API key no longer goes to the macOS Keychain, so saving it no longer fails with "a keychain cannot be found". A key pasted in Settings → Decision model is saved in `keys/<type>` in PenguPool's data folder (for example `~/.pengupool-ai/v2/keys/jev`), a file only your account can read (folder 0700, file 0600); settings keep only a `keyfile:` reference, and the key is read when it is used, never put into any agent's environment. A key an earlier version saved in the Keychain moves to the file the first time PenguPool reads it; the Keychain item is left as it was, and you can delete it in Keychain Access (service `PenguPool`, account `provider-<type>`). An `env:` reference still reads the host's own environment.
+A decision model's API key no longer goes to the macOS Keychain, so saving it no longer fails with "a keychain cannot be found". A key pasted in Settings → Decision model is saved in `keys/<type>` in PenguPool's data folder (for example `~/.pengupool-ai/v2/keys/jev`), a file only your account can read (folder 0700, file 0600); settings keep only a `keyfile:` reference, and the key is read when it is used, never put into any agent's environment. A key an earlier version saved in the Keychain moves to the file the first time PenguPool reads it; the Keychain item is left as it was, and you can delete it in Keychain Access (service `PenguPool`, account `provider-<type>`). An `env:` reference still reads the host's own environment; switching a model to one removes the pasted key's file. The API key hint names the folder.
+
+Check connection no longer shows your API key when a provider repeats it in its refusal: a provider that rejects the key (HTTP 401 or 403) now shows "The provider rejected the API key: check the key and address" and keeps none of the reply, and any other refusal shows the key, and a printed prefix of it, as `[key]`, and no longer starts with `provider_refused:`. The Key reference field lines up with the API key field.
 
 ## 0.12.0
 

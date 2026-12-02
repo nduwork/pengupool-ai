@@ -102,6 +102,8 @@ interface ProvidersResp {
   /** Saved models the host removed because triage no longer speaks their format. */
   removed?: RemovedModel[] | null;
   defaults: Record<string, ProviderCfg>;
+  /** The host's folder of pasted keys, e.g. ~/.pengupool-ai/v2/keys. */
+  key_dir?: string;
 }
 
 // Two kinds of decision model, one slot: local hosted (Ollama) and online (Jev). Either is chosen with Use for triage.
@@ -344,7 +346,7 @@ function Providers(): ReactElement {
         </Label>
         {type !== "ollama" ? (
           <div className="grid grid-cols-2 gap-3">
-            <Label hint={keyHint(saved?.key_ref, type)}>
+            <Label hint={keyHint(saved?.key_ref, type, data.key_dir)}>
               API key
               <Input type="password" value={key} onChange={(e) => setKey(e.target.value)} autoComplete="off" />
             </Label>
@@ -1737,10 +1739,10 @@ function TailscaleChecklist({ rev, onChanged }: { rev: number; onChanged: () => 
 }
 
 /** Where a decision model's key lives, for the API key field's hint. */
-function keyHint(ref: string | undefined, type: string): string {
-  const file = `keys/${type} in PenguPool's data folder`;
+function keyHint(ref: string | undefined, type: string, dir = "PenguPool's keys folder"): string {
+  const file = `${dir}/${type}`;
   if (ref?.startsWith("keyfile:") === true) return `A key is saved in ${file}: only your account can read it.`;
   if (ref?.startsWith("keychain:") === true) return `A key from an earlier version is in the macOS Keychain; it moves to ${file} when next used.`;
   if (ref?.startsWith("env:") === true) return `Read from the host's ${ref.slice(4)} environment variable.`;
-  return `Saved in ${file}, a file only your account can read; never in settings.`;
+  return `A key you paste is saved in ${file}, a file only your account can read; never in settings.`;
 }

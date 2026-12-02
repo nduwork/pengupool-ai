@@ -82,6 +82,8 @@ type Provider interface {
 var (
 	ErrTimeout = errors.New("provider_timeout")
 	ErrRefused = errors.New("provider_refused")
+	// ErrKeyRejected is a 401 or 403: the provider turned the key down. It is also an ErrRefused.
+	ErrKeyRejected = fmt.Errorf("%w: the provider rejected the API key", ErrRefused)
 )
 
 // Thresholds are initial calibration candidates, not validated values.
@@ -228,14 +230,30 @@ func (p *httpProvider) post(ctx context.Context, key string, body any, headers m
 	}
 	defer resp.Body.Close()
 	out, _ := io.ReadAll(io.LimitReader(resp.Body, 4<<20))
+	if resp.StatusCode == http.StatusUnauthorized || resp.StatusCode == http.StatusForbidden {
+		return nil, ErrKeyRejected // its body may echo the key: none of it is kept
+	}
 	if resp.StatusCode/100 != 2 {
-		msg := strings.TrimSpace(string(out))
+		msg := scrubKey(strings.TrimSpace(string(out)), key)
 		if len(msg) > 300 {
 			msg = msg[:300]
 		}
 		return nil, fmt.Errorf("%w: HTTP %d: %s", ErrRefused, resp.StatusCode, msg)
 	}
 	return out, nil
+}
+
+// scrubKey replaces the key, and any printed prefix of it (8 or more characters, as in "sk-proj-ab…"),
+// with [key]: a provider's error body may echo what it was sent.
+func scrubKey(msg, key string) string {
+	if key == "" {
+		return msg
+	}
+	msg = strings.ReplaceAll(msg, key, "[key]")
+	for n := len(key) - 1; n >= 8; n-- {
+		msg = strings.ReplaceAll(msg, key[:n], "[key]")
+	}
+	return msg
 }
 
 // systemOne maps predicates to noul, choices to a criteria map and scores to a criteria list.
