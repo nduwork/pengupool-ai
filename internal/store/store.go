@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"maps"
 	"os"
 	"path/filepath"
 	"slices"
@@ -208,7 +209,12 @@ func (s *Store) State() State {
 func (s *Store) Config() Config {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	return s.cfg
+	c := s.cfg
+	// Callers edit the copy and save it: the decision model's map and list are their own, so an edit
+	// never races a reader of the stored config (the keychain move reads it in the background).
+	c.Decision.Providers = maps.Clone(c.Decision.Providers)
+	c.Decision.Removed = slices.Clone(c.Decision.Removed)
+	return c
 }
 
 // Update applies fn to the state under the store lock and, on success, writes it atomically with a
