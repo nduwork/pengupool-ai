@@ -51,7 +51,7 @@ func cmdEval(args []string) error {
 	if err != nil {
 		return err
 	}
-	r, err := pool.Eval(cfg, eps)
+	r, err := pool.Eval(cfg, filepath.Join(cfgDir, "keys"), eps)
 	if err != nil {
 		return err
 	}

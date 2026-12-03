@@ -36,6 +36,9 @@ type Options struct {
 	Nodes NodeManager
 	// Version is the running PenguPool version, for the update check; empty: no check.
 	Version string
+	// KeyDir is the folder of pasted decision model keys; empty: the store's keys folder. An
+	// evaluation's throwaway store reads the owner's keys from their own store.
+	KeyDir string
 	// RequireOwnerInput: a prompt is the owner's only if the owner pressed Enter in that session
 	// through the app or the owner's terminal (the gateway's OwnerInput). Set by the daemon; tests and
 	// the offline evaluation, which have no gateway, leave it off.
@@ -151,6 +154,7 @@ type Pool struct {
 	formMu          sync.Mutex                // formation changes apply one at a time
 	saving          sync.Map                  // worktree (real path) → a Commit, push and remove running there: one at a time
 	madeMu          sync.Mutex                // counts and makes agent-made cards one at a time (agentworktree.go)
+	keysDir         string                    // Options.KeyDir: empty means the store's keys folder
 	keySaveMu       sync.Mutex                // one key save or keychain move at a time: a move never writes over a key just saved
 	keyMoveTried    sync.Map                  // provider type → true: its keychain: key was tried this run (moveKeychainKeys)
 
@@ -187,7 +191,7 @@ func New(o Options) *Pool {
 	}
 	p := &Pool{
 		triageErr: triageUnchecked, serveKick: make(chan struct{}, 1),
-		st: o.Store, hub: o.Hub, exe: o.Exe, env: env, logf: logf, nodes: o.Nodes, version: o.Version, shutdown: o.Shutdown,
+		st: o.Store, hub: o.Hub, exe: o.Exe, env: env, logf: logf, nodes: o.Nodes, version: o.Version, shutdown: o.Shutdown, keysDir: o.KeyDir,
 		msgSock: map[string]claudeInbox{}, crossOK: map[sessionPair]time.Time{}, injected: map[string]map[string]string{},
 		lastInput: map[string]time.Time{}, pending: map[string][]protocol.TeamMessage{},
 		ownerEnter: map[string][]credit{}, requireOwnerInput: o.RequireOwnerInput,

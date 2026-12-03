@@ -195,3 +195,22 @@ func TestALegacyKeyMoveNeverBlocksTheDecider(t *testing.T) {
 		t.Fatal("decider() waited for the keychain move")
 	}
 }
+
+// A save the host refuses (here a Jev model with no address) leaves the key in use as it was: the
+// key file is written only after the settings are valid and saved.
+func TestARefusedSaveKeepsTheKeyInUse(t *testing.T) {
+	noKeychain(t, nil)
+	p := testPool(t)
+	jev := store.ProviderConfig{Type: "jev", Format: "systemone", Address: "https://jev.example/v1"}
+	if _, err := p.providerSave(context.Background(), providerSaveIn{Provider: jev, Key: "sk-in-use"}); err != nil {
+		t.Fatal(err)
+	}
+	bad := jev
+	bad.Address = ""
+	if _, err := p.providerSave(context.Background(), providerSaveIn{Provider: bad, Key: "sk-refused"}); err == nil {
+		t.Fatal("a Jev model with no address was saved")
+	}
+	if got, _ := decision.ResolveKey(p.keyDir(), "keyfile:jev"); got != "sk-in-use" {
+		t.Fatalf("the refused save replaced the key: %q", got)
+	}
+}

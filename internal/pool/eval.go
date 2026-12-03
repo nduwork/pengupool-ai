@@ -232,7 +232,7 @@ func ratio(n, d int) *float64 {
 
 // evalPool is a Pool over a fresh temporary store: the owner's decision model, one
 // autonomous team holding a session per id. The caller removes the store's directory.
-func evalPool(cfg store.Config, sessions []string) (*Pool, string, error) {
+func evalPool(cfg store.Config, keyDir string, sessions []string) (*Pool, string, error) {
 	dir, err := os.MkdirTemp("", "pengupool-eval-")
 	if err != nil {
 		return nil, "", err
@@ -253,7 +253,7 @@ func evalPool(cfg store.Config, sessions []string) (*Pool, string, error) {
 		s.Domain.Teams = append(s.Domain.Teams, team)
 		return nil
 	})
-	p := New(Options{Store: st, Exe: "pengupool"})
+	p := New(Options{Store: st, Exe: "pengupool", KeyDir: keyDir})
 	if p.db == nil {
 		return nil, dir, errors.New("the evaluation's database did not open")
 	}
@@ -265,8 +265,9 @@ var errNoModel = errors.New("no decision model is configured: nothing can be cla
 // evalExit ends the process on an interrupt; a test replaces it.
 var evalExit = os.Exit
 
-// Eval replays episodes through a temporary pool using cfg's decision model.
-func Eval(cfg store.Config, eps []Episode) (EvalReport, error) {
+// Eval replays episodes through a temporary pool using cfg's decision model, whose keyfile: key is
+// read from keyDir (the owner's store's keys folder).
+func Eval(cfg store.Config, keyDir string, eps []Episode) (EvalReport, error) {
 	if len(eps) == 0 {
 		return EvalReport{}, errors.New("no episodes to replay")
 	}
@@ -276,7 +277,7 @@ func Eval(cfg store.Config, eps []Episode) (EvalReport, error) {
 			ids = append(ids, e.Session)
 		}
 	}
-	p, dir, err := evalPool(cfg, ids)
+	p, dir, err := evalPool(cfg, keyDir, ids)
 	defer os.RemoveAll(dir)
 	if err != nil {
 		return EvalReport{}, err
