@@ -328,7 +328,7 @@ export function TeamMap(): ReactElement {
                   <MidTrunc text={cardBranch(s)} />
                 </span>
               ) : repoName !== "" ? (
-                <span className="min-w-0 truncate">{repoName}</span>
+                <MidTrunc text={repoName} /> /* cut in the middle, as a branch is: the end tells folders apart */
               ) : null}
               {member !== undefined && member.role !== "main" && member.skill_id !== undefined && (s.skill_id ?? "") === "" ? <span className="min-w-0 truncate">&nbsp;·&nbsp;{skillName(domain, member.skill_id)}</span> : null}
             </span>

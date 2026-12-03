@@ -211,9 +211,20 @@ func TestACodexHelperLoadsItsSkills(t *testing.T) {
 	if fi, _ := os.Lstat(filepath.Join(other, ".agents", "skills")); fi == nil || fi.Mode()&os.ModeSymlink != 0 {
 		t.Fatal("an existing .agents/skills was replaced")
 	}
-	p.linkCodexSkills(skill, skill) // inside the skill folder: never
-	if _, err := os.Lstat(filepath.Join(skill, ".agents")); !os.IsNotExist(err) {
-		t.Fatalf("linked inside the skill folder: %v", err)
+	// Never inside the skill's clone: neither its own folder nor elsewhere in the clone.
+	clone := filepath.Join(p.repoClonesDir(), "o", "hub")
+	for _, in := range []string{skill, clone, filepath.Join(clone, "agents")} {
+		p.linkCodexSkills(in, skill)
+		if _, err := os.Lstat(filepath.Join(in, ".agents")); !os.IsNotExist(err) {
+			t.Fatalf("linked inside the skill's clone at %s: %v", in, err)
+		}
+	}
+	// A link to where the skill used to be (a sync moved its clone) is replaced with the current one.
+	moved := filepath.Join(p.repoClonesDir(), "o", "hub2", "agents", "x")
+	os.MkdirAll(filepath.Join(moved, "skills"), 0o755)
+	p.linkCodexSkills(cwd, moved)
+	if to, err := os.Readlink(filepath.Join(cwd, ".agents", "skills")); err != nil || to != filepath.Join(moved, "skills") {
+		t.Fatalf("a stale link stayed: %q %v", to, err)
 	}
 }
 

@@ -667,20 +667,32 @@ func agentIDs() string {
 
 // linkCodexSkills loads a Codex helper's skills from its first turn: Codex reads <cwd>/.agents/skills and
 // has no flag for another folder, so a helper working in a folder of the store gets that path as a link
-// to its skill folder's skills/. Never inside the skill folder itself, and an entry already there is left.
+// to its skill folder's skills/. Never inside the skill's clone (it stays clean for updates). A link to
+// where the skill used to be (a library sync moved it) is replaced; a real file or folder there is left.
 func (p *Pool) linkCodexSkills(cwd, repo string) {
 	if !within(cwd, p.st.Dir()) || within(cwd, repo) {
 		return
 	}
-	link := filepath.Join(cwd, ".agents", "skills")
-	if _, err := os.Lstat(link); err == nil {
+	if root := p.repoCloneRoot(repo); root != "" && within(cwd, root) {
 		return
+	}
+	link, want := filepath.Join(cwd, ".agents", "skills"), filepath.Join(repo, "skills")
+	if got, err := os.Readlink(link); err == nil {
+		if got == want {
+			return
+		}
+		if err := os.Remove(link); err != nil {
+			p.logf("pool: codex skills for %s: %v", cwd, err)
+			return
+		}
+	} else if _, err := os.Lstat(link); err == nil {
+		return // a real file or folder: the agent's own
 	}
 	if err := os.MkdirAll(filepath.Dir(link), 0o700); err != nil {
 		p.logf("pool: codex skills for %s: %v", cwd, err)
 		return
 	}
-	if err := os.Symlink(filepath.Join(repo, "skills"), link); err != nil {
+	if err := os.Symlink(want, link); err != nil {
 		p.logf("pool: codex skills for %s: %v", cwd, err)
 	}
 }
