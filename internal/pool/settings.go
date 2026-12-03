@@ -136,10 +136,15 @@ func (p *Pool) providerSave(ctx context.Context, in providerSaveIn) (any, error)
 		if c.Decision.Providers == nil {
 			c.Decision.Providers = map[string]store.ProviderConfig{}
 		}
-		old = c.Decision.Providers[pc.Type].KeyRef
-		if newFile == "" && strings.HasPrefix(pc.KeyRef, "keyfile:") {
-			// No key pasted: keep the key saved now. A key file is named only by the save that wrote it, so
-			// a tab opened before another one replaced the key never brings back the earlier reference.
+		cur := c.Decision.Providers[pc.Type]
+		old = cur.KeyRef
+		if newFile == "" && strings.HasPrefix(pc.KeyRef, "keyfile:") && pc.KeyRef != old {
+			// No key pasted, from a tab opened before another save replaced the key. The key saved now
+			// belongs to the address saved with it: keep it only when this save keeps that address, and
+			// never pair it with the old address this tab still shows.
+			if strings.TrimRight(pc.Address, "/") != strings.TrimRight(cur.Address, "/") {
+				return conflict("the %s model was saved from another window with a different address and key: reload Settings and save again", pc.Type)
+			}
 			pc.KeyRef = old
 		}
 		c.Decision.Providers[pc.Type] = pc
@@ -1524,20 +1529,32 @@ func keyFileName(t string) string {
 // keySweepDelay is how long an unused key file is kept, so a decision that read its settings before
 // a save still finds its key. ponytail: a fixed grace period; a decision held up longer than this
 // fails once and is asked again.
-var keySweepDelay = time.Minute
+const keySweepDelay = time.Minute
 
 // sweepKeyFilesSoon removes the key files no saved model names, after keySweepDelay.
-func (p *Pool) sweepKeyFilesSoon() { time.AfterFunc(keySweepDelay, p.sweepKeyFiles) }
+// Each retirement schedules its own sweep, and a sweep runs only once keySweepDelay has passed since
+// the latest one: a key retired just before an earlier save's timer fires still gets its full minute.
+func (p *Pool) sweepKeyFilesSoon() {
+	p.keyRetired.Store(time.Now().UnixNano())
+	time.AfterFunc(p.keySweepDelay, func() { p.sweepKeys(true) })
+}
+
+// sweepKeyFiles sweeps now: at startup, before any save can retire a key.
+func (p *Pool) sweepKeyFiles() { p.sweepKeys(false) }
 
 // sweepKeyFiles removes every file in the keys folder that no saved model's keyfile: reference names
 // (a replaced key, a reference switched to env:, one left by a save that stopped half-way). Under
-// keySaveMu: a save writes its file and the setting that names it under the same lock.
-func (p *Pool) sweepKeyFiles() {
+// keySaveMu: a save writes its file and the setting that names it under the same lock. A timed sweep
+// skips while the latest retired key is younger than keySweepDelay; that key's own timer sweeps later.
+func (p *Pool) sweepKeys(timed bool) {
 	if p.keysDir != "" { // an evaluation reads the owner's keys; it never removes them
 		return
 	}
 	p.keySaveMu.Lock()
 	defer p.keySaveMu.Unlock()
+	if timed && time.Since(time.Unix(0, p.keyRetired.Load())) < p.keySweepDelay {
+		return
+	}
 	used := map[string]bool{}
 	for _, pc := range p.st.Config().Decision.Providers {
 		if name, ok := strings.CutPrefix(pc.KeyRef, "keyfile:"); ok {

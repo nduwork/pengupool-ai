@@ -306,3 +306,56 @@ func TestAReplacedKeyStaysForADecisionUnderWay(t *testing.T) {
 		t.Fatalf("the decision under way lost its key: %q, %v", got, err)
 	}
 }
+
+// A tab opened before another save changed the address and key cannot pair the key saved now with
+// the old address it still shows: that save is refused, and the saved address keeps its own key.
+func TestAStaleAddressNeverGetsTheCurrentKey(t *testing.T) {
+	noKeychain(t, nil)
+	p := testPool(t)
+	a := store.ProviderConfig{Type: "jev", Format: "systemone", Address: "https://a.example/v1"}
+	if _, err := p.providerSave(context.Background(), providerSaveIn{Provider: a, Key: "sk-a"}); err != nil {
+		t.Fatal(err)
+	}
+	stale := p.st.Config().Decision.Providers["jev"]
+	b := a
+	b.Address = "https://b.example/v1"
+	if _, err := p.providerSave(context.Background(), providerSaveIn{Provider: b, Key: "sk-b"}); err != nil {
+		t.Fatal(err)
+	}
+	stale.Model = "edited"
+	if _, err := p.providerSave(context.Background(), providerSaveIn{Provider: stale}); err == nil {
+		t.Fatal("a stale tab's save with the old address was taken")
+	}
+	got := p.st.Config().Decision.Providers["jev"]
+	if key, _ := decision.ResolveKey(p.keyDir(), got.KeyRef); got.Address != b.Address || key != "sk-b" {
+		t.Fatalf("saved %s with key %q", got.Address, key)
+	}
+}
+
+// A replaced key keeps its full grace period from when it stopped being used, not from an earlier
+// save's timer.
+func TestAKeyRetiredLateKeepsItsGracePeriod(t *testing.T) {
+	noKeychain(t, nil)
+	p := testPool(t)
+	p.keySweepDelay = 300 * time.Millisecond
+	jev := store.ProviderConfig{Type: "jev", Format: "systemone", Address: "https://jev.example/v1"}
+	save := func(k string) string {
+		if _, err := p.providerSave(context.Background(), providerSaveIn{Provider: jev, Key: k}); err != nil {
+			t.Fatal(err)
+		}
+		return p.st.Config().Decision.Providers["jev"].KeyRef
+	}
+	save("sk-1")
+	save("sk-2") // retires sk-1: a sweep at +300ms
+	second := p.st.Config().Decision.Providers["jev"].KeyRef
+	time.Sleep(250 * time.Millisecond)
+	save("sk-3")                       // retires sk-2 at +250ms
+	time.Sleep(150 * time.Millisecond) // +400ms: the first timer has fired
+	if got, err := decision.ResolveKey(p.keyDir(), second); err != nil || got != "sk-2" {
+		t.Fatalf("a key retired 150ms ago was swept: %q, %v", got, err)
+	}
+	time.Sleep(400 * time.Millisecond) // +800ms: sk-2's own minute is up
+	if _, err := decision.ResolveKey(p.keyDir(), second); err == nil {
+		t.Fatal("the retired key was never swept")
+	}
+}

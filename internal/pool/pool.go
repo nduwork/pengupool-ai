@@ -155,6 +155,8 @@ type Pool struct {
 	saving          sync.Map                  // worktree (real path) → a Commit, push and remove running there: one at a time
 	madeMu          sync.Mutex                // counts and makes agent-made cards one at a time (agentworktree.go)
 	keysDir         string                    // Options.KeyDir: empty means the store's keys folder
+	keySweepDelay   time.Duration             // keySweepDelay; tests shorten it
+	keyRetired      atomic.Int64              // when a key file last stopped being used (UnixNano): sweeps wait keySweepDelay after it
 	keySaveMu       sync.Mutex                // one key save or keychain move at a time: a move never writes over a key just saved
 	keyMoveTried    sync.Map                  // provider type → true: its keychain: key was tried this run (moveKeychainKeys)
 
@@ -189,7 +191,7 @@ func New(o Options) *Pool {
 	if env == nil {
 		env = withUserPath(agentEnv(os.Environ()), os.Getenv("HOME"))
 	}
-	p := &Pool{
+	p := &Pool{keySweepDelay: keySweepDelay,
 		triageErr: triageUnchecked, serveKick: make(chan struct{}, 1),
 		st: o.Store, hub: o.Hub, exe: o.Exe, env: env, logf: logf, nodes: o.Nodes, version: o.Version, shutdown: o.Shutdown, keysDir: o.KeyDir,
 		msgSock: map[string]claudeInbox{}, crossOK: map[sessionPair]time.Time{}, injected: map[string]map[string]string{},
@@ -200,7 +202,7 @@ func New(o Options) *Pool {
 	p.loadInboxes()
 	p.expireStaleApprovals()
 	p.dropRetiredProviders()
-	go p.sweepKeyFiles() // key files a save or a move left behind
+	p.sweepKeyFiles() // key files a save or a move left behind, before any save can retire one
 	p.refreshAgentPermissions()
 	p.readBranches()
 	if db, err := agentdb.Open(filepath.Join(o.Store.Dir(), "agents.db")); err != nil {
