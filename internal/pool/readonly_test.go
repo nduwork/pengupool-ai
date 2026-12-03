@@ -122,12 +122,14 @@ func TestSkillContextSaysReadOnly(t *testing.T) {
 		t.Fatal(err)
 	}
 	p := &Pool{exe: "pengupool", st: st}
-	installed := filepath.Join(st.Dir(), "skills", "x")
-	var b strings.Builder
-	p.renderSkill(&b, &protocol.Skill{Name: "x", Path: installed, Source: "git"})
-	if !strings.Contains(b.String(), "Your installed skill files in "+installed+" are read-only: never edit them.\n") || strings.Contains(b.String(), "Temp files") {
-		t.Fatalf("%s", b.String())
+	for _, installed := range []string{filepath.Join(st.Dir(), "helper-repos", "o", "hub", "agents", "x"), filepath.Join(st.Dir(), "skills", "x")} {
+		var b strings.Builder
+		p.renderSkill(&b, &protocol.Skill{Name: "x", Path: installed, Source: "git"})
+		if !strings.Contains(b.String(), "Your installed skill files in "+installed+" are read-only: never edit them or add files there.") || strings.Contains(b.String(), "Temp files") {
+			t.Fatalf("%s", b.String())
+		}
 	}
+	var b strings.Builder
 	b.Reset()
 	p.renderSkill(&b, &protocol.Skill{Name: "x", Path: "/work/marketplace/agents/x", Source: "local"})
 	if strings.Contains(b.String(), "read-only") {

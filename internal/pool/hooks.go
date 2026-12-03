@@ -660,44 +660,52 @@ func (p *Pool) guardStore(payload []byte) (HookOut, bool) {
 	return HookOut{}, false
 }
 
-// guardSkill refuses a helper's file edit (Write, Edit, MultiEdit, NotebookEdit and the other agents'
-// write tools) of an installed skill file: one Git tracks in a clone PenguPool installed under
-// <store>/skills. Git decides, not the file's mode, which the helper can change and the library sync
-// lifts while it runs. A new file or folder there is fine, and a checkout the owner works in is never
-// guarded. A shell command is left to the read-only files and the context: matching commands would be guesswork.
+// guardSkill refuses a file edit (Write, Edit, MultiEdit, NotebookEdit and the other agents' write
+// tools) anywhere in PenguPool's helper clones (<store>/helper-repos): no one writes there, a helper least
+// of all; it works in its own folder. In an earlier version's per-helper clone under <store>/skills, a
+// helper's edit of a file Git tracks is refused (Git decides, not the file's mode). A checkout the owner
+// works in is never guarded. A shell command is left to the read-only files and the context: matching
+// commands would be guesswork.
 func (p *Pool) guardSkill(s store.Session, pl map[string]any) (HookOut, bool) {
 	path := changedFile(pl)
-	if path == "" || s.SkillID == "" || (!filepath.IsAbs(path) && s.Cwd == "") {
-		return HookOut{}, false
-	}
-	d := p.st.State().Domain
-	sk := findSkill(&d, s.SkillID)
-	if sk == nil || sk.Path == "" || sk.Source != "git" || !within(sk.Path, filepath.Join(p.st.Dir(), "skills")) {
+	if path == "" || (!filepath.IsAbs(path) && s.Cwd == "") {
 		return HookOut{}, false
 	}
 	if !filepath.IsAbs(path) {
 		path = filepath.Join(s.Cwd, path)
 	}
 	path = filepath.Clean(path)
-	if !within(path, sk.Path) {
-		return HookOut{}, false
+	d := p.st.State().Domain
+	sk := findSkill(&d, s.SkillID)
+	name := "PenguPool's helper clones are"
+	if sk != nil {
+		name = sk.Name + "'s installed skill files are"
 	}
-	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
-	defer cancel()
-	if _, err := p.gitIn(ctx, sk.Path, "ls-files", "--error-unmatch", "--", path); err != nil {
-		return HookOut{}, false // untracked: the helper's own
+	if !p.inRepoClones(path) {
+		if sk == nil || sk.Path == "" || sk.Source != "git" || !within(sk.Path, filepath.Join(p.st.Dir(), "skills")) || !within(path, sk.Path) {
+			return HookOut{}, false
+		}
+		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		defer cancel()
+		if _, err := p.gitIn(ctx, sk.Path, "ls-files", "--error-unmatch", "--", path); err != nil {
+			return HookOut{}, false // untracked: the helper's own
+		}
 	}
 	tmp := ""
+	team := ""
 	if t := teamOf(&d, s.ID); t != nil {
-		if dir, _ := ensureTemp(t.ID, s.ID); dir != "" {
+		team = t.ID
+	}
+	if key := p.helperScratchKey(team, s.SkillID); key != "" {
+		if dir, _ := ensureTemp(key, s.ID); dir != "" {
 			tmp = "; put temporary files in " + dir
 		}
 	}
 	return hookJSON(map[string]any{"hookSpecificOutput": map[string]any{
 		"hookEventName":      "PreToolUse",
 		"permissionDecision": "deny",
-		"permissionDecisionReason": fmt.Sprintf("PenguPool: %s's installed skill files are read-only%s. The record is PenguPool's: search it with `%s search`.",
-			sk.Name, tmp, p.cli()),
+		"permissionDecisionReason": fmt.Sprintf("PenguPool: %s read-only%s. The record is PenguPool's: search it with `%s search`.",
+			name, tmp, p.cli()),
 	}}), true
 }
 

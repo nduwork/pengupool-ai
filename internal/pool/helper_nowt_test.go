@@ -52,7 +52,7 @@ func TestHelperHasNoWorktree(t *testing.T) {
 		return nil
 	})
 	for _, c := range []struct{ skill, cwd string }{
-		{"sk-local", filepath.Join(st.Dir(), "work", "team1111")},
+		{"sk-local", local},
 		{"sk-git", installed},
 	} {
 		res, err := p.placeHelper(ctx, placeIn{TeamID: "team1111", SkillID: c.skill})
@@ -63,7 +63,7 @@ func TestHelperHasNoWorktree(t *testing.T) {
 		if m.Worktree != "" || m.Branch != "" {
 			t.Fatalf("%s has a worktree: %+v", c.skill, m)
 		}
-		if s, _ := p.session(m.SessionID); s.Cwd != c.cwd {
+		if s, _ := p.session(m.SessionID); s.Cwd != p.helperCwd(m.SessionID) || within(s.Cwd, c.cwd) { // its own folder, never its skill folder
 			t.Fatalf("%s runs in %q, want %q", c.skill, s.Cwd, c.cwd)
 		}
 		// Its own temp folder, made at launch and named in its context; no other place for temp files.
@@ -203,8 +203,8 @@ func TestDuplicateSpecialist(t *testing.T) {
 	p, st, installed, work, _ := dupPool(t)
 	ctx := context.Background()
 	for _, c := range []struct{ skill, name, cwd string }{
-		{"sk-rev", "pr-review-agent", installed},
-		{"sk-rev", "pr-review-agent-2", filepath.Join(work, "pr-review-agent-2")},
+		{"sk-rev", "pr-review-agent", ""}, // "": a helper runs in its own folder, <store>/tmp/<session>
+		{"sk-rev", "pr-review-agent-2", ""},
 		{"sk-hub", "hub-agent", filepath.Join(work, "hub-agent")},
 		{"sk-hub", "hub-agent-2", filepath.Join(work, "hub-agent-2")},
 	} {
@@ -212,7 +212,10 @@ func TestDuplicateSpecialist(t *testing.T) {
 		if m.Name != c.name {
 			t.Fatalf("name %q, want %q", m.Name, c.name)
 		}
-		if got := cwdOf(t, p, m.SessionID); got != c.cwd {
+		if c.cwd == "" {
+			c.cwd = p.helperCwd(m.SessionID)
+		}
+		if got := cwdOf(t, p, m.SessionID); got != c.cwd || within(got, installed) {
 			t.Fatalf("%s runs in %q, want %q", c.name, got, c.cwd)
 		}
 		if _, err := p.messageSend(ctx, sendIn{From: "leadaaaaaaaa", To: m.SessionID, Text: "hello " + c.name}); err != nil {
@@ -237,7 +240,7 @@ func TestDuplicateSpecialist(t *testing.T) {
 // A rename never lets a later copy share a folder or the skill clone: folders follow the copy
 // number fixed at add time, not the name.
 func TestDuplicateSpecialistRename(t *testing.T) {
-	p, _, clone, work, _ := dupPool(t)
+	p, _, clone, _, _ := dupPool(t)
 	ctx := context.Background()
 	a := place(t, p, "sk-rev")
 	b := place(t, p, "sk-rev")
@@ -259,7 +262,7 @@ func TestDuplicateSpecialistRename(t *testing.T) {
 		}
 		seen[cwd] = m.Name
 	}
-	if cwdOf(t, p, c.SessionID) == clone || cwdOf(t, p, c.SessionID) != filepath.Join(work, "pr-review-agent-3") {
+	if cwdOf(t, p, c.SessionID) == clone || cwdOf(t, p, c.SessionID) != p.helperCwd(c.SessionID) {
 		t.Fatalf("third copy runs in %q", cwdOf(t, p, c.SessionID))
 	}
 	// A hub renamed to its next copy's name: the next copy still gets a folder of its own.
@@ -361,8 +364,8 @@ func TestDuplicateSpecialistLeaveThenAdd(t *testing.T) {
 	_ = clone
 }
 
-// A copy serving another team (in the shared skill clone) does not make this team's first add a
-// second copy: it is copy 1, in the clone, as before.
+// A copy serving another team does not make this team's first add a second copy: it is copy 1, in its
+// own folder.
 func TestDuplicateSpecialistOtherTeam(t *testing.T) {
 	p, st, clone, _, _ := dupPool(t)
 	_ = st.Update(func(s *store.State) error {
@@ -371,7 +374,7 @@ func TestDuplicateSpecialistOtherTeam(t *testing.T) {
 		return nil
 	})
 	m := place(t, p, "sk-rev")
-	if m.Copy >= 2 || m.Name != "pr-review-agent" || cwdOf(t, p, m.SessionID) != clone {
-		t.Fatalf("first add here: %+v in %q, want copy 1 in the clone %q", m, cwdOf(t, p, m.SessionID), clone)
+	if m.Copy >= 2 || m.Name != "pr-review-agent" || cwdOf(t, p, m.SessionID) != p.helperCwd(m.SessionID) {
+		t.Fatalf("first add here: %+v in %q, want copy 1 in its own folder, not the clone %q", m, cwdOf(t, p, m.SessionID), clone)
 	}
 }

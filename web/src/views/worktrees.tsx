@@ -37,6 +37,19 @@ export function branchLabel(b: string | undefined): string {
   return b === undefined || b === "" ? "" : b === "HEAD" ? "detached" : b;
 }
 
+/** The branch a session shows anywhere (card, hover): none for a helper (a session started from the
+ * Skill library, so keyed on its skill, not on any wording), which always reads its skills from main. */
+export function cardBranch(s: { branch?: string; skill_id?: string }): string {
+  return (s.skill_id ?? "") !== "" ? "" : branchLabel(s.branch);
+}
+
+/** What a map card shows where it has no branch: a helper's agent (its skill's name, keyed on its
+ * skill), else the folder's name. A helper whose skill is gone shows its folder. */
+export function cardPlace(s: { cwd: string; skill_id?: string }, skillName: (id: string) => string): string {
+  const name = (s.skill_id ?? "") !== "" ? skillName(s.skill_id ?? "") : "";
+  return name !== "" ? name : (s.cwd.split("/").filter(Boolean).pop() ?? "");
+}
+
 /** Where MidTrunc splits a name: not at all when it is short (one span, so "main" never reads
  * "ma in"), else into a start that gives way and its last 10 characters. */
 export function midSplit(text: string): [string, string] | null {

@@ -4,6 +4,7 @@ import { Unplug } from "lucide-react";
 import { harnessLabel, HOOKS_LONG, hooksAction, shownStatus, statusStyle, useApp } from "../../app/ctx";
 import type { SessionView } from "../../protocol/control";
 import { parseRunLog } from "../runlog";
+import { cardBranch } from "../worktrees";
 
 // Small pieces shared by the map's session tiles.
 
@@ -41,7 +42,7 @@ export function SessionHover({ s }: { s: SessionView }): ReactElement {
         </span>
       ) : null}
       {last !== "" ? <span className="text-muted-foreground [overflow-wrap:anywhere]">{last}</span> : null}
-      {s.branch !== undefined && s.branch !== "" ? <span className="font-mono text-muted-foreground">{s.branch}</span> : null}
+      {cardBranch(s) !== "" ? <span className="font-mono text-muted-foreground">{cardBranch(s)}</span> : null}
       <span className="font-mono text-faint [overflow-wrap:anywhere]">{s.cwd}</span>
     </div>
   );

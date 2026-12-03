@@ -264,6 +264,10 @@ func (s Session) clone() Session {
 
 // View converts a session record into its protocol representation.
 func (s Session) View() protocol.SessionView {
+	branch := s.Branch
+	if s.SkillID != "" { // a helper shows no branch: it reads its skills from main
+		branch = ""
+	}
 	v := protocol.SessionView{
 		ID:        s.ID,
 		Name:      s.Name,
@@ -285,7 +289,7 @@ func (s Session) View() protocol.SessionView {
 		Role:       s.Role,
 		SkillID:    s.SkillID,
 		ContextPct: s.ContextPct,
-		Branch:     s.Branch,
+		Branch:     branch,
 		RunLog:     s.RunLog,
 		ActiveAt:   RFC3339(s.ActiveAt),
 		Summary:    s.Summary,

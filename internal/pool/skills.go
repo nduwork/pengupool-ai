@@ -49,6 +49,7 @@ type skillAddIn struct {
 	Create       bool              `json:"create,omitempty"` // scaffold a new skill repository at Path
 	Auto         bool              `json:"-"`                // installed by the library sync, not the owner: off the map
 	Task         string            `json:"task,omitempty"`   // skill name for a new repository
+	Shared       bool              `json:"-"`                // URL: the skill is Subdir of the repository's shared helper clone on main (ensureRepoClone)
 }
 
 func (p *Pool) skillAdd(ctx context.Context, in skillAddIn) (_ any, err error) {
@@ -57,7 +58,7 @@ func (p *Pool) skillAdd(ctx context.Context, in skillAddIn) (_ any, err error) {
 		home, _ := os.UserHomeDir()
 		path = filepath.Join(home, path[2:])
 	}
-	if !filepath.IsAbs(path) {
+	if !filepath.IsAbs(path) && !in.Shared {
 		return nil, invalid("a helper needs an absolute path")
 	}
 	path = filepath.Clean(path)
@@ -67,6 +68,20 @@ func (p *Pool) skillAdd(ctx context.Context, in skillAddIn) (_ any, err error) {
 		task := slug(firstNonEmpty(in.Task, in.Name))
 		if err := scaffold(path, filepath.Base(path), task, firstNonEmpty(in.Description, in.Method, task)); err != nil {
 			return nil, err
+		}
+	case in.URL != "" && in.Shared:
+		p.cloneMu.RLock() // the orphan clean-up waits until the helper is registered
+		defer p.cloneMu.RUnlock()
+		root, cerr := p.ensureRepoClone(ctx, in.URL)
+		if cerr != nil {
+			return nil, cerr
+		}
+		if !filepath.IsLocal(filepath.FromSlash(in.Subdir)) && in.Subdir != "" {
+			return nil, invalid("the skill's folder %q must be inside its repository", in.Subdir)
+		}
+		source, commit, path = "git", headCommit(root), filepath.Join(root, filepath.FromSlash(in.Subdir))
+		if _, err := absDir(path); err != nil {
+			return nil, invalid("%s has no folder %s on %s", in.URL, in.Subdir, helperBranch)
 		}
 	case in.URL != "":
 		p.cloneMu.RLock() // the orphan clean-up waits until the clone is registered
@@ -127,7 +142,7 @@ func (p *Pool) skillAdd(ctx context.Context, in skillAddIn) (_ any, err error) {
 	err = p.update(func(st *store.State) error {
 		// PenguPool's own clones are registered by the Helper hub; a folder of
 		// them added by hand may be one a delete is removing.
-		if in.URL == "" && !in.Create && within(path, filepath.Join(p.st.Dir(), "skills")) {
+		if in.URL == "" && !in.Create && (within(path, filepath.Join(p.st.Dir(), "skills")) || p.inRepoClones(path)) {
 			return invalid("%s is one of PenguPool's own clones and no helper's; install the helper from the Helper hub instead", path)
 		}
 		for _, o := range st.Domain.Skills {
@@ -371,9 +386,11 @@ func (p *Pool) deleteHelper(ctx context.Context, in skillDeleteIn) (any, error) 
 			out["folder_kept"] = "its clone could not be removed: " + err.Error()
 		} else {
 			out["folder_removed"] = true
-			// The category folder it sat in goes too once empty; <store>/skills itself stays.
-			if cat := filepath.Dir(folder); within(cat, filepath.Join(p.st.Dir(), "skills")) && realPath(cat) != realPath(filepath.Join(p.st.Dir(), "skills")) {
-				removeIfEmpty(cat)
+			// The category (or owner) folder it sat in goes too once empty; the top folders stay.
+			for _, top := range []string{filepath.Join(p.st.Dir(), "skills"), p.repoClonesDir()} {
+				if cat := filepath.Dir(folder); within(cat, top) && realPath(cat) != realPath(top) {
+					removeIfEmpty(cat)
+				}
 			}
 		}
 	}

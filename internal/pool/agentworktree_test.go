@@ -253,13 +253,13 @@ func TestAHelperStaysOnItsBranch(t *testing.T) {
 		t.Fatal(err)
 	}
 	helper, _ := p.session(res.(protocol.SessionView).ID)
-	if helper.SkillID != "sk1" || !samePath(helper.Cwd, repo) {
+	if helper.SkillID != "sk1" || helper.Cwd != p.helperCwd(helper.ID) || helper.View().Branch != "" {
 		t.Fatalf("helper %+v", helper)
 	}
-	// A second copy while the first runs in the clone gets a folder of its own.
+	// A second copy gets a folder of its own too.
 	if res2, err := call(t, p, true, "session.launch", map[string]any{"harness": "claude", "skill_id": "sk1"}); err != nil {
 		t.Fatal(err)
-	} else if c2, _ := p.session(res2.(protocol.SessionView).ID); within(c2.Cwd, repo) {
+	} else if c2, _ := p.session(res2.(protocol.SessionView).ID); within(c2.Cwd, repo) || c2.Cwd == helper.Cwd {
 		t.Fatalf("two helpers share %s", c2.Cwd)
 	} else {
 		p.setSession(c2.ID, func(s *store.Session) { s.State = "exited" })
@@ -285,9 +285,9 @@ func TestAHelperStaysOnItsBranch(t *testing.T) {
 		t.Fatalf("dismiss: %v", err)
 	}
 
-	// Once the helper stops, the folder's owner may switch it again; a non-helper never was refused.
+	// A helper's clone stays on main even when no session of it runs: helpers read their skills from main.
 	p.setSession(helper.ID, func(s *store.Session) { s.State = "exited" })
-	if _, err := call(t, p, true, "repo.checkout", map[string]any{"path": repo, "branch": "other"}); err != nil || gitBranch(repo) != "other" {
+	if _, err := call(t, p, true, "repo.checkout", map[string]any{"path": repo, "branch": "other"}); err == nil || gitBranch(repo) != "main" {
 		t.Fatalf("after the helper: %v, on %s", err, gitBranch(repo))
 	}
 }

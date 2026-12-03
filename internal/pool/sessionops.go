@@ -1027,6 +1027,11 @@ func (p *Pool) repoCheckout(ctx context.Context, in checkoutIn) (any, error) {
 			}
 		}
 	}
+	for _, sk := range st.Domain.Skills { // a helper's clone stays on main, whether a session of it runs or not
+		if _, own := p.ownClone(ctx, sk.Path); sk.Source == "git" && own && inRoot(sk.Path) {
+			return nil, conflict("%s is a helper: %s", sk.Name, helperStays)
+		}
+	}
 	// A hook git-lfs generated into a hooks folder in the checkout is untracked, and git will not switch
 	// to a branch that tracks that file ("would be overwritten"): set it aside, the branch's own copy
 	// replaces it, and put it back if git refuses.

@@ -402,15 +402,21 @@ func TestMigrateHubThenSyncAgainstAnUnrelatedHub(t *testing.T) {
 		t.Fatalf("the catalog cannot be pulled: %v", err)
 	}
 	out := p.syncLibrary(ctx)
-	if len(out["added"]) != 0 || len(out["failed"]) != 0 || len(out["updated"]) != 1 {
+	if len(out["added"]) != 0 || len(out["failed"]) != 0 {
 		t.Fatalf("the sync: %v", out)
 	}
+	// The old per-helper clone gave way to the hub's shared clone on main (migrateHelperClones).
+	shared, _ := p.repoCloneDir(mainMarketplace)
 	d := st.State().Domain
-	if len(d.Skills) != 1 || d.Skills[0].ID != "sk1" || d.Skills[0].Path != sub {
-		t.Fatalf("the helper was duplicated or moved: %+v", d.Skills)
+	if len(d.Skills) != 1 || d.Skills[0].ID != "sk1" || d.Skills[0].Path != filepath.Join(shared, "agents", "code", "x") {
+		t.Fatalf("the helper was duplicated or not moved to the shared clone: %+v (old %s)", d.Skills, sub)
 	}
-	if got := gitIn2(t, clone, "rev-parse", "HEAD"); got != pin {
-		t.Fatalf("the helper is at %s, not the hub's pin", got)
+	if got := gitIn2(t, shared, "rev-parse", "HEAD"); got != gitIn2(t, hub, "rev-parse", "HEAD") {
+		t.Fatalf("the helper is at %s, not the hub's main", got)
+	}
+	// This old clone's commit is on no remote (made here, never pushed): it stays, and the Helper hub says why.
+	if n := p.hubNotes.Load(); n == nil || len(*n) != 1 || !strings.Contains((*n)[0], "left "+realPath(clone)) || !strings.Contains((*n)[0], "unpushed") {
+		t.Fatalf("notices %v", n)
 	}
 	if _, err := os.Stat(filepath.Join(st.Dir(), "skills", "code", "gone")); err == nil {
 		t.Fatal("the deleted helper came back")

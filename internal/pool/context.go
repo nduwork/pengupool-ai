@@ -48,6 +48,9 @@ func (p *Pool) buildContextCap(id string, compassCap int) string {
 				p.renderSkill(&b, sk)
 				out += strings.Replace(b.String(), "this team session only", "this session only", 1)
 			}
+			if dir, _ := ensureTemp(p.helperScratchKey("", st.Sessions[i].SkillID), id); dir != "" {
+				out += fmt.Sprintf("Put temporary files (reports, notes, scratch work) in %s, not in your skill folder; it is cleared when the Mac restarts.\n", dir)
+			}
 		}
 		return out + p.renderNotes(id)
 	}
@@ -153,8 +156,8 @@ func labelPhrase(st *store.State, t *protocol.Team, m protocol.Member) string {
 func (p *Pool) renderSkill(b *strings.Builder, sk *protocol.Skill) {
 	// Skills are never installed into a harness: a helper gets them here, for this session only.
 	fmt.Fprintf(b, "\n## Your skills as the %s helper\nThey are active for this team session only and are not installed in your agent. Before using one, read its SKILL.md under %s.\n", sk.Name, sk.Path)
-	if sk.Source == "git" && within(sk.Path, filepath.Join(p.st.Dir(), "skills")) {
-		fmt.Fprintf(b, "Your installed skill files in %s are read-only: never edit them.\n", sk.Path)
+	if sk.Source == "git" && (p.inRepoClones(sk.Path) || within(sk.Path, filepath.Join(p.st.Dir(), "skills"))) {
+		fmt.Fprintf(b, "Your installed skill files in %s are read-only: never edit them or add files there. Read them by path; you work in your own folder.\n", sk.Path)
 	}
 	// Codex reads AGENTS.md on its own, other agents do not: every agent is told to.
 	agents := filepath.Join(sk.Path, "AGENTS.md")

@@ -2,6 +2,16 @@
 
 Every PenguPool AI release, newest first. Each entry describes that release as it shipped; later releases may have changed or removed what it describes. Downloads are on [GitHub Releases](https://github.com/nduwork/pengupool-ai/releases).
 
+## Unreleased
+
+### Helpers read their skills from one clone per repository, and work in a folder of their own
+
+- **One read-only clone per skill repository, on main.** A helper's skills now come from `<store>/helper-repos/<owner>/<repo>`, one clone shared by every helper in that repository, always on `main`; a helper reads only its own `agents/<group>/<name>` folder, by path. Updating is one fast-forward of `main` per repository, and catalog pins are no longer followed. A repository without a `main` branch can't be installed, and says so. Nothing writes in these clones: their files are read-only, and a write anywhere in them is refused.
+- **Each helper session works in its own folder.** Every helper, started on its own or in a team, runs in `<store>/tmp/<session>`, where its agent keeps its own settings; scratch files go to the system temp folder. A helper's skills load from its first turn on every agent: Claude Code, Grok, OMP and Pi get the skill folder at launch, and a Codex helper gets `.agents/skills` linked to it.
+- **Cleaned up afterwards.** A stopped helper's folder is removed 7 days after it stopped (never while it runs); a folder no session names, the scratch folder of a session that is gone, a deleted team's scratch, and a clone no helper uses any more go too.
+- **Moving off the old per-helper clones.** On the first start, each helper moves to its folder of the shared clone. Anything a helper wrote in its old clone (`tmp-backup/`, say) moves, never deleted, to the folder of the last session that worked there, and that session resumes in its own folder with its conversation. An old clone with nothing left in it is removed; one holding something that couldn't be moved stays, and the Helper hub names it.
+- **Helper cards show the agent's name, and no branch**, on the map card and its hover card.
+
 ## 0.12.1
 
 0.12.1 finishes the worktree model 0.12.0 started: a card stays in its folder, and a new worktree is always a new card.
