@@ -47,6 +47,7 @@ func TestASavedKeyIsAPrivateFile(t *testing.T) {
 			t.Fatalf("config.json has the key:\n%s", cfg)
 		}
 	}
+	p.sweepKeyFiles() // what the save schedules a minute later
 	file := strings.TrimPrefix(p.st.Config().Decision.Providers["jev"].KeyRef, "keyfile:")
 	for path, want := range map[string]os.FileMode{p.keyDir(): 0o700, filepath.Join(p.keyDir(), file): 0o600} {
 		if fi, err := os.Stat(path); err != nil || fi.Mode().Perm() != want {
@@ -163,6 +164,7 @@ func TestASwitchedReferenceRemovesTheKeyFile(t *testing.T) {
 	if _, err := p.providerSave(context.Background(), providerSaveIn{Provider: jev}); err != nil {
 		t.Fatal(err)
 	}
+	p.sweepKeyFiles() // what the save schedules a minute later
 	if es, _ := os.ReadDir(p.keyDir()); len(es) != 0 {
 		t.Fatalf("the pasted key's file is still there: %d files", len(es))
 	}
@@ -260,5 +262,47 @@ func TestANewAddressNeverGetsTheOldKey(t *testing.T) {
 	case k := <-bad:
 		t.Fatalf("the new address was paired with the key %q", k)
 	default:
+	}
+}
+
+// A tab opened before another one replaced the key saves an edit without pasting a key: the key
+// saved now stays, and its file is kept.
+func TestAnOlderTabKeepsTheReplacedKey(t *testing.T) {
+	noKeychain(t, nil)
+	p := testPool(t)
+	jev := store.ProviderConfig{Type: "jev", Format: "systemone", Address: "https://jev.example/v1"}
+	if _, err := p.providerSave(context.Background(), providerSaveIn{Provider: jev, Key: "sk-first"}); err != nil {
+		t.Fatal(err)
+	}
+	tabB := p.st.Config().Decision.Providers["jev"] // loaded before tab A's new key
+	if _, err := p.providerSave(context.Background(), providerSaveIn{Provider: jev, Key: "sk-second"}); err != nil {
+		t.Fatal(err)
+	}
+	tabB.Model = "edited"
+	if _, err := p.providerSave(context.Background(), providerSaveIn{Provider: tabB}); err != nil {
+		t.Fatal(err)
+	}
+	p.sweepKeyFiles()
+	pc := p.st.Config().Decision.Providers["jev"]
+	if got, err := decision.ResolveKey(p.keyDir(), pc.KeyRef); err != nil || got != "sk-second" || pc.Model != "edited" {
+		t.Fatalf("after the older tab's save: key %q (%v), model %q", got, err, pc.Model)
+	}
+}
+
+// A decision that read its settings before a key save still finds its key: the replaced file is
+// removed only by the sweep, a minute later.
+func TestAReplacedKeyStaysForADecisionUnderWay(t *testing.T) {
+	noKeychain(t, nil)
+	p := testPool(t)
+	jev := store.ProviderConfig{Type: "jev", Format: "systemone", Address: "https://jev.example/v1"}
+	if _, err := p.providerSave(context.Background(), providerSaveIn{Provider: jev, Key: "sk-first"}); err != nil {
+		t.Fatal(err)
+	}
+	underWay := p.st.Config().Decision.Providers["jev"].KeyRef
+	if _, err := p.providerSave(context.Background(), providerSaveIn{Provider: jev, Key: "sk-second"}); err != nil {
+		t.Fatal(err)
+	}
+	if got, err := decision.ResolveKey(p.keyDir(), underWay); err != nil || got != "sk-first" {
+		t.Fatalf("the decision under way lost its key: %q, %v", got, err)
 	}
 }

@@ -200,6 +200,7 @@ func New(o Options) *Pool {
 	p.loadInboxes()
 	p.expireStaleApprovals()
 	p.dropRetiredProviders()
+	go p.sweepKeyFiles() // key files a save or a move left behind
 	p.refreshAgentPermissions()
 	p.readBranches()
 	if db, err := agentdb.Open(filepath.Join(o.Store.Dir(), "agents.db")); err != nil {

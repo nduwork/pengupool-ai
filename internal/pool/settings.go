@@ -137,6 +137,11 @@ func (p *Pool) providerSave(ctx context.Context, in providerSaveIn) (any, error)
 			c.Decision.Providers = map[string]store.ProviderConfig{}
 		}
 		old = c.Decision.Providers[pc.Type].KeyRef
+		if newFile == "" && strings.HasPrefix(pc.KeyRef, "keyfile:") {
+			// No key pasted: keep the key saved now. A key file is named only by the save that wrote it, so
+			// a tab opened before another one replaced the key never brings back the earlier reference.
+			pc.KeyRef = old
+		}
 		c.Decision.Providers[pc.Type] = pc
 		c.Decision.Removed = slices.DeleteFunc(c.Decision.Removed, func(r store.RemovedProvider) bool { return r.Type == pc.Type || !providerTypes[r.Type] })
 		cfg = *c
@@ -145,8 +150,8 @@ func (p *Pool) providerSave(ctx context.Context, in providerSaveIn) (any, error)
 		p.removeKeyFile("keyfile:" + newFile)
 		return nil, err
 	}
-	if old != pc.KeyRef { // the earlier pasted key is no longer used: don't keep it
-		p.removeKeyFile(old)
+	if old != pc.KeyRef && strings.HasPrefix(old, "keyfile:") { // the earlier pasted key is no longer used
+		p.sweepKeyFilesSoon()
 	}
 	p.mu.Lock()
 	delete(p.passed, pc.Type) // saved again (maybe a new key under the same reference): check it again
@@ -1516,10 +1521,41 @@ func keyFileName(t string) string {
 	return t + "-" + hex.EncodeToString(b)
 }
 
+// keySweepDelay is how long an unused key file is kept, so a decision that read its settings before
+// a save still finds its key. ponytail: a fixed grace period; a decision held up longer than this
+// fails once and is asked again.
+var keySweepDelay = time.Minute
+
+// sweepKeyFilesSoon removes the key files no saved model names, after keySweepDelay.
+func (p *Pool) sweepKeyFilesSoon() { time.AfterFunc(keySweepDelay, p.sweepKeyFiles) }
+
+// sweepKeyFiles removes every file in the keys folder that no saved model's keyfile: reference names
+// (a replaced key, a reference switched to env:, one left by a save that stopped half-way). Under
+// keySaveMu: a save writes its file and the setting that names it under the same lock.
+func (p *Pool) sweepKeyFiles() {
+	if p.keysDir != "" { // an evaluation reads the owner's keys; it never removes them
+		return
+	}
+	p.keySaveMu.Lock()
+	defer p.keySaveMu.Unlock()
+	used := map[string]bool{}
+	for _, pc := range p.st.Config().Decision.Providers {
+		if name, ok := strings.CutPrefix(pc.KeyRef, "keyfile:"); ok {
+			used[name] = true
+		}
+	}
+	es, _ := os.ReadDir(p.keyDir())
+	for _, e := range es {
+		if !used[e.Name()] && e.Type().IsRegular() {
+			p.removeKeyFile("keyfile:" + e.Name())
+		}
+	}
+}
+
 // removeKeyFile removes the key file a keyfile: reference names; any other reference is left alone.
 func (p *Pool) removeKeyFile(ref string) {
 	name, ok := strings.CutPrefix(ref, "keyfile:")
-	if !ok || name == "" || strings.ContainsAny(name, `/\.`) {
+	if !ok || name == "" || name == "." || name == ".." || strings.ContainsAny(name, `/\`) {
 		return
 	}
 	if err := os.Remove(filepath.Join(p.keyDir(), name)); err != nil && !os.IsNotExist(err) {
