@@ -645,7 +645,7 @@ func (p *Pool) decider() decision.Provider {
 	p.mu.Unlock()
 	prov := td
 	if prov == nil {
-		p.moveKeychainKeys()
+		go p.moveKeychainKeys() // never in a hook's wait: this call reads a keychain: key itself
 		prov = decision.FromConfig(p.st.Config().Decision, p.keyDir(), p.logf)
 	}
 	if prov == nil {

@@ -10,6 +10,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/nduwork/pengupool-ai/internal/decision"
 	"github.com/nduwork/pengupool-ai/internal/store"
@@ -73,9 +74,8 @@ func TestAKeychainKeyMovesToAFile(t *testing.T) {
 	if err := p.st.SaveConfig(cfg); err != nil {
 		t.Fatal(err)
 	}
-	if p.decider() == nil || p.decider() == nil {
-		t.Fatal("no decider")
-	}
+	p.moveKeychainKeys()
+	p.moveKeychainKeys()
 	if ref := p.st.Config().Decision.Providers["jev"].KeyRef; ref != "keyfile:jev" {
 		t.Fatalf("key_ref = %q", ref)
 	}
@@ -95,8 +95,8 @@ func TestAnUnreadableKeychainKeyStays(t *testing.T) {
 	if err := p.st.SaveConfig(cfg); err != nil {
 		t.Fatal(err)
 	}
-	p.decider()
-	p.decider()
+	p.moveKeychainKeys()
+	p.moveKeychainKeys()
 	if ref := p.st.Config().Decision.Providers["jev"].KeyRef; ref != "keychain:provider-jev" || reads != 1 {
 		t.Fatalf("key_ref = %q after %d reads", ref, reads)
 	}
@@ -163,5 +163,35 @@ func TestASwitchedReferenceRemovesTheKeyFile(t *testing.T) {
 	}
 	if _, err := os.Stat(filepath.Join(p.keyDir(), "jev")); !os.IsNotExist(err) {
 		t.Fatalf("keys/jev is still there: %v", err)
+	}
+}
+
+// The decider never waits for a keychain move: a Keychain that hangs on a prompt nobody answers
+// cannot hold a hook past its deadline, and a provider save is not held behind it.
+func TestALegacyKeyMoveNeverBlocksTheDecider(t *testing.T) {
+	entered, release, left := make(chan struct{}), make(chan struct{}), make(chan struct{})
+	noKeychain(t, func(string) (string, error) {
+		close(entered)
+		<-release
+		defer close(left)
+		return "", errors.New("no")
+	})
+	defer func() { <-entered; close(release); <-left }() // the move has read the stub before the cleanup puts it back
+	p := testPool(t)
+	cfg := p.st.Config()
+	cfg.Decision.Active = "ollama"
+	cfg.Decision.Providers = map[string]store.ProviderConfig{
+		"ollama": {Type: "ollama", Format: "ollama-systemone", Address: "http://127.0.0.1:1", Model: "m"},
+		"jev":    {Type: "jev", Format: "systemone", Address: "https://jev.example/v1", KeyRef: "keychain:provider-jev"},
+	}
+	if err := p.st.SaveConfig(cfg); err != nil {
+		t.Fatal(err)
+	}
+	done := make(chan struct{})
+	go func() { p.decider(); close(done) }()
+	select {
+	case <-done:
+	case <-time.After(2 * time.Second):
+		t.Fatal("decider() waited for the keychain move")
 	}
 }

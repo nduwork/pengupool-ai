@@ -1425,7 +1425,8 @@ func (p *Pool) keyDir() string { return filepath.Join(p.st.Dir(), "keys") }
 
 // moveKeychainKeys moves an earlier version's keychain: key to a key file and switches the
 // reference, the first time it is read this run. A key the Keychain will not give stays where it
-// is (saving the key again moves it); the Keychain item itself is left alone.
+// is (saving the key again moves it); the Keychain item itself is left alone. The decider runs it
+// in the background, so no hook waits on a Keychain read.
 func (p *Pool) moveKeychainKeys() {
 	for t, pc := range p.st.Config().Decision.Providers {
 		if !strings.HasPrefix(pc.KeyRef, "keychain:") || !providerTypes[t] {

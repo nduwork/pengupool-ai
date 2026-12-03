@@ -488,9 +488,12 @@ const KeychainService = "PenguPool"
 // keyName is what a keyfile: reference may name: a plain file in the keys folder, never a path.
 var keyName = regexp.MustCompile(`^[a-z0-9-]+$`)
 
-// ReadKeychain reads an earlier version's key. Tests replace it: they never call security(1).
+// ReadKeychain reads an earlier version's key, giving up after 10 s (a locked Keychain can wait on
+// a prompt nobody answers). Tests replace it: they never call security(1).
 var ReadKeychain = func(account string) (string, error) {
-	out, err := exec.Command("security", "find-generic-password", "-s", KeychainService, "-a", account, "-w").Output()
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	out, err := exec.CommandContext(ctx, "security", "find-generic-password", "-s", KeychainService, "-a", account, "-w").Output()
 	if err != nil {
 		return "", err
 	}
