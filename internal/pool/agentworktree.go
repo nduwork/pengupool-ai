@@ -44,6 +44,10 @@ type worktreeAsk struct {
 
 // gitWorktreeAdd finds `git … worktree add` in a shell command. ponytail: a pattern match, best
 // effort; a command that builds it at run time gets past it, and the turn-end backstop offers that.
+// shellCd finds a directory change in a shell command, before its `git worktree add`: PenguPool
+// does not follow one, so such a request is refused with how to name the repository instead.
+var shellCd = regexp.MustCompile(`(^|[\s;&|(])(cd|pushd)(\s|$)`)
+
 var gitWorktreeAdd = regexp.MustCompile(`(^|[\s;&|(` + "`" + `])git(\s+(-C|-c)\s+\S+|\s+--\S+)*\s+worktree\s+add(\s|$)`)
 
 // worktreeAskOf reads a tool call as a worktree request. ok is false when it is none.
@@ -62,12 +66,17 @@ func worktreeAskOf(tool string, input map[string]any, cwd string) (worktreeAsk, 
 		if loc == nil {
 			return worktreeAsk{}, false
 		}
-		dir := cwd
+		dir, named := cwd, false
 		pre := strings.Fields(cmd[loc[0]:loc[1]])
 		for i := 0; i+1 < len(pre); i++ {
 			if pre[i] == "-C" {
-				dir = absIn(dir, unquote(pre[i+1]))
+				c := unquote(pre[i+1])
+				named = named || filepath.IsAbs(c) || c == "~" || strings.HasPrefix(c, "~/")
+				dir = absIn(dir, c)
 			}
+		}
+		if !named && shellCd.MatchString(cmd[:loc[0]]) {
+			return worktreeAsk{key: "cd:" + strings.TrimSpace(cmd), name: "worktree"}, true // which repository is not certain: refused
 		}
 		rest := cmd[loc[1]:]
 		if i := strings.IndexAny(rest, ";&|\n)"); i >= 0 {
@@ -128,7 +137,13 @@ func absIn(dir, p string) string {
 func (p *Pool) guardWorktree(s store.Session, pl map[string]any) (HookOut, bool) {
 	tool, _ := pl["tool_name"].(string)
 	input, _ := pl["tool_input"].(map[string]any)
-	ask, ok := worktreeAskOf(tool, input, s.Cwd)
+	// The request is about the folder the tool call runs in (the hook's cwd), not the card's: the card
+	// stays where it is either way.
+	cwd, _ := pl["cwd"].(string)
+	if !filepath.IsAbs(cwd) {
+		cwd = s.Cwd
+	}
+	ask, ok := worktreeAskOf(tool, input, cwd)
 	if !ok {
 		return HookOut{}, false
 	}
@@ -157,6 +172,9 @@ func (p *Pool) agentWorktreeCard(s store.Session, ask worktreeAsk) string {
 	}
 	if s.MadeBy != "" {
 		return pinned + ". This card was itself made from a worktree request, and such a card makes no more. Work here, or ask the owner for another session."
+	}
+	if strings.HasPrefix(ask.key, "cd:") {
+		return pinned + ". PenguPool does not follow a `cd` before `git worktree add`; ask again naming the repository, as `git -C <absolute repository path> worktree add <path> [-b <branch>]`."
 	}
 	if strings.HasPrefix(ask.key, "cmd:") {
 		return pinned + ". PenguPool could not read that command; ask again as `git worktree add <path> [-b <branch>]`, or use EnterWorktree."

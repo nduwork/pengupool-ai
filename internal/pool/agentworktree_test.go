@@ -400,3 +400,38 @@ func TestARestartDoesNotFillTheTeamWindow(t *testing.T) {
 		t.Fatalf("a restarted card that keeps MadeAt filled the window: %s", out)
 	}
 }
+
+// A worktree request is about the folder the tool call runs in, never the card's: a hook cwd in
+// another repository makes the card there, and a `cd` before `git worktree add` is refused, not guessed.
+func TestAWorktreeRequestTargetsTheRepositoryItRunsIn(t *testing.T) {
+	for _, mode := range []string{"hook-cwd", "inline-cd"} {
+		t.Run(mode, func(t *testing.T) {
+			p, repo, agent := madeTestPool(t)
+			other := t.TempDir()
+			gitIn(t, other, "init", "-q", "-b", "main")
+			gitIn(t, other, "commit", "-q", "--allow-empty", "-m", "other")
+			cmd, cwd := "git worktree add -b intended ../review-wt", other
+			if mode == "inline-cd" {
+				cmd, cwd = "cd "+other+" && "+cmd, repo
+			}
+			payload, _ := json.Marshal(map[string]any{"cwd": cwd, "tool_name": "Bash", "tool_input": map[string]any{"command": cmd}})
+			out, err := p.hookEvent(context.Background(), hookIn{SessionID: agent, Harness: "claude", Event: "PreToolUse", Payload: payload})
+			if err != nil {
+				t.Fatal(err)
+			}
+			has := func(dir string) bool {
+				return exec.Command("git", "-C", dir, "show-ref", "--verify", "--quiet", "refs/heads/intended").Run() == nil
+			}
+			said := out.(HookOut).Stdout
+			if has(repo) {
+				t.Fatalf("the branch was made in the card's repository: %s", said)
+			}
+			if mode == "hook-cwd" && (!has(other) || !strings.Contains(said, "started the card")) {
+				t.Fatalf("no card in the repository the command ran in: %s", said)
+			}
+			if mode == "inline-cd" && (has(other) || !strings.Contains(said, "git -C")) {
+				t.Fatalf("a cd was followed or not refused with git -C: %s", said)
+			}
+		})
+	}
+}
