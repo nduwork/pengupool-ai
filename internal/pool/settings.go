@@ -4,9 +4,10 @@ import (
 	"bufio"
 	"bytes"
 	"context"
+	"crypto/rand"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
-	"maps"
 	"net/http"
 	"os"
 	"os/exec"
@@ -110,16 +111,24 @@ func (p *Pool) providerSave(ctx context.Context, in providerSaveIn) (any, error)
 	}
 	p.keySaveMu.Lock()
 	defer p.keySaveMu.Unlock()
-	// The key file is written only once the settings are valid and saved: a save that is refused
-	// never replaces the key in use.
+	// Each pasted key gets a file of its own, written before the settings that name it: the address
+	// and its key change together in one config write, so a decision call never pairs a new address
+	// with the old key, and a refused save never touches the key in use.
+	var newFile string
 	if in.Key != "" {
 		if strings.ContainsAny(in.Key, "\r\n") {
 			return nil, invalid("the key must be one line")
 		}
-		pc.KeyRef = "keyfile:" + pc.Type
+		newFile = keyFileName(pc.Type)
+		pc.KeyRef = "keyfile:" + newFile
 	}
 	if err := decision.Validate(pc); err != nil {
 		return nil, invalid("%v", err)
+	}
+	if newFile != "" {
+		if _, err := decision.StoreKeyFile(p.keyDir(), newFile, in.Key); err != nil {
+			return nil, protocol.Errorf(protocol.CodeUnavailable, "%v", err)
+		}
 	}
 	var old string
 	var cfg store.Config
@@ -133,20 +142,11 @@ func (p *Pool) providerSave(ctx context.Context, in providerSaveIn) (any, error)
 		cfg = *c
 		return nil
 	}); err != nil {
+		p.removeKeyFile("keyfile:" + newFile)
 		return nil, err
 	}
-	if in.Key != "" {
-		if _, err := decision.StoreKeyFile(p.keyDir(), pc.Type, in.Key); err != nil {
-			p.mu.Lock()
-			delete(p.passed, pc.Type)
-			p.mu.Unlock()
-			return nil, protocol.Errorf(protocol.CodeUnavailable, "the settings are saved, but the key was not: %v; save the key again", err)
-		}
-	}
-	if old == "keyfile:"+pc.Type && pc.KeyRef != old { // the pasted key is no longer used: don't keep it
-		if err := os.Remove(filepath.Join(p.keyDir(), pc.Type)); err != nil && !os.IsNotExist(err) {
-			p.logf("decision: the old %s key file was not removed: %v", pc.Type, err)
-		}
+	if old != pc.KeyRef { // the earlier pasted key is no longer used: don't keep it
+		p.removeKeyFile(old)
 	}
 	p.mu.Lock()
 	delete(p.passed, pc.Type) // saved again (maybe a new key under the same reference): check it again
@@ -1486,22 +1486,44 @@ func (p *Pool) moveKeychainKey(t string) {
 		p.logf("decision: the %s key stays in the Keychain: it could not be read", t)
 		return
 	}
-	ref, err := decision.StoreKeyFile(p.keyDir(), t, key)
+	ref, err := decision.StoreKeyFile(p.keyDir(), keyFileName(t), key)
 	if err != nil {
 		p.logf("decision: the %s key stays in the Keychain: %v", t, err)
 		return
 	}
-	old := pc.KeyRef
+	old, switched := pc.KeyRef, false
 	err = p.st.UpdateConfig(func(c *store.Config) error {
-		c.Decision.Providers = maps.Clone(c.Decision.Providers)
 		if cur, ok := c.Decision.Providers[t]; ok && cur.KeyRef == old { // not saved again meanwhile
 			cur.KeyRef = ref
 			c.Decision.Providers[t] = cur
+			switched = true
 		}
 		return nil
 	})
+	if err != nil || !switched {
+		p.removeKeyFile(ref)
+	}
 	if err != nil {
-		p.logf("decision: the %s key file is written but the setting was not switched: %v", t, err)
+		p.logf("decision: the %s key stays in the Keychain: the setting was not switched: %v", t, err)
+	}
+}
+
+// keyFileName is a new key file's name: the provider type and a random suffix, so each saved key has
+// its own file and the setting that names it is the one switch from one key to the next.
+func keyFileName(t string) string {
+	b := make([]byte, 6)
+	_, _ = rand.Read(b)
+	return t + "-" + hex.EncodeToString(b)
+}
+
+// removeKeyFile removes the key file a keyfile: reference names; any other reference is left alone.
+func (p *Pool) removeKeyFile(ref string) {
+	name, ok := strings.CutPrefix(ref, "keyfile:")
+	if !ok || name == "" || strings.ContainsAny(name, `/\.`) {
+		return
+	}
+	if err := os.Remove(filepath.Join(p.keyDir(), name)); err != nil && !os.IsNotExist(err) {
+		p.logf("decision: an unused key file was not removed: %v", err)
 	}
 }
 

@@ -36,7 +36,7 @@ func TestASavedKeyIsAPrivateFile(t *testing.T) {
 			t.Fatal(err)
 		}
 		pc := p.st.Config().Decision.Providers["jev"]
-		if pc.KeyRef != "keyfile:jev" {
+		if !strings.HasPrefix(pc.KeyRef, "keyfile:jev-") {
 			t.Fatalf("key_ref = %q", pc.KeyRef)
 		}
 		if got, err := decision.ResolveKey(p.keyDir(), pc.KeyRef); err != nil || got != key {
@@ -47,13 +47,14 @@ func TestASavedKeyIsAPrivateFile(t *testing.T) {
 			t.Fatalf("config.json has the key:\n%s", cfg)
 		}
 	}
-	for path, want := range map[string]os.FileMode{p.keyDir(): 0o700, filepath.Join(p.keyDir(), "jev"): 0o600} {
+	file := strings.TrimPrefix(p.st.Config().Decision.Providers["jev"].KeyRef, "keyfile:")
+	for path, want := range map[string]os.FileMode{p.keyDir(): 0o700, filepath.Join(p.keyDir(), file): 0o600} {
 		if fi, err := os.Stat(path); err != nil || fi.Mode().Perm() != want {
 			t.Fatalf("%s: %v %v, want %v", path, fi.Mode().Perm(), err, want)
 		}
 	}
 	if es, _ := os.ReadDir(p.keyDir()); len(es) != 1 {
-		t.Fatalf("keys folder holds %d files, want only jev (no temporary files left)", len(es))
+		t.Fatalf("keys folder holds %d files, want only the key in use (the earlier one removed, no temporary files left)", len(es))
 	}
 }
 
@@ -76,10 +77,11 @@ func TestAKeychainKeyMovesToAFile(t *testing.T) {
 	}
 	p.moveKeychainKeys()
 	p.moveKeychainKeys()
-	if ref := p.st.Config().Decision.Providers["jev"].KeyRef; ref != "keyfile:jev" {
+	ref := p.st.Config().Decision.Providers["jev"].KeyRef
+	if !strings.HasPrefix(ref, "keyfile:jev-") {
 		t.Fatalf("key_ref = %q", ref)
 	}
-	if got, _ := decision.ResolveKey(p.keyDir(), "keyfile:jev"); got != "sk-from-keychain" || reads != 1 {
+	if got, _ := decision.ResolveKey(p.keyDir(), ref); got != "sk-from-keychain" || reads != 1 {
 		t.Fatalf("key %q after %d keychain reads", got, reads)
 	}
 }
@@ -100,8 +102,8 @@ func TestAnUnreadableKeychainKeyStays(t *testing.T) {
 	if ref := p.st.Config().Decision.Providers["jev"].KeyRef; ref != "keychain:provider-jev" || reads != 1 {
 		t.Fatalf("key_ref = %q after %d reads", ref, reads)
 	}
-	if _, err := os.Stat(filepath.Join(p.keyDir(), "jev")); !os.IsNotExist(err) {
-		t.Fatalf("a key file was written: %v", err)
+	if es, _ := os.ReadDir(p.keyDir()); len(es) != 0 {
+		t.Fatalf("a key file was written: %d files", len(es))
 	}
 }
 
@@ -161,8 +163,8 @@ func TestASwitchedReferenceRemovesTheKeyFile(t *testing.T) {
 	if _, err := p.providerSave(context.Background(), providerSaveIn{Provider: jev}); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := os.Stat(filepath.Join(p.keyDir(), "jev")); !os.IsNotExist(err) {
-		t.Fatalf("keys/jev is still there: %v", err)
+	if es, _ := os.ReadDir(p.keyDir()); len(es) != 0 {
+		t.Fatalf("the pasted key's file is still there: %d files", len(es))
 	}
 }
 
@@ -210,7 +212,53 @@ func TestARefusedSaveKeepsTheKeyInUse(t *testing.T) {
 	if _, err := p.providerSave(context.Background(), providerSaveIn{Provider: bad, Key: "sk-refused"}); err == nil {
 		t.Fatal("a Jev model with no address was saved")
 	}
-	if got, _ := decision.ResolveKey(p.keyDir(), "keyfile:jev"); got != "sk-in-use" {
+	if got, _ := decision.ResolveKey(p.keyDir(), p.st.Config().Decision.Providers["jev"].KeyRef); got != "sk-in-use" {
 		t.Fatalf("the refused save replaced the key: %q", got)
+	}
+	if es, _ := os.ReadDir(p.keyDir()); len(es) != 1 {
+		t.Fatalf("the refused save left a key file: %d files", len(es))
+	}
+}
+
+// A new address and a new key change together: whenever the saved settings name the new address,
+// the key they name is the new key, so the old key is never sent to the new service.
+func TestANewAddressNeverGetsTheOldKey(t *testing.T) {
+	noKeychain(t, nil)
+	p := testPool(t)
+	old := store.ProviderConfig{Type: "jev", Format: "systemone", Address: "https://old.example/v1"}
+	if _, err := p.providerSave(context.Background(), providerSaveIn{Provider: old, Key: "sk-old-service"}); err != nil {
+		t.Fatal(err)
+	}
+	stop := make(chan struct{})
+	bad := make(chan string, 1)
+	go func() {
+		for {
+			select {
+			case <-stop:
+				return
+			default:
+			}
+			pc := p.st.Config().Decision.Providers["jev"]
+			key, err := decision.ResolveKey(p.keyDir(), pc.KeyRef)
+			if err == nil && pc.Address == "https://new.example/v1" && key != "sk-new-service" {
+				select {
+				case bad <- key:
+				default:
+				}
+				return
+			}
+		}
+	}()
+	updated := old
+	updated.Address = "https://new.example/v1"
+	if _, err := p.providerSave(context.Background(), providerSaveIn{Provider: updated, Key: "sk-new-service"}); err != nil {
+		t.Fatal(err)
+	}
+	time.Sleep(50 * time.Millisecond)
+	close(stop)
+	select {
+	case k := <-bad:
+		t.Fatalf("the new address was paired with the key %q", k)
+	default:
 	}
 }

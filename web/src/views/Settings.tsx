@@ -1740,9 +1740,9 @@ function TailscaleChecklist({ rev, onChanged }: { rev: number; onChanged: () => 
 
 /** Where a decision model's key lives, for the API key field's hint. */
 function keyHint(ref: string | undefined, type: string, dir = "PenguPool's keys folder"): string {
-  const file = `${dir}/${type}`;
+  const file = `a ${type} file in ${dir}`;
   if (ref?.startsWith("keyfile:") === true) return `A key is saved in ${file}: only your account can read it.`;
   if (ref?.startsWith("keychain:") === true) return `A key from an earlier version is in the macOS Keychain; it moves to ${file} when next used.`;
   if (ref?.startsWith("env:") === true) return `Read from the host's ${ref.slice(4)} environment variable.`;
-  return `A key you paste is saved in ${file}, a file only your account can read; never in settings.`;
+  return `A key you paste is saved in ${file}, which only your account can read; never in settings.`;
 }
