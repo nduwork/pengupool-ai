@@ -337,7 +337,7 @@ export function SwitchBranchSheet({ path, session, onDone }: { path: string; ses
             Cancel
           </Button>
           <Button variant="default" disabled={busy || pick === "" || pick === current || helpers.length > 0} onClick={() => void go()}>
-            {busy ? "Switching…" : working && sure ? "Switch while it works" : "Switch"}
+            {busy ? "Switching…" : working && sure ? `Switch to ${pick} while it works` : pick !== "" ? `Switch to ${pick}` : "Switch"}
           </Button>
         </>
       }

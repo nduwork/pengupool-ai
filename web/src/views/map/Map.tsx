@@ -293,8 +293,8 @@ export function TeamMap(): ReactElement {
               <UnreadDot id={s.id} />
             </span>
             <span className="line-clamp-2 pr-8 text-[12px] font-semibold text-foreground [overflow-wrap:anywhere]">{s.name}</span>
-            {/* One line, kept inside the card: a branch gives way first, in its middle (its end tells
-                branches apart), then the agent and context; then the repository or skill name. */}
+            {/* One line, kept inside the card: the agent and context give way first, then the branch, in
+                its middle (its end tells branches apart); then the repository or skill name. */}
             <span className={cn("flex min-w-0 items-baseline overflow-hidden whitespace-nowrap text-muted-foreground", mine.length > 1 ? "pr-[4.5rem]" : mine.length > 0 && "pr-10")} title={[harnessLabel(s.harness), repoName, branchLabel(s.branch)].filter((x) => x !== "").join(" · ")}>
               {/* Gives way before the branch does (shrink 3 vs 1): the branch tells cards apart, and the
                   agent is in the title and the hover card too. */}
@@ -358,6 +358,7 @@ export function TeamMap(): ReactElement {
               <button
                 type="button"
                 draggable={false}
+                onKeyDown={(e) => (e.key === "Enter" || e.key === " ") && e.stopPropagation()} // Enter/Space fold, not select the card
                 onClick={(e) => {
                   e.stopPropagation();
                   setFold(s.id, !foldedSet.has(s.id));
