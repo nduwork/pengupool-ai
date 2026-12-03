@@ -100,6 +100,17 @@ type Session struct {
 	ActiveAt time.Time `json:"active_at,omitempty"`
 	Summary  string    `json:"summary,omitempty"`
 
+	// MadeBy is the agent session whose worktree request made this card (agentworktree.go), MadeKey
+	// what it asked for (the path it named, or EnterWorktree's name), so the same request returns the
+	// same card. Outside is the folder its hooks last reported when that is not in its own folder;
+	// Stray lists worktrees it made during a turn without PenguPool, offered to the owner as cards.
+	MadeBy  string `json:"made_by,omitempty"`
+	MadeKey string `json:"made_key,omitempty"`
+	// MadeAt is when the card was made, for the team's window; StartedAt moves on every restart.
+	MadeAt  time.Time `json:"made_at,omitempty"`
+	Outside string    `json:"outside,omitempty"`
+	Stray   []string  `json:"stray,omitempty"`
+
 	// HooksMissing: the owner prompted this agent launch 2+ minutes ago and none of PenguPool's hooks
 	// has reached the daemon since it launched. Worked out in memory (pool/hookless.go), never written.
 	HooksMissing bool `json:"-"`
@@ -243,6 +254,7 @@ func (s Session) clone() Session {
 	c := s
 	c.Command = append([]string(nil), s.Command...)
 	c.Env = append([]string(nil), s.Env...)
+	c.Stray = append([]string(nil), s.Stray...)
 	if s.ExitCode != nil {
 		code := *s.ExitCode
 		c.ExitCode = &code
@@ -277,6 +289,9 @@ func (s Session) View() protocol.SessionView {
 		RunLog:     s.RunLog,
 		ActiveAt:   RFC3339(s.ActiveAt),
 		Summary:    s.Summary,
+		MadeBy:     s.MadeBy,
+		Outside:    s.Outside,
+		Stray:      append([]string(nil), s.Stray...),
 	}
 	v.HooksMissing = s.HooksMissing
 	v.Model = cmp.Or(s.Model, s.LaunchModel)

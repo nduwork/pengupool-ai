@@ -30,6 +30,15 @@ member onto another member on the map, and it moves there with everything under 
 `pengupool send`, only to their parent and children on the tree; every message is recorded on the
 team's message log.
 
+A session stays in the folder it starts in. When an agent asks for a worktree of its own, PenguPool
+makes it as a new card under that agent, without asking you (at most 3 running per agent and 5 per
+team in 10 minutes, and that card makes no more), and the agent stays put; an agent on no team then
+starts one as its Lead. A worktree an agent made some other way is offered on its card as *Open as
+card…*. A card's branch is a label: a click selects the card, and *Switch branch…* is in the card's
+right-click menu (Shift+F10 on a focused card). A helper picks only its agent, works in its own
+folder on its main branch, and has no Switch branch; PenguPool refuses a branch switch of its folder or
+a worktree it asks for while it runs.
+
 When a member hands one of its children work (`Task:`, or `--type task`), your decision model checks
 who should do it, whichever model it is. If it picks another running child, the task goes there and
 the sender is told; the sender can send it back with `--override "<reason>"`, and the reason is

@@ -93,17 +93,20 @@ type SessionView struct {
 	StartedAt string   `json:"started_at,omitempty"`
 
 	// Pool fields: harness status from hooks, team membership and context use.
-	Status     string `json:"status,omitempty"`   // working | waiting | approval | idle
-	Waiting    string `json:"waiting,omitempty"`  // a first-run dialog the agent is stuck on, while starting
-	Question   string `json:"question,omitempty"` // what the agent asks the owner now; answered in its terminal
-	TeamID     string `json:"team_id,omitempty"`
-	Role       string `json:"role,omitempty"` // main | helper
-	SkillID    string `json:"skill_id,omitempty"`
-	ContextPct int    `json:"context_pct,omitempty"`
-	Branch     string `json:"branch,omitempty"`
-	RunLog     string `json:"run_log,omitempty"`
-	ActiveAt   string `json:"active_at,omitempty"`
-	Summary    string `json:"summary,omitempty"`
+	Status     string   `json:"status,omitempty"`   // working | waiting | approval | idle
+	Waiting    string   `json:"waiting,omitempty"`  // a first-run dialog the agent is stuck on, while starting
+	Question   string   `json:"question,omitempty"` // what the agent asks the owner now; answered in its terminal
+	TeamID     string   `json:"team_id,omitempty"`
+	Role       string   `json:"role,omitempty"` // main | helper
+	SkillID    string   `json:"skill_id,omitempty"`
+	ContextPct int      `json:"context_pct,omitempty"`
+	Branch     string   `json:"branch,omitempty"`
+	RunLog     string   `json:"run_log,omitempty"`
+	ActiveAt   string   `json:"active_at,omitempty"`
+	Summary    string   `json:"summary,omitempty"`
+	MadeBy     string   `json:"made_by,omitempty"` // the agent whose worktree request made this card
+	Outside    string   `json:"outside,omitempty"` // where its hooks say it works, when not in its own folder
+	Stray      []string `json:"stray,omitempty"`   // worktrees it made outside PenguPool, offered as cards
 
 	HooksMissing bool `json:"hooks_missing,omitempty"` // prompted 2+ min ago, and no hook since launch
 

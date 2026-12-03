@@ -176,8 +176,8 @@ func (p *Pool) providerCheck(ctx context.Context, in providerTypeIn) (any, error
 	if err != nil {
 		hint, msg := "", strings.TrimPrefix(err.Error(), decision.ErrRefused.Error()+": ")
 		if errors.Is(err, decision.ErrKeyRejected) {
-			msg = "The provider rejected the API key: check the key and address"
-		} else if errors.Is(err, decision.ErrRefused) {
+			msg = "The provider rejected the API key: check the key and address."
+		} else if decision.AnsweredOffFormat(err) {
 			hint = "The model answered, but not in the decision format: pick a System One decision model."
 		} else if pc.Type == "ollama" {
 			hint = "Is Ollama running (`ollama serve`) and is the model pulled (`ollama pull " + pc.Model + "`)? System One needs Ollama 0.35 or later. PenguPool never installs Ollama or pulls weights."

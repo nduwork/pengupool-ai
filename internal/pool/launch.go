@@ -41,6 +41,7 @@ type launchIn struct {
 	Model   string   `json:"model,omitempty"`
 	Via     string   `json:"via,omitempty"` // "ollama": Claude Code through `ollama launch claude`
 	Source  sourceIn `json:"source"`
+	SkillID string   `json:"skill_id,omitempty"` // a helper from the Skill library: it takes no source (launchHelper)
 	Cols    int      `json:"cols,omitempty"`
 	Rows    int      `json:"rows,omitempty"`
 }
@@ -57,6 +58,9 @@ func (p *Pool) launch(ctx context.Context, in launchIn) (any, error) {
 	}
 	if !harness.IsAgent(in.Harness) {
 		return nil, invalid("a PenguPool session runs an agent (%s), not %q", agentIDs(), in.Harness)
+	}
+	if in.SkillID != "" {
+		return p.launchHelper(ctx, in)
 	}
 	repo, err := p.resolveSource(ctx, in.Source)
 	if err != nil {
@@ -450,6 +454,12 @@ func (p *Pool) relaunch(ctx context.Context, s store.Session, resumeID string) (
 		Model: keep.LaunchModel, ReadDirs: p.resumeReadDirs(keep), TeamID: keep.TeamID,
 		Decorate: func(n *store.Session) {
 			n.TeamID, n.Role, n.SkillID = keep.TeamID, keep.Role, keep.SkillID
+			// A card made from a worktree request stays one (no chains, the caps, the same request's card),
+			// and the owner's open offers stay on the card.
+			n.MadeBy, n.MadeKey, n.Stray = keep.MadeBy, keep.MadeKey, slices.Clone(keep.Stray)
+			if keep.MadeBy != "" {
+				n.MadeAt = madeAt(keep) // a record from before MadeAt: when it first started, not now
+			}
 			if resumeID != "" { // a fresh start names no conversation until its SessionStart reports one
 				n.ConvID, n.Transcript = keep.ConvID, keep.Transcript
 			}
@@ -470,6 +480,47 @@ func (p *Pool) relaunch(ctx context.Context, s store.Session, resumeID string) (
 		p.logLine(ns.ID, "session: resumed from "+resumeID)
 	}
 	return relaunched{ns.View(), resumeID == ""}, nil
+}
+
+// launchHelper starts a helper outside any team. The owner picks only its agent: a helper has no
+// source, branch or worktree to choose (helperStays). Its folder follows startMember's rule: the
+// skill clone PenguPool installed (kept on its main branch), else a scratch folder of its own, never
+// a local skill's folder, which may be on any branch or be a checkout the owner or a builder uses.
+func (p *Pool) launchHelper(ctx context.Context, in launchIn) (any, error) {
+	if in.Source != (sourceIn{}) {
+		return nil, invalid("%s: a helper is started by its agent alone, with no folder or branch to pick", helperStays)
+	}
+	d := p.st.State().Domain
+	sk := findSkill(&d, in.SkillID)
+	if sk == nil {
+		return nil, notFound("no helper %s", in.SkillID)
+	}
+	ag, note, ok := helperAgent(*sk, in.Harness, "", p.agentOptions())
+	if !ok || ag != in.Harness {
+		return nil, invalid("%s", note)
+	}
+	id, name := protocol.NewID(), firstNonEmpty(strings.TrimSpace(in.Name), p.uniqueName(slug(sk.Name)))
+	cwd := sk.Path
+	busy := slices.ContainsFunc(p.st.State().Sessions, func(x store.Session) bool { return x.State == "running" && within(x.Cwd, cwd) })
+	if fi, err := os.Stat(cwd); !installedSkill(p, *sk) || err != nil || !fi.IsDir() || busy { // a second copy gets its own folder, as a team's does
+		cwd = filepath.Join(p.st.Dir(), "work", "helpers", slug(name)+"-"+idTail(id))
+		if err := os.MkdirAll(cwd, 0o755); err != nil {
+			return nil, err
+		}
+	}
+	s, err := p.spawn(ctx, spawnReq{
+		ID: id, Name: name, Harness: ag, Model: in.Model, Via: in.Via, Cwd: cwd, SkillID: sk.ID, Cols: in.Cols, Rows: in.Rows,
+		Decorate: func(s *store.Session) { s.SkillID = sk.ID },
+	})
+	if err != nil {
+		return nil, err
+	}
+	return s.View(), nil
+}
+
+// installedSkill: a skill whose folder is a clone PenguPool installed under <store>/skills.
+func installedSkill(p *Pool, sk protocol.Skill) bool {
+	return sk.Path != "" && sk.Source == "git" && within(sk.Path, filepath.Join(p.st.Dir(), "skills"))
 }
 
 // samePath compares two folders after symlinks (git reports /private/var where a caller said /var).

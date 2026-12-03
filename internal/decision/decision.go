@@ -238,9 +238,27 @@ func (p *httpProvider) post(ctx context.Context, key string, body any, headers m
 		if len(msg) > 300 {
 			msg = msg[:300]
 		}
-		return nil, fmt.Errorf("%w: HTTP %d: %s", ErrRefused, resp.StatusCode, msg)
+		return nil, &statusError{code: resp.StatusCode, msg: msg}
 	}
 	return out, nil
+}
+
+// statusError is a provider's non-2xx reply other than 401/403: an ErrRefused, but no answer.
+type statusError struct {
+	code int
+	msg  string
+}
+
+func (e *statusError) Error() string {
+	return fmt.Sprintf("%v: HTTP %d: %s", ErrRefused, e.code, e.msg)
+}
+func (e *statusError) Unwrap() error { return ErrRefused }
+
+// AnsweredOffFormat reports whether err is a model's reply that is not in the decision format, as
+// opposed to a rejected key or an HTTP error (a 500 or a 429 is no answer at all).
+func AnsweredOffFormat(err error) bool {
+	var se *statusError
+	return errors.Is(err, ErrRefused) && !errors.Is(err, ErrKeyRejected) && !errors.As(err, &se)
 }
 
 // scrubKey replaces the key, and any printed prefix of it (8 or more characters, as in "sk-proj-ab…"),

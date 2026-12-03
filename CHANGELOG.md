@@ -2,11 +2,21 @@
 
 Every PenguPool AI release, newest first. Each entry describes that release as it shipped; later releases may have changed or removed what it describes. Downloads are on [GitHub Releases](https://github.com/nduwork/pengupool-ai/releases).
 
-## Unreleased
+## 0.12.1
+
+0.12.1 finishes the worktree model 0.12.0 started: a card stays in its folder, and a new worktree is always a new card.
+
+A worktree an agent makes becomes a new card. When a Claude agent calls EnterWorktree, or runs `git worktree add`, PenguPool makes the worktree itself, starts a new card there in the agent's team, under the agent, and tells the agent to give it the work by message; the agent stays in its own folder. Limits: a card made this way makes no more; an agent has at most 3 of them running; a team makes at most 5 in 10 minutes; asking again for the same path returns the same card. A worktree that slips past (a command the catch misses) is offered on the agent's card at the turn's end ("Open 1 worktree as a card…"), never started by itself. Claude's own subagent worktrees are left alone. A card whose agent works in another folder says so ("outside: X") and stays where it is.
+
+The branch on a card (with the worktree mark) is a label: a click on it selects the card, and the card's right-click menu (Shift+F10 on a focused card opens it too) has Switch branch… for that card's own folder.
+
+A helper picks only its agent. Dropping a helper on empty map space opens Start helper (the agent, nothing else) in place of New session, and starts it as a helper. A helper works in its own folder on its main branch: its card shows the branch as a label and has no Switch branch; the host refuses to switch the branch of a folder a helper runs in, makes no worktree card for a helper's request, and never offers a helper's worktree as a card.
+
+In the Close sheet, Keep now really takes the focus, so Enter keeps.
 
 A decision model's API key no longer goes to the macOS Keychain, so saving it no longer fails with "a keychain cannot be found". A key pasted in Settings → Decision model is saved in `keys/<type>` in PenguPool's data folder (for example `~/.pengupool-ai/v2/keys/jev`), a file only your account can read (folder 0700, file 0600); settings keep only a `keyfile:` reference, and the key is read when it is used, never put into any agent's environment. A key an earlier version saved in the Keychain moves to the file the first time PenguPool reads it; the Keychain item is left as it was, and you can delete it in Keychain Access (service `PenguPool`, account `provider-<type>`). An `env:` reference still reads the host's own environment; switching a model to one removes the pasted key's file. The API key hint names the folder.
 
-Check connection no longer shows your API key when a provider repeats it in its refusal: a provider that rejects the key (HTTP 401 or 403) now shows "The provider rejected the API key: check the key and address" and keeps none of the reply, and any other refusal shows the key, and a printed prefix of it, as `[key]`, and no longer starts with `provider_refused:`. The Key reference field lines up with the API key field.
+Check connection no longer shows your API key when a provider repeats it in its refusal: a provider that rejects the key (HTTP 401 or 403) now shows "The provider rejected the API key: check the key and address." and keeps none of the reply, and any other refusal shows the key, and a printed prefix of it, as `[key]`, and no longer starts with `provider_refused:`. "Not in the decision format" shows only when the model really answered off-format, not for an HTTP error such as a 500 or a 429. The Key reference field lines up with the API key field.
 
 ## 0.12.0
 

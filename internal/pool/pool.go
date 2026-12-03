@@ -150,6 +150,7 @@ type Pool struct {
 	db              *agentdb.DB               // agents.db: the Compass and logs; nil if it could not open
 	formMu          sync.Mutex                // formation changes apply one at a time
 	saving          sync.Map                  // worktree (real path) → a Commit, push and remove running there: one at a time
+	madeMu          sync.Mutex                // counts and makes agent-made cards one at a time (agentworktree.go)
 	keySaveMu       sync.Mutex                // one key save or keychain move at a time: a move never writes over a key just saved
 	keyMoveTried    sync.Map                  // provider type → true: its keychain: key was tried this run (moveKeychainKeys)
 
@@ -398,6 +399,7 @@ func (p *Pool) handlers() map[string]handler {
 		"repo.checkout":         bind(p.repoCheckout),
 		"repo.pull":             bind(p.repoPull),
 		"worktree.remove":       bind(p.worktreeRemove),
+		"worktree.adopt":        bind(p.adoptWorktree),
 		"worktree.changes":      bind(p.worktreeChangesRPC),
 		"worktree.save_preview": bind(p.worktreeSavePreview),
 		"worktree.save":         bind(p.worktreeSave),

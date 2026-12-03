@@ -123,8 +123,24 @@ func TestAnEchoedKeyStaysOutOfErrors(t *testing.T) {
 		if errors.Is(err, ErrKeyRejected) != tc.rejected || !errors.Is(err, ErrRefused) {
 			t.Errorf("HTTP %d: %v", tc.code, err)
 		}
+		if AnsweredOffFormat(err) {
+			t.Errorf("HTTP %d read as an off-format answer: %v", tc.code, err)
+		}
 		if !tc.rejected && !strings.Contains(err.Error(), "[key]") {
 			t.Errorf("HTTP %d: the body was dropped, not scrubbed: %v", tc.code, err)
 		}
+	}
+}
+
+// A 200 that is not in the decision format is the one ErrRefused read as an off-format answer.
+func TestAnOffFormatReplyIsTheOnlyOffFormatAnswer(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		io.WriteString(w, `Sure! Here is my answer: yes.`)
+	}))
+	defer srv.Close()
+	p := &httpProvider{cfg: store.ProviderConfig{Type: "ollama", Format: "ollama-systemone", Address: srv.URL, Model: "m"}, client: srv.Client()}
+	_, err := p.Decide(context.Background(), Request{State: "s", Questions: []Question{{Name: "q", Type: Predicate, Instructions: "ok?"}}})
+	if !AnsweredOffFormat(err) {
+		t.Fatalf("an off-format 200 not read as one: %v", err)
 	}
 }
