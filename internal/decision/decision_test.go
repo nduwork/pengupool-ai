@@ -3,6 +3,7 @@ package decision
 import (
 	"cmp"
 	"context"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
@@ -33,7 +34,7 @@ func TestOllamaSystemOne(t *testing.T) {
 		t.Skip("set PENGUPOOL_TEST_OLLAMA=1 to call a local Ollama")
 	}
 	res, items, err := Check(context.Background(), store.ProviderConfig{Type: "ollama", Format: "ollama-systemone",
-		Address: "http://127.0.0.1:11434", Model: cmp.Or(os.Getenv("PENGUPOOL_TEST_OLLAMA_MODEL"), "tev1:4b")})
+		Address: "http://127.0.0.1:11434", Model: cmp.Or(os.Getenv("PENGUPOOL_TEST_OLLAMA_MODEL"), "tev1:4b")}, "")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -97,5 +98,49 @@ func TestRedactQuestionsKeepsStructuredInstructions(t *testing.T) {
 	m, ok := qs[0].Instructions.(map[string]any)
 	if !ok || m["ask"] != "is it ok?" || strings.Contains(fmt.Sprint(m), "zzFAKE") {
 		t.Fatalf("%#v", qs[0].Instructions)
+	}
+}
+
+// A provider that echoes the key it was sent never puts it in an error: a 401/403 is ErrKeyRejected
+// with none of the body, and any other failure has the key and its printed prefix as [key].
+func TestAnEchoedKeyStaysOutOfErrors(t *testing.T) {
+	const key = "sk-proj-zzFAKE0123456789abcdefgh"
+	for _, tc := range []struct {
+		code     int
+		rejected bool
+	}{{401, true}, {403, true}, {500, false}, {429, false}} {
+		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			w.WriteHeader(tc.code)
+			io.WriteString(w, `{"error":"Incorrect API key provided: `+key+` (`+key[:12]+`…), sent as `+r.Header.Get("Authorization")+`"}`)
+		}))
+		t.Setenv("PENGUPOOL_TEST_KEY", key)
+		p := &httpProvider{cfg: store.ProviderConfig{Type: "jev", Format: "systemone", Address: srv.URL, Model: "m", KeyRef: "env:PENGUPOOL_TEST_KEY"}, client: srv.Client()}
+		_, err := p.Decide(context.Background(), Request{State: "s", Questions: []Question{{Name: "q", Type: Predicate, Instructions: "ok?"}}})
+		srv.Close()
+		if err == nil || strings.Contains(err.Error(), "zzFAKE") || strings.Contains(err.Error(), key[:12]) {
+			t.Fatalf("HTTP %d: %v", tc.code, err)
+		}
+		if errors.Is(err, ErrKeyRejected) != tc.rejected || !errors.Is(err, ErrRefused) {
+			t.Errorf("HTTP %d: %v", tc.code, err)
+		}
+		if AnsweredOffFormat(err) {
+			t.Errorf("HTTP %d read as an off-format answer: %v", tc.code, err)
+		}
+		if !tc.rejected && !strings.Contains(err.Error(), "[key]") {
+			t.Errorf("HTTP %d: the body was dropped, not scrubbed: %v", tc.code, err)
+		}
+	}
+}
+
+// A 200 that is not in the decision format is the one ErrRefused read as an off-format answer.
+func TestAnOffFormatReplyIsTheOnlyOffFormatAnswer(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		io.WriteString(w, `Sure! Here is my answer: yes.`)
+	}))
+	defer srv.Close()
+	p := &httpProvider{cfg: store.ProviderConfig{Type: "ollama", Format: "ollama-systemone", Address: srv.URL, Model: "m"}, client: srv.Client()}
+	_, err := p.Decide(context.Background(), Request{State: "s", Questions: []Question{{Name: "q", Type: Predicate, Instructions: "ok?"}}})
+	if !AnsweredOffFormat(err) {
+		t.Fatalf("an off-format 200 not read as one: %v", err)
 	}
 }

@@ -1022,6 +1022,9 @@ func (p *Pool) repoCheckout(ctx context.Context, in checkoutIn) (any, error) {
 	for _, s := range st.Sessions {
 		if inRoot(s.Cwd) {
 			here[s.ID] = true
+			if s.SkillID != "" && s.State == "running" {
+				return nil, conflict("%s is a helper: %s", s.Name, helperStays)
+			}
 		}
 	}
 	// A hook git-lfs generated into a hooks folder in the checkout is untracked, and git will not switch

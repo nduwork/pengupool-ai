@@ -40,7 +40,16 @@ func (p *Pool) buildContextCap(id string, compassCap int) string {
 	d := st.Domain
 	t := teamOf(&d, id)
 	if t == nil {
-		return p.renderCompassCap(compassCap) + p.renderNotes(id)
+		out := p.renderCompassCap(compassCap)
+		// A helper started on its own works in a scratch folder: its skill comes from here, as a team helper's does.
+		if i := sessionIndex(&st, id); i >= 0 && st.Sessions[i].SkillID != "" {
+			if sk := findSkill(&d, st.Sessions[i].SkillID); sk != nil {
+				var b strings.Builder
+				p.renderSkill(&b, sk)
+				out += strings.Replace(b.String(), "this team session only", "this session only", 1)
+			}
+		}
+		return out + p.renderNotes(id)
 	}
 	var me protocol.Member
 	for _, m := range t.Members {

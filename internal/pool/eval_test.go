@@ -106,7 +106,7 @@ func evalFake(t *testing.T, eps []Episode, d *labelDecider) (*Pool, EvalReport) 
 			ids = append(ids, e.Session)
 		}
 	}
-	p, dir, err := evalPool(store.Config{}, ids)
+	p, dir, err := evalPool(store.Config{}, "", ids)
 	t.Cleanup(func() { os.RemoveAll(dir) })
 	if err != nil {
 		t.Fatal(err)
@@ -216,7 +216,7 @@ func TestEvalSample(t *testing.T) {
 
 func TestEvalNeedsAModel(t *testing.T) {
 	eps, _ := SampleEpisodes()
-	if _, err := Eval(store.Config{}, eps); err != errNoModel {
+	if _, err := Eval(store.Config{}, "", eps); err != errNoModel {
 		t.Fatalf("err = %v", err)
 	}
 }
@@ -252,7 +252,7 @@ func TestEvalRemovesItsStoreOnInterrupt(t *testing.T) {
 	defer func() { evalExit = os.Exit }()
 	eps, _ := SampleEpisodes()
 	done := make(chan error, 1)
-	go func() { _, err := Eval(cfg, eps); done <- err }()
+	go func() { _, err := Eval(cfg, "", eps); done <- err }()
 	select {
 	case <-asked:
 	case err := <-done:
@@ -324,7 +324,7 @@ func TestEvalSplitsUnknownOutcomes(t *testing.T) {
 	for i, prompt := range []string{"Start on the parser.", "yes, go ahead", "unrelated: rename the helper file", "hmm"} {
 		eps = append(eps, Episode{Session: "s1", At: at.Add(time.Duration(i) * time.Hour), Prompt: prompt, Reply: "Step done. Shall I continue with the next one?"})
 	}
-	p, dir, err := evalPool(store.Config{}, []string{"s1"})
+	p, dir, err := evalPool(store.Config{}, "", []string{"s1"})
 	t.Cleanup(func() { os.RemoveAll(dir) })
 	if err != nil {
 		t.Fatal(err)

@@ -59,6 +59,7 @@ func (p *Pool) hookEvent(ctx context.Context, in hookIn) (any, error) {
 		copilotTool(pl)
 	}
 	str := func(k string) string { v, _ := pl[k].(string); return v }
+	p.noteOutside(s, str("cwd")) // the card stays in its folder; it only shows where the agent is
 	// Activity time drives the map's Stale state; written at most every 30 s.
 	if time.Since(s.ActiveAt) > 30*time.Second && in.Event != "Status" {
 		p.setSession(s.ID, func(x *store.Session) { x.ActiveAt = time.Now().UTC() })
@@ -258,6 +259,16 @@ func (p *Pool) hookEvent(ctx context.Context, in hookIn) (any, error) {
 		// read (the folder gone, as after a switch to a branch without it) keeps the last one.
 		if b := gitBranch(s.Cwd); b != "" && b != s.Branch {
 			p.setSession(s.ID, func(x *store.Session) { x.Branch = b })
+		}
+		// A worktree made this turn past the PreToolUse catch is offered to the owner as a card.
+		p.mu.Lock()
+		var since time.Time
+		if t := p.turns[s.ID]; t != nil {
+			since = t.Start
+		}
+		p.mu.Unlock()
+		if stray := p.strayWorktrees(s, since); len(stray) > 0 {
+			p.setSession(s.ID, func(x *store.Session) { x.Stray = append(x.Stray, stray...) })
 		}
 		// Claude/Codex use snake_case; Grok's Terminal UI hooks send camelCase (lastAssistantMessage,
 		// stopHookActive). Prefer the snake_case key when both are present.
@@ -621,6 +632,9 @@ func (p *Pool) toolGuards(s store.Session, payload []byte, pl map[string]any) (H
 		return out, true
 	}
 	if out, deny := p.guardHandOff(s, pl); deny {
+		return out, true
+	}
+	if out, deny := p.guardWorktree(s, pl); deny {
 		return out, true
 	}
 	p.logStrayWrite(s, pl)

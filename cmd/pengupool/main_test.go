@@ -70,13 +70,19 @@ func TestExitCodes(t *testing.T) {
 }
 
 func TestHookWait(t *testing.T) {
-	if hookWait("Stop") != 12*time.Second || hookWait("PreToolUse") != 3*time.Second || hookWait("UserPromptSubmit") != 11*time.Second {
+	if hookWait("Stop", nil) != 12*time.Second || hookWait("PreToolUse", []byte(`{"tool_name":"Read"}`)) != 3*time.Second || hookWait("UserPromptSubmit", nil) != 11*time.Second {
 		t.Fatal("a Stop waits 12 s for the go-ahead, a prompt 11 s for its route; the other hooks 3 s")
+	}
+	// A worktree request waits past the daemon's deadline for it, and within the harness's 15 s.
+	for _, pl := range []string{`{"tool_name":"EnterWorktree"}`, `{"tool_name":"Bash","tool_input":{"command":"git worktree add ../x -b y"}}`} {
+		if w := hookWait("PreToolUse", []byte(pl)); !(pool.WorktreeDeadline+time.Second < w && w <= 13*time.Second) {
+			t.Fatalf("%s waits %v", pl, w)
+		}
 	}
 	// The CLI outwaits the daemon's Stop deadline, which holds the model's budget; every harness gives
 	// a hook 15 s (internal/harness), more than the CLI waits.
-	if !(pool.StopBudget < pool.StopDeadline && pool.StopDeadline+time.Second < hookWait("Stop") && hookWait("Stop")+2*time.Second <= 15*time.Second) {
-		t.Fatalf("budgets out of order: model %v, Stop deadline %v, CLI %v, harness 15s", pool.StopBudget, pool.StopDeadline, hookWait("Stop"))
+	if !(pool.StopBudget < pool.StopDeadline && pool.StopDeadline+time.Second < hookWait("Stop", nil) && hookWait("Stop", nil)+2*time.Second <= 15*time.Second) {
+		t.Fatalf("budgets out of order: model %v, Stop deadline %v, CLI %v, harness 15s", pool.StopBudget, pool.StopDeadline, hookWait("Stop", nil))
 	}
 }
 

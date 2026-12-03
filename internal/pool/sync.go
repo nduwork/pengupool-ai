@@ -525,9 +525,7 @@ func (p *Pool) createSyncRepo(ctx context.Context, dir, repo string) error {
 	if created := !exists; created {
 		_ = os.WriteFile(filepath.Join(dir, "README.md"), []byte(syncReadme), 0o644)
 	}
-	cfg := p.st.Config()
-	cfg.Sync.Repo = repo
-	return p.st.SaveConfig(cfg)
+	return p.st.UpdateConfig(func(c *store.Config) error { c.Sync.Repo = repo; return nil })
 }
 
 type syncSetIn struct {
@@ -577,7 +575,21 @@ func (p *Pool) syncSet(ctx context.Context, in syncSetIn) (any, error) {
 	if !p.roundMu.TryLock() {
 		return nil, conflict("a sync is running; try again in a moment")
 	}
-	err := p.st.SaveConfig(cfg)
+	// Only the fields asked for are written, onto the config as it is now: a model saved while the
+	// repository was checked on GitHub is kept.
+	err := p.st.UpdateConfig(func(c *store.Config) error {
+		if in.GitHub != nil {
+			c.Sync.GitHub = cfg.Sync.GitHub
+		}
+		if in.IntervalMin != nil {
+			c.Sync.IntervalMin = cfg.Sync.IntervalMin
+		}
+		if in.Repo != nil {
+			c.Sync.Repo = cfg.Sync.Repo
+		}
+		cfg = *c
+		return nil
+	})
 	p.roundMu.Unlock()
 	if err != nil {
 		return nil, err

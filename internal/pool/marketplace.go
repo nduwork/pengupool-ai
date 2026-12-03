@@ -269,9 +269,7 @@ func (p *Pool) marketplaceSet(_ context.Context, in marketSetIn) (any, error) {
 			return nil, invalid("%q is not a Git repository address (https://…, git@host:owner/name or a local path)", in.Repo)
 		}
 	}
-	cfg := p.st.Config()
-	cfg.CatalogRepo = repo
-	return nil, p.st.SaveConfig(cfg)
+	return nil, p.st.UpdateConfig(func(c *store.Config) error { c.CatalogRepo = repo; return nil })
 }
 
 // ensureMarket clones the catalog on first use.

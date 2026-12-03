@@ -8,9 +8,10 @@ import { Sheet } from "../components/ui/dialog";
 import { FreeWorktrees, gitReason } from "./worktrees";
 import type { Domain, FormationChange, Member, Team } from "../protocol/domain";
 
-// Formation: every change to who is on a team is approved by the owner. A change made here is
-// approved in the same step (team.formation); a member's request waits in Approvals. Who leads is not
-// a change: the LEAD is the root of the team's tree.
+// Formation: every change to who is on a team is approved by the owner, but one: a card made from a
+// worktree an agent asked for joins under that agent without approval, within the caps (see
+// pool/agentworktree.go). A change made here is approved in the same step (team.formation); a member's
+// request waits in Approvals. Who leads is not a change: the LEAD is the root of the team's tree.
 
 /** The session id of the team's LEAD: the root of its tree, the main worker, else the first active
  * member with no active parent (mirrors the host's leadOf). */
@@ -321,4 +322,76 @@ export function memberBadge(domain: Domain, m: Member): string {
   if (m.role === "main") return "Main";
   if (m.role === "sme") return `Builder · ${domain.repos.find((r) => r.id === m.repo_id)?.name ?? "repository"}`;
   return skillName(domain, m.skill_id) || "Helper";
+}
+
+/** Starting a helper on its own (a skill dropped on the map): the agent is the only choice. A helper
+ * works in its skill's folder on its main branch and never switches, so there is no folder, branch or
+ * worktree to pick; the host refuses one (launchHelper). */
+export function StartHelperSheet({ skillId }: { skillId: string }): ReactElement {
+  const app = useApp();
+  const close = (): void => app.showDialog(null);
+  const skill = app.domain.skills.find((s) => s.id === skillId);
+  const allowed = AGENTS.filter((a) => (skill?.requires ?? []).length === 0 || (skill?.requires ?? []).includes(a.id));
+  const [found, setFound] = useState<Found | null>(null);
+  useEffect(() => {
+    void app.conn.request<Found>("harness.probe").then(setFound, () => setFound(checkFailed()));
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+  const usable = pickable(found, allowed);
+  const [want, setHarness] = useState(skill?.harness ?? "claude");
+  const harness = usable.some((o) => o.value === want) ? want : (usable[0]?.value ?? want);
+  const [busy, setBusy] = useState(false);
+  const [failed, setFailed] = useState("");
+  const hintId = useId();
+  const submit = async (): Promise<void> => {
+    if (busy || usable.length === 0) return;
+    setBusy(true);
+    setFailed("");
+    try {
+      await app.conn.request("session.launch", { skill_id: skillId, ...launchAgent(harness) });
+      close();
+    } catch (e) {
+      setFailed(gitReason(e));
+    } finally {
+      setBusy(false);
+    }
+  };
+  return (
+    <Sheet
+      title={`Start ${skill?.name ?? "helper"}`}
+      description="A helper works in its own folder on its main branch, and never switches branch or makes a worktree."
+      onClose={close}
+      footer={
+        <>
+          <Button variant="ghost" onClick={close}>
+            Cancel
+          </Button>
+          <Button variant="default" disabled={busy || usable.length === 0} onClick={() => void submit()}>
+            {busy ? "Starting…" : "Start helper"}
+          </Button>
+        </>
+      }
+    >
+      <form
+        className="grid grid-cols-1 gap-4 text-label"
+        onSubmit={(e) => {
+          e.preventDefault();
+          void submit();
+        }}
+      >
+        <Label hintId={hintId} hint={found === null ? "Checking which agents are installed…" : usable.length === 0 ? `None of the agents ${skill?.name ?? "it"} runs on is installed here.` : AGENTS.find((a) => a.id === harness)?.hint}>
+          Agent
+          <Select value={harness} onChange={(e) => setHarness(e.target.value)} aria-label="Agent runtime" aria-describedby={hintId} autoFocus>
+            {agentOptions(usable, (id) => (skill?.harness === id ? " (helper's default)" : ""))}
+          </Select>
+        </Label>
+        {failed !== "" ? (
+          <p role="alert" className="rounded-md border border-danger/30 bg-danger/10 p-2 text-foreground [overflow-wrap:anywhere]">
+            Not started: {failed}
+          </p>
+        ) : null}
+        <button type="submit" className="hidden" />
+      </form>
+    </Sheet>
+  );
 }

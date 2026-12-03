@@ -263,6 +263,7 @@ export function SwitchBranchSheet({ path, session, onDone }: { path: string; ses
   const [inUse, setInUse] = useState<Map<string, string>>(new Map());
   const [current, setCurrent] = useState("");
   const [root, setRoot] = useState(path); // the checkout git switches, which a subfolder stands for
+  const [helperHere, setHelperHere] = useState<Set<string>>(new Set()); // helpers in this very checkout, not a nested one
   const [filter, setFilter] = useState("");
   const [pick, setPick] = useState("");
   const [sure, setSure] = useState(false);
@@ -280,11 +281,27 @@ export function SwitchBranchSheet({ path, session, onDone }: { path: string; ses
     });
     return () => clearTimeout(t);
   }, [path]);
+  // A helper below the root may be in a nested repository or worktree, which keeps its own branch: ask
+  // git which checkout each one is in, as the host does. Again whenever a helper there starts or stops.
+  const near = app.sessions.filter((x) => x.state === "running" && (x.skill_id ?? "") !== "" && inCheckout(root, x.cwd));
+  const nearKey = near.map((x) => x.id + "@" + x.cwd).join("|");
+  useEffect(() => {
+    let live = true;
+    void Promise.all(
+      near.map((x) => app.conn.request<Worktree[]>("repo.worktrees", { path: x.cwd }).then((hw) => (checkoutOf(x.cwd, hw ?? []) === root ? x.id : ""), () => "")),
+    ).then((ids) => live && setHelperHere(new Set(ids.filter((id) => id !== ""))));
+    return () => {
+      live = false;
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [root, nearKey]);
   // Live, not the snapshot the sheet opened with: a session may start a turn while the owner picks.
   // Any agent working anywhere in the checkout: git switches the files under all of them.
   // Waiting on a permission prompt counts: an approved command would then run against other files.
   const midTurn = app.sessions.filter((x) => x.state === "running" && (x.status === "working" || x.status === "approval") && (x.id === session?.id || inCheckout(root, x.cwd)));
   const working = midTurn.length > 0;
+  // A helper never switches branch, and the host refuses a switch of a folder one runs in: say so first.
+  const helpers = app.sessions.filter((x) => x.state === "running" && (x.skill_id ?? "") !== "" && (x.id === session?.id || helperHere.has(x.id)));
   const shown = (branches ?? []).filter((b) => filter === "" || b.toLowerCase().includes(filter.toLowerCase()));
   const open = shown.filter((b) => b !== current && !inUse.has(b));
   const name = session?.name ?? (path.split("/").filter(Boolean).pop() ?? path);
@@ -319,13 +336,17 @@ export function SwitchBranchSheet({ path, session, onDone }: { path: string; ses
           <Button variant="ghost" onClick={close}>
             Cancel
           </Button>
-          <Button variant="default" disabled={busy || pick === "" || pick === current} onClick={() => void go()}>
-            {busy ? "Switching…" : working && sure ? "Switch while it works" : "Switch"}
+          <Button variant="default" disabled={busy || pick === "" || pick === current || helpers.length > 0} onClick={() => void go()}>
+            {busy ? "Switching…" : working && sure ? `Switch to ${pick} while it works` : pick !== "" ? `Switch to ${pick}` : "Switch"}
           </Button>
         </>
       }
     >
-      {working ? <p className="mb-3 rounded-md bg-muted p-2 text-label">{midTurn.map((x) => x.name).join(", ")} {midTurn.length === 1 ? "is" : "are"} mid-turn or waiting on a prompt: switching changes the files under {midTurn.length === 1 ? "it" : "them"}. Switch only if you mean to.</p> : null}
+      {helpers.length > 0 ? (
+        <p role="alert" className="mb-3 rounded-md bg-muted p-2 text-label">
+          {helpers.map((x) => x.name).join(", ")} {helpers.length === 1 ? "is a helper" : "are helpers"} running here, and a helper stays on its branch: stop {helpers.length === 1 ? "it" : "them"} to switch.
+        </p>
+      ) : working ? <p className="mb-3 rounded-md bg-muted p-2 text-label">{midTurn.map((x) => x.name).join(", ")} {midTurn.length === 1 ? "is" : "are"} mid-turn or waiting on a prompt: switching changes the files under {midTurn.length === 1 ? "it" : "them"}. Switch only if you mean to.</p> : null}
       <Input
         ref={filterRef}
         value={filter}
@@ -370,6 +391,60 @@ export function SwitchBranchSheet({ path, session, onDone }: { path: string; ses
           );
         })}
       </div>
+    </Sheet>
+  );
+}
+
+/** The worktrees an agent made during a turn without PenguPool (past its catch), offered on its card:
+ *  open one as a card in the agent's team, or dismiss the offer. Nothing starts there by itself, as the
+ *  agent may be working in it, and two sessions never share a folder. */
+export function StrayWorktreesSheet({ s }: { s: SessionView }): ReactElement {
+  const app = useApp();
+  const close = (): void => app.showDialog(null);
+  const live = app.sessions.find((x) => x.id === s.id) ?? s;
+  const stray = live.stray ?? [];
+  const [busy, setBusy] = useState("");
+  const answer = async (path: string, dismiss: boolean): Promise<void> => {
+    setBusy(path);
+    const folder = path.split("/").filter(Boolean).pop() ?? path;
+    try {
+      const r = await app.conn.request<SessionView | null>("worktree.adopt", { session_id: s.id, path, dismiss });
+      if (!dismiss) toast.success(`Started ${r?.name ?? "a card"} in ${folder}`);
+      if (stray.length <= 1) close();
+    } catch (e) {
+      toast.error(`Couldn't ${dismiss ? "dismiss" : `open ${folder} as a card`}: ${gitReason(e)}`); // the host's words, without the code in front
+    } finally {
+      setBusy("");
+    }
+  };
+  return (
+    <Sheet
+      title={`Worktrees ${s.name} made outside PenguPool`}
+      description="A card stays in its own folder, so a new worktree is a new card. Open one as a card in the agent's team, or dismiss it; the worktree itself stays either way."
+      onClose={close}
+      footer={
+        <Button variant="ghost" onClick={close}>
+          Close
+        </Button>
+      }
+    >
+      {stray.length === 0 ? <p className="text-label text-muted-foreground">Nothing is offered any more.</p> : null}
+      <ul className="grid gap-2">
+        {stray.map((path) => (
+          <li key={path} className="flex flex-wrap items-center gap-2 rounded-md border border-border p-2">
+            <span className="min-w-0 flex-1">
+              <span className="block font-mono text-label">{path.split("/").filter(Boolean).pop() ?? path}</span>
+              <span className="block font-mono text-caption text-muted-foreground [overflow-wrap:anywhere]">{path}</span>
+            </span>
+            <Button variant="ghost" size="sm" disabled={busy !== ""} onClick={() => void answer(path, true)}>
+              Dismiss
+            </Button>
+            <Button size="sm" disabled={busy !== ""} onClick={() => void answer(path, false)}>
+              {busy === path ? "Starting…" : "Open as card"}
+            </Button>
+          </li>
+        ))}
+      </ul>
     </Sheet>
   );
 }

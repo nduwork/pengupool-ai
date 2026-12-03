@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"maps"
 	"os"
 	"path/filepath"
 	"slices"
@@ -208,7 +209,12 @@ func (s *Store) State() State {
 func (s *Store) Config() Config {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	return s.cfg
+	c := s.cfg
+	// Callers edit the copy and save it: the decision model's map and list are their own, so an edit
+	// never races a reader of the stored config (the keychain move reads it in the background).
+	c.Decision.Providers = maps.Clone(c.Decision.Providers)
+	c.Decision.Removed = slices.Clone(c.Decision.Removed)
+	return c
 }
 
 // Update applies fn to the state under the store lock and, on success, writes it atomically with a
@@ -246,12 +252,15 @@ func (s *Store) update(fn func(*State) error) error {
 
 // UpdateConfig applies fn to a copy of the config under the store lock and, on success, writes it
 // atomically: a read-modify-write that cannot lose a concurrent change (a revoked Muse device stays
-// revoked). The device list is copied; fn must not mutate other shared maps in place.
+// revoked). The device list and the decision model's map and list are copied; fn must not mutate
+// other shared maps in place.
 func (s *Store) UpdateConfig(fn func(*Config) error) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	next := s.cfg
 	next.MuseDevices = append([]MuseDevice(nil), s.cfg.MuseDevices...)
+	next.Decision.Providers = maps.Clone(next.Decision.Providers) // fn may edit them in place
+	next.Decision.Removed = slices.Clone(next.Decision.Removed)
 	if err := fn(&next); err != nil {
 		return err
 	}
@@ -268,7 +277,8 @@ func (s *Store) UpdateConfig(fn func(*Config) error) error {
 
 // SaveConfig writes config.json atomically. It keeps the paired Muse devices as they are now: a caller
 // holding an older copy (a settings or backup save racing a revoke) can never bring a revoked device
-// back. Devices change only through UpdateConfig.
+// back. Devices change only through UpdateConfig. It replaces the rest of the config whole: a caller
+// that read it earlier would undo any change made since, so the pool edits through UpdateConfig.
 func (s *Store) SaveConfig(cfg Config) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()

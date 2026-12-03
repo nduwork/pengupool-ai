@@ -1,6 +1,7 @@
 package main
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -12,11 +13,13 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"regexp"
 	"strconv"
 	"strings"
 	"time"
 
 	"github.com/nduwork/pengupool-ai/internal/client"
+	"github.com/nduwork/pengupool-ai/internal/pool"
 	"github.com/nduwork/pengupool-ai/internal/protocol"
 	"github.com/nduwork/pengupool-ai/internal/session"
 )
@@ -108,16 +111,22 @@ func poolStore() string {
 
 // hookWait is how long the CLI waits for the daemon's answer to a hook. A Stop may carry triage's
 // go-ahead, decided within 10 s (pool.StopDeadline), and a prompt its route or subagent plan, asked
-// within 8 s; every harness gives the hook 15 s. Every other event stays quick.
-func hookWait(event string) time.Duration {
-	switch event {
-	case "Stop":
+// within 8 s; every harness gives the hook 15 s. A tool call that asks for a worktree waits for the
+// card PenguPool makes in its place, within pool.WorktreeDeadline. Every other event stays quick.
+func hookWait(event string, payload []byte) time.Duration {
+	switch {
+	case event == "Stop":
 		return 12 * time.Second
-	case "UserPromptSubmit":
+	case event == "UserPromptSubmit":
 		return 11 * time.Second
+	case event == "PreToolUse" && (bytes.Contains(payload, []byte(`"EnterWorktree"`)) || worktreeAdd.Match(payload)):
+		return pool.WorktreeDeadline + 2*time.Second
 	}
 	return 3 * time.Second
 }
+
+// worktreeAdd: a payload that may hold `git … worktree add` (the daemon reads it exactly).
+var worktreeAdd = regexp.MustCompile(`worktree\s+add`)
 
 // hookUnjudged notes on stderr that a PreToolUse the daemon could not judge (no answer, an error, a
 // payload too big to read whole) goes to the harness's own permission system unchecked, as every
@@ -165,7 +174,7 @@ func cmdHook(args []string) error {
 		}
 		return nil
 	}
-	ctx, cancel := context.WithTimeout(context.Background(), hookWait(event))
+	ctx, cancel := context.WithTimeout(context.Background(), hookWait(event, payload))
 	defer cancel()
 	if !json.Valid(payload) {
 		if event == "PreToolUse" {

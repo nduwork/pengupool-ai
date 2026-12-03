@@ -12,14 +12,15 @@ import { cn } from "../../lib/utils";
 import type { SessionView } from "../../protocol/control";
 import type { Team, TeamMessage, Triage } from "../../protocol/domain";
 import { ProposalSheet } from "../Approvals";
-import { FormationSheet, leadOf, roleOf } from "../Formation";
+import { FormationSheet, leadOf, roleOf, StartHelperSheet } from "../Formation";
 import { SessionHover, UnreadDot } from "./SessionBits";
 import { NewSessionDialog } from "../NewSession";
-import { MidTrunc, SwitchBranchSheet, branchLabel } from "../worktrees";
+import { MidTrunc, StrayWorktreesSheet, branchLabel } from "../worktrees";
 import { PATH_MIME, UNSAFE_NOTICE, typePath } from "../explorerPaths";
 import { Item, MenuContent, PreviousSheet, RenameSheet, SessionMenu, Sep } from "./actions";
 import { olderThan, type RecordedMessage } from "./olderMessages";
 import { STATE_CELL, TYPE_CHIP, age, askPill, newestByPair, openAsks } from "./asks";
+import { tailOf, whereLine } from "./whereLine";
 import { layout, rounded, type Block, type LayoutKind, type Route, type TreeNode } from "./layout";
 import { AgentPool, DND } from "./Pool";
 import { ClosedTeamsSheet, CloseTeamSheet, TeamSettingsSheet } from "./TeamSheets";
@@ -74,8 +75,10 @@ export function TeamMap(): ReactElement {
   const sizeOf = (id: string): { w: number; h: number } => {
     const c = roomy ? chains[id] : undefined;
     const w = c === undefined ? CARD_W : CHAIN_W;
-    const name = Math.min(2, linesAt(byId.get(id)?.name ?? "", w - CARD_INSET - NAME_PAD, "name"));
-    return { w, h: CARD_H + (name - 1) * 14 + (c === undefined ? 0 : linesAt(chainText(c), w - CARD_INSET, "chain") * 14) };
+    const x = byId.get(id);
+    const name = Math.min(2, linesAt(x?.name ?? "", w - CARD_INSET - NAME_PAD, "name"));
+    const where = whereLine(x, roomy) !== "" ? 1 : 0; // the worktree offer, or where the agent works outside its folder
+    return { w, h: CARD_H + (name - 1 + where) * 14 + (c === undefined ? 0 : linesAt(chainText(c), w - CARD_INSET, "chain") * 14) };
   };
   const sizeKey = sessions.map((x) => `${x.id}:${sizeOf(x.id).w}x${sizeOf(x.id).h}`).join();
 
@@ -158,10 +161,7 @@ export function TeamMap(): ReactElement {
     const skill = e.dataTransfer.getData(DND.skill);
     if (sid !== "") void app.call("team.group", { session_id: sid });
     else if (repo !== "") app.showDialog(<NewSessionDialog initialPath={repo} onClose={() => app.showDialog(null)} />);
-    else if (skill !== "") {
-      const sk = domain.skills.find((x) => x.id === skill);
-      if (sk !== undefined) app.showDialog(<NewSessionDialog initialPath={sk.path} onClose={() => app.showDialog(null)} />);
-    }
+    else if (skill !== "") app.showDialog(<StartHelperSheet skillId={skill} />); // a helper: its agent is the only choice
   };
 
   // A session dropped on a group's frame or title joins that group under its LEAD; dropped on the
@@ -247,6 +247,11 @@ export function TeamMap(): ReactElement {
               if (e.key === "Enter" || e.key === " ") {
                 e.preventDefault();
                 app.select(s.id);
+              } else if (e.key === "F10" && e.shiftKey) {
+                // A Mac has no Menu key: Shift+F10 opens the card's menu (Switch branch is only there), at its top left.
+                e.preventDefault();
+                const r = e.currentTarget.getBoundingClientRect();
+                e.currentTarget.dispatchEvent(new MouseEvent("contextmenu", { bubbles: true, cancelable: true, clientX: r.left + 8, clientY: r.top + 8 }));
               }
             }}
             onDragStart={(e) => {
@@ -288,8 +293,8 @@ export function TeamMap(): ReactElement {
               <UnreadDot id={s.id} />
             </span>
             <span className="line-clamp-2 pr-8 text-[12px] font-semibold text-foreground [overflow-wrap:anywhere]">{s.name}</span>
-            {/* One line, kept inside the card: a branch gives way first, in its middle (its end tells
-                branches apart), then the agent and context; then the repository or skill name. */}
+            {/* One line, kept inside the card: the agent and context give way first, then the branch, in
+                its middle (its end tells branches apart); then the repository or skill name. */}
             <span className={cn("flex min-w-0 items-baseline overflow-hidden whitespace-nowrap text-muted-foreground", mine.length > 1 ? "pr-[4.5rem]" : mine.length > 0 && "pr-10")} title={[harnessLabel(s.harness), repoName, branchLabel(s.branch)].filter((x) => x !== "").join(" · ")}>
               {/* Gives way before the branch does (shrink 3 vs 1): the branch tells cards apart, and the
                   agent is in the title and the hover card too. */}
@@ -311,34 +316,49 @@ export function TeamMap(): ReactElement {
               {(s.branch !== undefined && s.branch !== "") || repoName !== "" ? <span className="shrink-0">&nbsp;·&nbsp;</span> : null}
               {/* The branch in place of the repository's name, which the hover card and the title still give. */}
               {s.branch !== undefined && s.branch !== "" ? (
-                // The card's folder and its branch: pressing it switches the branch of this card's own
-                // folder, never another folder (a card stays where it started).
-                <button
-                  type="button"
-                  draggable={false}
-                  aria-label={`Switch the branch of ${s.name}, on ${branchLabel(s.branch)}`}
-                  title={`${s.cwd}: switch branch`}
-                  onKeyDown={(e) => (e.key === "Enter" || e.key === " ") && e.stopPropagation()} // Enter/Space press this button, not the card; other keys (shortcuts) go on
-                  onClick={(e) => {
-                    e.stopPropagation();
-                    app.showDialog(<SwitchBranchSheet path={s.cwd} session={s} />);
-                  }}
-                  // A short branch is shown whole: only the agent label gives way for it.
-                  className={cn("-my-0.5 inline-flex min-h-5 min-w-0 items-center gap-0.5 rounded border border-transparent px-1 font-mono hover:border-border hover:bg-hover hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring", branchLabel(s.branch).length <= 14 && "shrink-0")}
+                // The card's branch, shown, never pressed: a click selects the card, so a switch is on purpose
+                // only, from the card's menu (right click or Shift+F10 › Switch branch…; a helper has none: it
+                // stays on its branch). A short branch does not shrink: only the agent label gives way for it. On
+                // a 180px card with two or more ask badges the line has less room than that, and its end is clipped.
+                <span
+                  className={cn("-my-0.5 inline-flex min-h-5 min-w-0 items-center gap-0.5 rounded border border-transparent px-1 font-mono", branchLabel(s.branch).length <= 14 && "shrink-0")}
+                  title={(s.skill_id ?? "") !== "" ? `${s.cwd}: a helper stays on this branch` : `${s.cwd}: right-click the card to switch branch`}
                 >
                   <FolderGit2 className="size-3 shrink-0" aria-hidden />
                   <MidTrunc text={branchLabel(s.branch)} />
-                </button>
+                </span>
               ) : repoName !== "" ? (
                 <span className="min-w-0 truncate">{repoName}</span>
               ) : null}
               {member !== undefined && member.role !== "main" && member.skill_id !== undefined ? <span className="min-w-0 truncate">&nbsp;·&nbsp;{skillName(domain, member.skill_id)}</span> : null}
             </span>
+            {/* The card stays in its folder: a worktree the agent made past PenguPool is offered as a card,
+                and where it works outside its folder is shown, never followed. */}
+            {(s.stray ?? []).length > 0 ? (
+              <button
+                type="button"
+                draggable={false}
+                onKeyDown={(e) => (e.key === "Enter" || e.key === " ") && e.stopPropagation()}
+                onClick={(e) => {
+                  e.stopPropagation();
+                  app.showDialog(<StrayWorktreesSheet s={s} />);
+                }}
+                className="-mx-1 truncate rounded px-1 text-left text-[11px] leading-[14px] text-warning hover:bg-hover focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
+                title={`Made outside PenguPool:\n${(s.stray ?? []).join("\n")}`}
+              >
+                {whereLine(s, roomy)}
+              </button>
+            ) : whereLine(s, roomy) !== "" ? (
+              <span className="truncate text-[11px] leading-[14px] text-muted-foreground" title={`Working in ${s.outside ?? ""}, outside this card's folder`}>
+                outside: <span className="font-mono">{tailOf(s.outside ?? "")}</span>
+              </span>
+            ) : null}
             {roomy && chains[s.id] !== undefined ? <StepLine chain={chains[s.id]} /> : null}
             {opts.hasKids || isFolded ? (
               <button
                 type="button"
                 draggable={false}
+                onKeyDown={(e) => (e.key === "Enter" || e.key === " ") && e.stopPropagation()} // Enter/Space fold, not select the card
                 onClick={(e) => {
                   e.stopPropagation();
                   setFold(s.id, !foldedSet.has(s.id));

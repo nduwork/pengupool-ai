@@ -112,7 +112,7 @@ func doctorChecks(home string, getenv func(string) string) []doctorCheck {
 		}
 	}
 	if getenv("SSH_CONNECTION") != "" {
-		cs = append(cs, doctorCheck{"Keychain", "this shell is an SSH login: a daemon started from it cannot read the decision model's key from the macOS keychain (security exit 36). Start PenguPool from the desktop app", true})
+		cs = append(cs, doctorCheck{"Keychain", "this shell is an SSH login: a daemon started from it cannot read the macOS keychain (security exit 36): saved SSH passwords and an earlier version's decision model key. Start PenguPool from the desktop app", true})
 	} else {
 		cs = append(cs, doctorCheck{"Keychain", "this shell is not an SSH login (the running daemon's own environment is not checked)", false})
 	}

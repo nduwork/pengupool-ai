@@ -89,6 +89,9 @@ export interface SessionView {
   run_log?: string;
   active_at?: string;
   summary?: string;
+  made_by?: string; // the agent whose worktree request made this card
+  outside?: string; // where its hooks say it works, when not in its own folder
+  stray?: string[]; // worktrees it made outside PenguPool, offered as cards
   /** The model the agent reports, or was started with. */
   model?: string;
 }

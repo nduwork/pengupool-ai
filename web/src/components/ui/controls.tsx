@@ -29,7 +29,7 @@ export const Select = forwardRef<HTMLSelectElement, SelectHTMLAttributes<HTMLSel
  * on the field replaces the label, so the caption is not read otherwise). */
 export function Label({ className, children, hint, hintId, ...p }: LabelHTMLAttributes<HTMLLabelElement> & { hint?: ReactNode; hintId?: string }): React.ReactElement {
   return (
-    <label className={cn("grid gap-1.5 text-label font-medium text-foreground", className)} {...p}>
+    <label className={cn("grid content-start gap-1.5 text-label font-medium text-foreground", className)} {...p}>
       {children}
       {hint !== undefined ? (
         <span id={hintId} className="text-caption font-normal text-muted-foreground">

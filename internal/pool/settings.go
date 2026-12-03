@@ -4,6 +4,8 @@ import (
 	"bufio"
 	"bytes"
 	"context"
+	"crypto/rand"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"net/http"
@@ -25,42 +27,51 @@ import (
 )
 
 // Decision model settings: two kinds of decision model, each saved separately; saving one does not
-// activate it. Online is Jev (System One); local is a model Ollama serves on this machine. Keys live
-// in the macOS Keychain or behind an env: reference; config.json keeps only the reference.
+// activate it. Online is Jev (System One); local is a model Ollama serves on this machine. A pasted key
+// lives in a file only this account can read (keys/<type>, 0600) or behind an env: reference;
+// config.json keeps only the reference.
 
 var providerTypes = map[string]bool{"ollama": true, "jev": true}
+
+// errNothingRetired ends dropRetiredProviders' update without writing.
+var errNothingRetired = errors.New("no retired decision models")
 
 // dropRetiredProviders removes saved decision models of a kind or API format PenguPool no longer
 // speaks (online chat services, the formats an earlier version had), so triage never fails on them
 // call after call; the active one goes to "no model" and the log says so.
 func (p *Pool) dropRetiredProviders() {
-	cfg := p.st.Config()
-	if cfg.Decision.RulesFallback { // removed: the triage model is required, there is no rules mode
-		cfg.Decision.RulesFallback = false
-		if err := p.st.SaveConfig(cfg); err == nil {
+	if p.st.Config().Decision.RulesFallback { // removed: the triage model is required, there is no rules mode
+		if err := p.st.UpdateConfig(func(c *store.Config) error { c.Decision.RulesFallback = false; return nil }); err == nil {
 			p.logf("pool: \"If the model fails, use simple matching\" is removed; PenguPool needs a working triage model (Settings → Decision model)")
 		}
 	}
 	var gone []string
-	for k, pc := range cfg.Decision.Providers {
-		if !providerTypes[pc.Type] || decision.Validate(pc) != nil {
-			gone = append(gone, k)
-			delete(cfg.Decision.Providers, k)
-			// The note says triage no longer speaks the format. Saving that type clears it, and for a kind no
-			// longer offered (Muse Spark, an old online kind) saving any model does.
-			if !slices.Contains(decision.Formats, pc.Format) {
-				cfg.Decision.Removed = slices.DeleteFunc(cfg.Decision.Removed, func(r store.RemovedProvider) bool { return r.Type == pc.Type })
-				cfg.Decision.Removed = append(cfg.Decision.Removed, store.RemovedProvider{Type: pc.Type, Format: pc.Format, Model: pc.Model, Active: k == cfg.Decision.Active})
+	err := p.st.UpdateConfig(func(cfg *store.Config) error {
+		gone = nil
+		for k, pc := range cfg.Decision.Providers {
+			if !providerTypes[pc.Type] || decision.Validate(pc) != nil {
+				gone = append(gone, k)
+				delete(cfg.Decision.Providers, k)
+				// The note says triage no longer speaks the format. Saving that type clears it, and for a kind no
+				// longer offered (Muse Spark, an old online kind) saving any model does.
+				if !slices.Contains(decision.Formats, pc.Format) {
+					cfg.Decision.Removed = slices.DeleteFunc(cfg.Decision.Removed, func(r store.RemovedProvider) bool { return r.Type == pc.Type })
+					cfg.Decision.Removed = append(cfg.Decision.Removed, store.RemovedProvider{Type: pc.Type, Format: pc.Format, Model: pc.Model, Active: k == cfg.Decision.Active})
+				}
 			}
 		}
-	}
-	if len(gone) == 0 {
+		if len(gone) == 0 {
+			return errNothingRetired
+		}
+		if _, ok := cfg.Decision.Providers[cfg.Decision.Active]; !ok {
+			cfg.Decision.Active = ""
+		}
+		return nil
+	})
+	if errors.Is(err, errNothingRetired) {
 		return
 	}
-	if _, ok := cfg.Decision.Providers[cfg.Decision.Active]; !ok {
-		cfg.Decision.Active = ""
-	}
-	if err := p.st.SaveConfig(cfg); err != nil {
+	if err != nil {
 		p.logf("pool: decision models no longer supported (%s): %v", strings.Join(gone, ", "), err)
 		return
 	}
@@ -84,7 +95,7 @@ func (p *Pool) providers(_ context.Context, _ struct{}) (any, error) {
 	return map[string]any{
 		"active": c.Active, "providers": c.Providers, "checked": checked, "removed": c.Removed,
 		"formats": decision.Formats, "thresholds": decision.Thresholds,
-		"defaults": defaults,
+		"defaults": defaults, "key_dir": tildePath(p.keyDir()),
 	}, nil
 }
 
@@ -98,24 +109,54 @@ func (p *Pool) providerSave(ctx context.Context, in providerSaveIn) (any, error)
 	if !providerTypes[pc.Type] {
 		return nil, invalid("unknown provider type %q", pc.Type)
 	}
+	p.keySaveMu.Lock()
+	defer p.keySaveMu.Unlock()
+	// Each pasted key gets a file of its own, written before the settings that name it: the address
+	// and its key change together in one config write, so a decision call never pairs a new address
+	// with the old key, and a refused save never touches the key in use.
+	var newFile string
 	if in.Key != "" {
-		account := "provider-" + pc.Type
-		if err := decision.StoreKey(account, in.Key); err != nil {
-			return nil, protocol.Errorf(protocol.CodeUnavailable, "%v", err)
+		if strings.ContainsAny(in.Key, "\r\n") {
+			return nil, invalid("the key must be one line")
 		}
-		pc.KeyRef = "keychain:" + account
+		newFile = keyFileName(pc.Type)
+		pc.KeyRef = "keyfile:" + newFile
 	}
 	if err := decision.Validate(pc); err != nil {
 		return nil, invalid("%v", err)
 	}
-	cfg := p.st.Config()
-	if cfg.Decision.Providers == nil {
-		cfg.Decision.Providers = map[string]store.ProviderConfig{}
+	if newFile != "" {
+		if _, err := decision.StoreKeyFile(p.keyDir(), newFile, in.Key); err != nil {
+			return nil, protocol.Errorf(protocol.CodeUnavailable, "%v", err)
+		}
 	}
-	cfg.Decision.Providers[pc.Type] = pc
-	cfg.Decision.Removed = slices.DeleteFunc(cfg.Decision.Removed, func(r store.RemovedProvider) bool { return r.Type == pc.Type || !providerTypes[r.Type] })
-	if err := p.st.SaveConfig(cfg); err != nil {
+	var old string
+	var cfg store.Config
+	if err := p.st.UpdateConfig(func(c *store.Config) error {
+		if c.Decision.Providers == nil {
+			c.Decision.Providers = map[string]store.ProviderConfig{}
+		}
+		cur := c.Decision.Providers[pc.Type]
+		old = cur.KeyRef
+		if newFile == "" && strings.HasPrefix(pc.KeyRef, "keyfile:") && pc.KeyRef != old {
+			// No key pasted, from a tab opened before another save replaced the key. The key saved now
+			// belongs to the address saved with it: keep it only when this save keeps that address, and
+			// never pair it with the old address this tab still shows.
+			if strings.TrimRight(pc.Address, "/") != strings.TrimRight(cur.Address, "/") {
+				return conflict("the %s model was saved from another window with a different address and key: reload Settings and save again", pc.Type)
+			}
+			pc.KeyRef = old
+		}
+		c.Decision.Providers[pc.Type] = pc
+		c.Decision.Removed = slices.DeleteFunc(c.Decision.Removed, func(r store.RemovedProvider) bool { return r.Type == pc.Type || !providerTypes[r.Type] })
+		cfg = *c
+		return nil
+	}); err != nil {
+		p.removeKeyFile("keyfile:" + newFile)
 		return nil, err
+	}
+	if old != pc.KeyRef && strings.HasPrefix(old, "keyfile:") { // the earlier pasted key is no longer used
+		p.sweepKeyFilesSoon()
 	}
 	p.mu.Lock()
 	delete(p.passed, pc.Type) // saved again (maybe a new key under the same reference): check it again
@@ -147,7 +188,7 @@ func (p *Pool) providerCheck(ctx context.Context, in providerTypeIn) (any, error
 	if !ok {
 		return nil, notFound("save the %s provider first", in.Type)
 	}
-	res, items, err := decision.Check(ctx, pc)
+	res, items, err := decision.Check(ctx, pc, p.keyDir())
 	pass := err == nil && !slices.ContainsFunc(items, func(c decision.CheckItem) bool { return !c.OK })
 	p.mu.Lock()
 	stale := p.saves[in.Type] != saves // saved while it ran: its answer is about what was there before
@@ -164,13 +205,15 @@ func (p *Pool) providerCheck(ctx context.Context, in providerTypeIn) (any, error
 		return map[string]any{"ok": false, "error": "The provider was saved again while it was checked: run Check connection again."}, nil
 	}
 	if err != nil {
-		hint := ""
-		if errors.Is(err, decision.ErrRefused) {
+		hint, msg := "", strings.TrimPrefix(err.Error(), decision.ErrRefused.Error()+": ")
+		if errors.Is(err, decision.ErrKeyRejected) {
+			msg = "The provider rejected the API key: check the key and address."
+		} else if decision.AnsweredOffFormat(err) {
 			hint = "The model answered, but not in the decision format: pick a System One decision model."
 		} else if pc.Type == "ollama" {
 			hint = "Is Ollama running (`ollama serve`) and is the model pulled (`ollama pull " + pc.Model + "`)? System One needs Ollama 0.35 or later. PenguPool never installs Ollama or pulls weights."
 		}
-		return map[string]any{"ok": false, "error": err.Error(), "hint": hint}, nil
+		return map[string]any{"ok": false, "error": msg, "hint": hint}, nil
 	}
 	out := map[string]any{"ok": pass, "model": res.Model, "latency_ms": res.Latency.Milliseconds(), "calibrated": res.Calibrated, "checks": items}
 	if !pass {
@@ -197,8 +240,14 @@ func (p *Pool) providerActivate(_ context.Context, in providerTypeIn) (any, erro
 	if !checked {
 		return nil, invalid("Run Check connection first: the %s model's saved settings have not passed their check", in.Type)
 	}
-	cfg.Decision.Active = in.Type
-	if err := p.st.SaveConfig(cfg); err != nil {
+	// The check's pass is for exactly these settings: one saved again meanwhile must be checked again.
+	if err := p.st.UpdateConfig(func(c *store.Config) error {
+		if c.Decision.Providers[in.Type] != pc {
+			return invalid("Run Check connection first: the %s model was saved again after its check", in.Type)
+		}
+		c.Decision.Active = in.Type
+		return nil
+	}); err != nil {
 		return nil, err
 	}
 	p.mu.Lock()
@@ -1301,7 +1350,7 @@ func (p *Pool) providerModels(ctx context.Context, in providerModelsIn) (any, er
 	}
 	key := in.Key
 	if key == "" && savedKey && pc.KeyRef != "" {
-		key, _ = decision.ResolveKey(pc.KeyRef)
+		key, _ = decision.ResolveKey(p.keyDir(), pc.KeyRef)
 	}
 	list, err := listProviderModels(ctx, in.Type, pc, key)
 	if err != nil || in.Type != "ollama" || in.Capability == "" {
@@ -1406,4 +1455,137 @@ func listProviderModels(ctx context.Context, typ string, pc store.ProviderConfig
 	}
 	slices.Sort(out)
 	return out, nil
+}
+
+// keyDir is where pasted provider keys live: one file per provider, only this account can read it.
+func (p *Pool) keyDir() string {
+	if p.keysDir != "" {
+		return p.keysDir
+	}
+	return filepath.Join(p.st.Dir(), "keys")
+}
+
+// moveKeychainKeys moves an earlier version's keychain: key to a key file and switches the
+// reference, the first time it is read this run. A key the Keychain will not give stays where it
+// is (saving the key again moves it); the Keychain item itself is left alone. The decider runs it
+// in the background, so no hook waits on a Keychain read.
+func (p *Pool) moveKeychainKeys() {
+	if p.keysDir != "" { // an evaluation reads the owner's keys; it never moves them
+		return
+	}
+	for t, pc := range p.st.Config().Decision.Providers {
+		if !strings.HasPrefix(pc.KeyRef, "keychain:") || !providerTypes[t] {
+			continue
+		}
+		if _, tried := p.keyMoveTried.LoadOrStore(t, true); tried {
+			continue
+		}
+		p.moveKeychainKey(t)
+	}
+}
+
+func (p *Pool) moveKeychainKey(t string) {
+	p.keySaveMu.Lock()
+	defer p.keySaveMu.Unlock()
+	pc := p.st.Config().Decision.Providers[t] // read again under the lock: a save may have come first
+	if !strings.HasPrefix(pc.KeyRef, "keychain:") {
+		return
+	}
+	key, err := decision.ResolveKey("", pc.KeyRef)
+	if err != nil || key == "" {
+		p.logf("decision: the %s key stays in the Keychain: it could not be read", t)
+		return
+	}
+	ref, err := decision.StoreKeyFile(p.keyDir(), keyFileName(t), key)
+	if err != nil {
+		p.logf("decision: the %s key stays in the Keychain: %v", t, err)
+		return
+	}
+	old, switched := pc.KeyRef, false
+	err = p.st.UpdateConfig(func(c *store.Config) error {
+		if cur, ok := c.Decision.Providers[t]; ok && cur.KeyRef == old { // not saved again meanwhile
+			cur.KeyRef = ref
+			c.Decision.Providers[t] = cur
+			switched = true
+		}
+		return nil
+	})
+	if err != nil || !switched {
+		p.removeKeyFile(ref)
+	}
+	if err != nil {
+		p.logf("decision: the %s key stays in the Keychain: the setting was not switched: %v", t, err)
+	}
+}
+
+// keyFileName is a new key file's name: the provider type and a random suffix, so each saved key has
+// its own file and the setting that names it is the one switch from one key to the next.
+func keyFileName(t string) string {
+	b := make([]byte, 6)
+	_, _ = rand.Read(b)
+	return t + "-" + hex.EncodeToString(b)
+}
+
+// keySweepDelay is how long an unused key file is kept, so a decision that read its settings before
+// a save still finds its key. ponytail: a fixed grace period; a decision held up longer than this
+// fails once and is asked again.
+const keySweepDelay = time.Minute
+
+// sweepKeyFilesSoon removes the key files no saved model names, after keySweepDelay.
+// Each retirement schedules its own sweep, and a sweep runs only once keySweepDelay has passed since
+// the latest one: a key retired just before an earlier save's timer fires still gets its full minute.
+func (p *Pool) sweepKeyFilesSoon() {
+	p.keyRetired.Store(time.Now().UnixNano())
+	time.AfterFunc(p.keySweepDelay, func() { p.sweepKeys(true) })
+}
+
+// sweepKeyFiles sweeps now: at startup, before any save can retire a key.
+func (p *Pool) sweepKeyFiles() { p.sweepKeys(false) }
+
+// sweepKeyFiles removes every file in the keys folder that no saved model's keyfile: reference names
+// (a replaced key, a reference switched to env:, one left by a save that stopped half-way). Under
+// keySaveMu: a save writes its file and the setting that names it under the same lock. A timed sweep
+// skips while the latest retired key is younger than keySweepDelay; that key's own timer sweeps later.
+func (p *Pool) sweepKeys(timed bool) {
+	if p.keysDir != "" { // an evaluation reads the owner's keys; it never removes them
+		return
+	}
+	p.keySaveMu.Lock()
+	defer p.keySaveMu.Unlock()
+	if timed && time.Since(time.Unix(0, p.keyRetired.Load())) < p.keySweepDelay {
+		return
+	}
+	used := map[string]bool{}
+	for _, pc := range p.st.Config().Decision.Providers {
+		if name, ok := strings.CutPrefix(pc.KeyRef, "keyfile:"); ok {
+			used[name] = true
+		}
+	}
+	es, _ := os.ReadDir(p.keyDir())
+	for _, e := range es {
+		if !used[e.Name()] && e.Type().IsRegular() {
+			p.removeKeyFile("keyfile:" + e.Name())
+		}
+	}
+}
+
+// removeKeyFile removes the key file a keyfile: reference names; any other reference is left alone.
+func (p *Pool) removeKeyFile(ref string) {
+	name, ok := strings.CutPrefix(ref, "keyfile:")
+	if !ok || name == "" || name == "." || name == ".." || strings.ContainsAny(name, `/\`) {
+		return
+	}
+	if err := os.Remove(filepath.Join(p.keyDir(), name)); err != nil && !os.IsNotExist(err) {
+		p.logf("decision: an unused key file was not removed: %v", err)
+	}
+}
+
+// tildePath shows a path under the home folder as ~/…, the way the owner would type it.
+func tildePath(path string) string {
+	if home, err := os.UserHomeDir(); err == nil && home != "" {
+		if rest, ok := strings.CutPrefix(path, home+string(filepath.Separator)); ok {
+			return "~/" + rest
+		}
+	}
+	return path
 }

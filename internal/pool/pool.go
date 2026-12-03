@@ -36,6 +36,9 @@ type Options struct {
 	Nodes NodeManager
 	// Version is the running PenguPool version, for the update check; empty: no check.
 	Version string
+	// KeyDir is the folder of pasted decision model keys; empty: the store's keys folder. An
+	// evaluation's throwaway store reads the owner's keys from their own store.
+	KeyDir string
 	// RequireOwnerInput: a prompt is the owner's only if the owner pressed Enter in that session
 	// through the app or the owner's terminal (the gateway's OwnerInput). Set by the daemon; tests and
 	// the offline evaluation, which have no gateway, leave it off.
@@ -150,6 +153,12 @@ type Pool struct {
 	db              *agentdb.DB               // agents.db: the Compass and logs; nil if it could not open
 	formMu          sync.Mutex                // formation changes apply one at a time
 	saving          sync.Map                  // worktree (real path) → a Commit, push and remove running there: one at a time
+	madeMu          sync.Mutex                // counts and makes agent-made cards one at a time (agentworktree.go)
+	keysDir         string                    // Options.KeyDir: empty means the store's keys folder
+	keySweepDelay   time.Duration             // keySweepDelay; tests shorten it
+	keyRetired      atomic.Int64              // when a key file last stopped being used (UnixNano): sweeps wait keySweepDelay after it
+	keySaveMu       sync.Mutex                // one key save or keychain move at a time: a move never writes over a key just saved
+	keyMoveTried    sync.Map                  // provider type → true: its keychain: key was tried this run (moveKeychainKeys)
 
 	reposCache atomic.Pointer[ghRepos] // the GitHub account's repositories
 	// syncFor is the sync repository checked this run (private, writable) and the account's
@@ -182,9 +191,9 @@ func New(o Options) *Pool {
 	if env == nil {
 		env = withUserPath(agentEnv(os.Environ()), os.Getenv("HOME"))
 	}
-	p := &Pool{
+	p := &Pool{keySweepDelay: keySweepDelay,
 		triageErr: triageUnchecked, serveKick: make(chan struct{}, 1),
-		st: o.Store, hub: o.Hub, exe: o.Exe, env: env, logf: logf, nodes: o.Nodes, version: o.Version, shutdown: o.Shutdown,
+		st: o.Store, hub: o.Hub, exe: o.Exe, env: env, logf: logf, nodes: o.Nodes, version: o.Version, shutdown: o.Shutdown, keysDir: o.KeyDir,
 		msgSock: map[string]claudeInbox{}, crossOK: map[sessionPair]time.Time{}, injected: map[string]map[string]string{},
 		lastInput: map[string]time.Time{}, pending: map[string][]protocol.TeamMessage{},
 		ownerEnter: map[string][]credit{}, requireOwnerInput: o.RequireOwnerInput,
@@ -193,6 +202,7 @@ func New(o Options) *Pool {
 	p.loadInboxes()
 	p.expireStaleApprovals()
 	p.dropRetiredProviders()
+	p.sweepKeyFiles() // key files a save or a move left behind, before any save can retire one
 	p.refreshAgentPermissions()
 	p.readBranches()
 	if db, err := agentdb.Open(filepath.Join(o.Store.Dir(), "agents.db")); err != nil {
@@ -396,6 +406,7 @@ func (p *Pool) handlers() map[string]handler {
 		"repo.checkout":         bind(p.repoCheckout),
 		"repo.pull":             bind(p.repoPull),
 		"worktree.remove":       bind(p.worktreeRemove),
+		"worktree.adopt":        bind(p.adoptWorktree),
 		"worktree.changes":      bind(p.worktreeChangesRPC),
 		"worktree.save_preview": bind(p.worktreeSavePreview),
 		"worktree.save":         bind(p.worktreeSave),
@@ -641,7 +652,8 @@ func (p *Pool) decider() decision.Provider {
 	p.mu.Unlock()
 	prov := td
 	if prov == nil {
-		prov = decision.FromConfig(p.st.Config().Decision, p.logf)
+		go p.moveKeychainKeys() // never in a hook's wait: this call reads a keychain: key itself
+		prov = decision.FromConfig(p.st.Config().Decision, p.keyDir(), p.logf)
 	}
 	if prov == nil {
 		return nil
@@ -695,7 +707,7 @@ func (p *Pool) checkTriage(ctx context.Context) {
 	}
 	ctx, cancel := context.WithTimeout(ctx, 30*time.Second)
 	defer cancel()
-	_, items, err := decision.Check(ctx, pc)
+	_, items, err := decision.Check(ctx, pc, p.keyDir())
 	if err == nil && slices.ContainsFunc(items, func(i decision.CheckItem) bool { return !i.OK }) {
 		err = errors.New("it answered plain questions wrong")
 	}
