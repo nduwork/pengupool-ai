@@ -414,13 +414,14 @@ func (p *Pool) regroup(_ context.Context, in groupIn) (moved []string, from, to 
 				return nil
 			}
 		}
-		// The subtree that moves, parents first; a session on no team moves alone.
-		sub := []protocol.Member{{SessionID: src.ID, Name: src.Name, State: "active", Assignment: src.Summary}}
+		// The subtree that moves, parents first; a session on no team moves alone. A helper started on
+		// its own carries its skill on the session, so it joins as a helper.
+		sub := []protocol.Member{{SessionID: src.ID, Name: src.Name, State: "active", Assignment: src.Summary, SkillID: src.SkillID}}
 		// A session that left a team (or whose team ended) still works in its worktree: it brings the
 		// worktree back from the closed record that kept it.
 		old, hadWorktree := closedWorktree(st, src.ID)
 		if cur == nil && hadWorktree {
-			sub[0].SkillID, sub[0].RepoID, sub[0].Worktree, sub[0].Branch, sub[0].BaseCommit = old.SkillID, old.RepoID, old.Worktree, old.Branch, old.BaseCommit
+			sub[0].SkillID, sub[0].RepoID, sub[0].Worktree, sub[0].Branch, sub[0].BaseCommit = firstNonEmpty(old.SkillID, src.SkillID), old.RepoID, old.Worktree, old.Branch, old.BaseCommit
 		}
 		if cur != nil {
 			sub = subtree(cur, in.SessionID)

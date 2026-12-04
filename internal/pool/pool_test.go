@@ -222,6 +222,86 @@ func TestTeamGroup(t *testing.T) {
 	}
 }
 
+// A helper started on its own (its skill only on its session) and then dragged onto a card or a team's
+// frame joins as a helper, whatever its agent; before, it lost its skill and showed no HELPER tag.
+func TestADraggedSoloHelperJoinsAsHelper(t *testing.T) {
+	for _, h := range []string{"claude", "codex", "omp", "pi", "grok"} {
+		t.Run(h, func(t *testing.T) {
+			st, err := store.Open(t.TempDir())
+			if err != nil {
+				t.Fatal(err)
+			}
+			p := New(Options{Store: st, Exe: "pengupool"})
+			_ = st.Update(func(s *store.State) error {
+				s.Sessions = append(s.Sessions,
+					store.Session{ID: "L", Name: "lead", Harness: "claude", State: "running"},
+					store.Session{ID: "b", Name: "builder", Harness: "claude", State: "running"},
+					store.Session{ID: "h1", Name: "helper-1", Harness: h, State: "running", SkillID: "sk"},
+					store.Session{ID: "h2", Name: "helper-2", Harness: h, State: "running", SkillID: "sk"})
+				return nil
+			})
+			label := func(id string) string {
+				s := st.State()
+				tm := teamOf(&s.Domain, id)
+				if tm == nil {
+					return "(no team)"
+				}
+				for _, m := range tm.Members {
+					if m.SessionID == id && m.State == "active" {
+						return teamLabel(&s, tm, m)
+					}
+				}
+				return "(not active)"
+			}
+			// h1 onto a lead on no team: a new team. b joins too, then h2 onto b, deeper in that team.
+			for _, g := range [][2]string{{"h1", "L"}, {"b", "L"}, {"h2", "b"}} {
+				if _, err := p.teamGroup(nil, groupIn{SessionID: g[0], ParentID: g[1]}); err != nil {
+					t.Fatal(err)
+				}
+			}
+			if a, b, c := label("h1"), label("h2"), label("b"); a != "HELPER" || b != "HELPER" || c != "" {
+				t.Fatalf("labels: h1 %q, h2 %q, b %q; want HELPER, HELPER and none", a, b, c)
+			}
+		})
+	}
+}
+
+// A dragged session that left a team still in a worktree brings that worktree back, and its skill from
+// whichever of the closed record and the session has one.
+func TestADraggedSessionWithAClosedWorktreeKeepsItsSkill(t *testing.T) {
+	for _, c := range []struct{ name, closed, session string }{{"session's skill", "", "sk"}, {"record's skill", "sk", ""}, {"record's skill wins", "sk", "other"}} {
+		t.Run(c.name, func(t *testing.T) {
+			st, err := store.Open(t.TempDir())
+			if err != nil {
+				t.Fatal(err)
+			}
+			p := New(Options{Store: st, Exe: "pengupool"})
+			_ = st.Update(func(s *store.State) error {
+				s.Sessions = append(s.Sessions,
+					store.Session{ID: "L", Name: "lead", Harness: "claude", State: "running"},
+					store.Session{ID: "h", Name: "helper", Harness: "codex", State: "running", SkillID: c.session})
+				s.Domain.Teams = append(s.Domain.Teams, protocol.Team{ID: "old", Name: "old", State: "closed", Members: []protocol.Member{
+					{SessionID: "h", Name: "helper", State: "closed", SkillID: c.closed, Worktree: "/w/h", Branch: "b"}}})
+				return nil
+			})
+			if _, err := p.teamGroup(nil, groupIn{SessionID: "h", ParentID: "L"}); err != nil {
+				t.Fatal(err)
+			}
+			s := st.State()
+			tm := teamOf(&s.Domain, "h")
+			for _, m := range tm.Members {
+				if m.SessionID == "h" && m.State == "active" {
+					if m.SkillID != "sk" || m.Worktree != "/w/h" || teamLabel(&s, tm, m) != "HELPER" {
+						t.Fatalf("member = %+v, label %q", m, teamLabel(&s, tm, m))
+					}
+					return
+				}
+			}
+			t.Fatalf("h is not active on %+v", tm)
+		})
+	}
+}
+
 // A helper in its own worktree moves with its parent to another team and keeps its worktree's repo;
 // alone, it cannot leave for the canvas.
 func TestTeamGroupMovesWorktreeHelpers(t *testing.T) {
