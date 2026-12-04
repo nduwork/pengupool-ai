@@ -10,7 +10,7 @@ import { Sheet } from "../components/ui/dialog";
 import { cn } from "../lib/utils";
 import { Codes } from "../protocol/errors";
 import type { Skill } from "../protocol/domain";
-import { Credits, MarketplaceSheet, useMarketplace } from "./Marketplace";
+import { Credits, HubNotices, MarketplaceSheet, useMarketplace } from "./Marketplace";
 import { HelperExperience } from "./Experience";
 import { Mascot } from "./Mascot";
 import { ListDetail, PageHeader } from "./Page";
@@ -101,6 +101,7 @@ export function SkillLibrary(): ReactElement {
               />
               {available.length > 0 ? <p className="px-3 pb-1 pt-4 text-caption font-medium text-muted-foreground">Available · {available.length}</p> : null}
               {market?.error !== undefined ? <p className="px-3 pt-4 text-caption text-danger">Helper hub unavailable: {market.error}</p> : null}
+              <HubNotices notices={market?.notices} className="px-3 pt-4" />
               <HelperTree
                 id="available"
                 label="Helpers available in the Helper hub"

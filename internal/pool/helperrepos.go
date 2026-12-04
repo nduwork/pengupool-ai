@@ -4,6 +4,7 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
+	"errors"
 	"fmt"
 	"io"
 	"os"
@@ -110,7 +111,7 @@ func (p *Pool) pullRepoClone(ctx context.Context, dir string) (bool, error) {
 	if ch, err := p.gitIn(ctx, dir, "status", "--porcelain", "--untracked-files=no"); err != nil {
 		return false, err
 	} else if strings.TrimSpace(ch) != "" {
-		return false, conflict("%s has local changes; not updated", dir)
+		return false, errors.New("it has local changes")
 	}
 	was, _ := p.gitIn(ctx, dir, "rev-parse", "HEAD")
 	if _, err := p.ghGit(ctx, dir, "fetch", "-q", "origin", helperBranch); err != nil {
@@ -120,7 +121,7 @@ func (p *Pool) pullRepoClone(ctx context.Context, dir string) (bool, error) {
 		return false, err
 	}
 	if _, err := p.gitIn(ctx, dir, "merge", "-q", "--ff-only", "origin/"+helperBranch); err != nil {
-		return false, conflict("%s cannot fast-forward to origin/%s; not updated", dir, helperBranch)
+		return false, fmt.Errorf("it cannot fast-forward to origin/%s", helperBranch)
 	}
 	now, _ := p.gitIn(ctx, dir, "rev-parse", "HEAD")
 	return now != was, nil
@@ -250,7 +251,11 @@ func (p *Pool) migrateClone(ctx context.Context, root string, skills []protocol.
 	if len(moved) > 0 {
 		dest = p.helperCwd(moved[0].ID)
 	}
-	left := p.moveHelperFiles(ctx, root, dest)
+	strip := ""
+	if len(skills) == 1 { // what a helper wrote from its folder lands at the same place in its own folder
+		strip = strings.TrimPrefix(subdirKey(ctx, skills[0].Path), "/")
+	}
+	left := p.moveHelperFiles(ctx, root, dest, strip)
 	if len(moved) == 0 {
 		if _, err := os.Stat(dest); err == nil {
 			_ = os.Chtimes(dest, time.Now(), time.Now()) // kept helperTempKeep from the migration
@@ -264,8 +269,8 @@ func (p *Pool) migrateClone(ctx context.Context, root string, skills []protocol.
 	if left != "" {
 		return left
 	}
-	if found := p.ownersWorkFound(ctx, root); found != "" {
-		return fmt.Sprintf("left %s: these could not be moved; move or delete them yourself:\n%s", root, found)
+	if p.ownersWork(ctx, root) {
+		return "" // kept: the clean-up names it on every scan (dropOrphans, keptNote)
 	}
 	if err := os.RemoveAll(root); err != nil {
 		return fmt.Sprintf("left %s: %v", root, err)
@@ -276,9 +281,9 @@ func (p *Pool) migrateClone(ctx context.Context, root string, skills []protocol.
 }
 
 // moveHelperFiles renames every untracked and ignored entry of an old clone (what a helper wrote there)
-// into dest at the same relative path; a name already taken gets a -1, -2… suffix. Nothing is deleted.
-// It returns why something was left, or "".
-func (p *Pool) moveHelperFiles(ctx context.Context, root, dest string) string {
+// into dest at the same relative path, less strip (the helper's folder in the clone, where it worked); a
+// name already taken gets a -1, -2… suffix. Nothing is deleted. It returns why something was left, or "".
+func (p *Pool) moveHelperFiles(ctx context.Context, root, dest, strip string) string {
 	out, err := p.gitIn(ctx, root, "status", "--porcelain", "-z", "--ignored", "--untracked-files=normal")
 	if err != nil {
 		return fmt.Sprintf("left %s: git cannot read it: %v", root, err)
@@ -291,12 +296,18 @@ func (p *Pool) moveHelperFiles(ctx context.Context, root, dest string) string {
 		if !filepath.IsLocal(rel) {
 			continue
 		}
-		to := filepath.Join(dest, rel)
+		at := rel
+		if strip != "" {
+			if r, ok := strings.CutPrefix(rel, filepath.FromSlash(strip)+string(filepath.Separator)); ok {
+				at = r
+			}
+		}
+		to := filepath.Join(dest, at)
 		for i := 1; ; i++ {
 			if _, err := os.Lstat(to); err != nil {
 				break
 			}
-			to = fmt.Sprintf("%s-%d", filepath.Join(dest, rel), i)
+			to = fmt.Sprintf("%s-%d", filepath.Join(dest, at), i)
 		}
 		if err := os.MkdirAll(filepath.Dir(to), 0o700); err != nil {
 			return fmt.Sprintf("left %s: %v", root, err)
@@ -358,6 +369,19 @@ func copyNew(src, dst string) error {
 		return err
 	}
 	return out.Close()
+}
+
+// keptNote is the Helper hub's line for a clone the clean-up kept because it holds the owner's work
+// (ownersWorkFound's findings, one a line).
+func keptNote(dir, found string) string {
+	var items []string
+	for _, l := range strings.Split(found, "\n") {
+		if f := strings.Fields(l); len(f) >= 2 && len(f[0]) <= 2 && strings.Trim(f[0], "MADRCU?!") == "" {
+			l = strings.Join(f[1:], " ") // a git status code
+		}
+		items = append(items, l)
+	}
+	return fmt.Sprintf("PenguPool kept %s: it can't move %s. Move or delete them yourself, then Refresh.", dir, strings.Join(items, ", "))
 }
 
 // ---- cleanup ---------------------------------------------------------------------------------------

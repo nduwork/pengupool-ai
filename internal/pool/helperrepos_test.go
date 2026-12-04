@@ -39,6 +39,7 @@ func TestMigrateOffPerHelperClones(t *testing.T) {
 	os.WriteFile(filepath.Join(clone, "tmp-backup", "notes.md"), []byte("the helper's\n"), 0o644)
 	os.WriteFile(filepath.Join(clone, ".git", "info", "exclude"), []byte("*.log\n"), 0o644)
 	os.WriteFile(filepath.Join(clone, "run.log"), []byte("ignored, still the helper's\n"), 0o644)
+	os.WriteFile(filepath.Join(clone, "agents", "x", "draft.md"), []byte("written from its folder\n"), 0o644)
 	home, _ := os.UserHomeDir() // a throwaway home (TestMain)
 	transcript := filepath.Join(harness.ClaudeProjectDir(home, clone), "conv-1.jsonl")
 	os.MkdirAll(filepath.Dir(transcript), 0o700)
@@ -59,7 +60,7 @@ func TestMigrateOffPerHelperClones(t *testing.T) {
 		t.Fatalf("the shared clone is on %q", b)
 	}
 	dest := c.p.helperCwd("latest000001")
-	for _, f := range []string{"tmp-backup/notes.md", "run.log"} {
+	for _, f := range []string{"tmp-backup/notes.md", "run.log", "draft.md"} { // draft.md: where the helper worked, agents/x/, is its folder now
 		if _, err := os.Stat(filepath.Join(dest, f)); err != nil {
 			t.Fatalf("%s was not moved to %s: %v", f, dest, err)
 		}
@@ -94,9 +95,19 @@ func TestMigrationKeepsAnOldCloneItCannotEmpty(t *testing.T) {
 	if b, err := os.ReadFile(filepath.Join(clone, "agents", "x", "AGENTS.md")); err != nil || string(b) != "# edited\n" {
 		t.Fatalf("the edited file: %q %v", b, err)
 	}
-	v, _ := c.p.marketplaceList(context.Background(), struct{}{})
-	if n := v.(marketView).Notices; len(n) != 1 || !strings.Contains(n[0], "left "+realPath(clone)) || !strings.Contains(n[0], "move or delete them yourself") {
-		t.Fatalf("notices %v", n)
+	// The note lasts as long as the clone: at every sync, and after a restart (read from disk, not remembered).
+	for i := range 2 {
+		if i == 1 {
+			c.p.hubNotes.Store(nil) // as a restart finds it
+			c.sync("x")
+		}
+		v, _ := c.p.marketplaceList(context.Background(), struct{}{})
+		if n := v.(marketView).Notices; len(n) != 1 || !strings.Contains(n[0], "PenguPool kept ") || !strings.Contains(n[0], filepath.Join("skills", "code", "x")+": it can't move agents/x/AGENTS.md. Move or delete them yourself, then Refresh.") {
+			t.Fatalf("sync %d: notices %v", i+1, n)
+		}
+	}
+	if n := c.p.dropOrphans(context.Background()); len(n) != 1 { // the startup scan names it too
+		t.Fatalf("the startup scan: %v", n)
 	}
 }
 
@@ -184,8 +195,11 @@ func TestNoWritesInHelperClones(t *testing.T) {
 		s.Sessions = append(s.Sessions, store.Session{ID: "helper000001", Name: "x", Harness: "claude", State: "running", SkillID: "skx", Cwd: p.helperCwd("helper000001")})
 		return nil
 	})
-	for _, f := range []string{filepath.Join(clone, "agents", "x", "new.md"), filepath.Join(clone, "agents", "y", "SKILL.md")} {
-		if out := preTool(t, p, "helper000001", "Write", map[string]any{"file_path": f, "content": "x"}); !strings.Contains(out, `"deny"`) || !strings.Contains(out, "read-only") {
+	for f, whose := range map[string]string{ // its own folder named by its name; another helper's by no one's
+		filepath.Join(clone, "agents", "x", "new.md"):   "x's installed skill files are",
+		filepath.Join(clone, "agents", "y", "SKILL.md"): "PenguPool's helper clones are",
+	} {
+		if out := preTool(t, p, "helper000001", "Write", map[string]any{"file_path": f, "content": "x"}); !strings.Contains(out, `"deny"`) || !strings.Contains(out, whose+" read-only") {
 			t.Fatalf("a write to %s: %s", f, out)
 		}
 	}

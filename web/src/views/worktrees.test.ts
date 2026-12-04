@@ -98,6 +98,6 @@ describe("cardPlace", () => {
     expect(cardPlace({ cwd: "/s/tmp/01abc", skill_id: "sk1" }, names)).toBe("reviewer");
     expect(cardPlace({ cwd: "/repos/app", skill_id: "" }, names)).toBe("app");
     expect(cardPlace({ cwd: "/repos/app" }, names)).toBe("app");
-    expect(cardPlace({ cwd: "/s/tmp/01abc", skill_id: "gone" }, names)).toBe("01abc");
+    expect(cardPlace({ cwd: "/s/tmp/01abc", skill_id: "gone" }, names)).toBe("helper removed");
   });
 });

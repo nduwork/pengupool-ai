@@ -1301,7 +1301,7 @@ func (p *Pool) Run(ctx context.Context) {
 		p.syncMu.Lock() // the move to the Helper hub, before any sync reads the catalog
 		p.unlockClones()
 		p.migrateHub(ctx)
-		notes := p.migrateHelperClones(ctx) // off the per-helper clones of 0.12.1 and before
+		notes := append(p.migrateHelperClones(ctx), p.dropOrphans(ctx)...) // off the per-helper clones of 0.12.1 and before; what stays, named
 		p.hubNotes.Store(&notes)
 		p.syncMu.Unlock()
 		p.lockClonesIdle(ctx) // helpers' skills read-only, also those installed before 0.8.4

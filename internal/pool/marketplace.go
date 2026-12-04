@@ -478,10 +478,13 @@ func (p *Pool) syncLocked(ctx context.Context) map[string][]string {
 	notes := p.migrateHelperClones(ctx)
 	_, pullFailed := p.pullRepoClones(ctx)
 	for root, why := range pullFailed {
-		notes = append(notes, fmt.Sprintf("%s not updated: %s", root, why))
+		notes = append(notes, fmt.Sprintf("PenguPool did not update %s: %s.", root, why))
 	}
-	slices.Sort(notes)
-	p.hubNotes.Store(&notes)
+	defer func() { // with the clones the clean-up kept, read from disk: a note lasts as long as its cause
+		notes = append(notes, p.dropOrphans(ctx)...)
+		slices.Sort(notes)
+		p.hubNotes.Store(&notes)
+	}()
 	v, err := p.marketplaceList(ctx, struct{}{})
 	if err != nil {
 		p.logf("pool: library sync: %v", err)
@@ -518,13 +521,14 @@ func (p *Pool) syncLocked(ctx context.Context) map[string][]string {
 			p.logf("pool: library sync: added %s from the Helper hub", e.Name)
 		}
 	}
-	p.dropOrphans(ctx)
 	return out
 }
 
-// dropOrphans removes what PenguPool cloned under <store>/skills and no helper points into any more, when it holds none of the owner's work (changes, ignored files,
-// commits on no remote), and group folders left empty. A repository without an origin is never removed.
-func (p *Pool) dropOrphans(ctx context.Context) {
+// dropOrphans removes what PenguPool cloned under <store>/skills or <store>/helper-repos and no helper points into any more, when it holds none of the owner's work
+// (changes, ignored files, commits on no remote), and group folders left empty. A repository without an origin is never removed.
+// It returns a note for each such clone it kept because of the owner's work, for the Helper hub: read from disk at every scan,
+// so the note stays until the owner deals with the clone.
+func (p *Pool) dropOrphans(ctx context.Context) (notes []string) {
 	p.cloneMu.Lock()
 	defer p.cloneMu.Unlock()
 	skills := p.st.State().Domain.Skills
@@ -551,7 +555,8 @@ func (p *Pool) dropOrphans(ctx context.Context) {
 			if _, err := p.gitIn(ctx, sub, "remote", "get-url", "origin"); err != nil {
 				continue
 			}
-			if p.ownersWork(ctx, sub) {
+			if found := p.ownersWorkFound(ctx, sub); found != "" {
+				notes = append(notes, keptNote(sub, found))
 				continue
 			}
 			if os.RemoveAll(sub) == nil {
@@ -561,6 +566,7 @@ func (p *Pool) dropOrphans(ctx context.Context) {
 	}
 	visit(filepath.Join(p.st.Dir(), "skills"), true)
 	visit(p.repoClonesDir(), true) // helper-repos/<owner>/<repo>: an owner folder is visited like a group folder
+	return notes
 }
 
 // within reports whether path is dir or inside it.

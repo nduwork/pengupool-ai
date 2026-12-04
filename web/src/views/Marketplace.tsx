@@ -33,7 +33,22 @@ interface MarketView {
   description?: string;
   error?: string;
   skipped?: number;
+  notices?: string[];
   skills: Entry[];
+}
+
+/** What the last library sync left for the owner (a kept old clone, a clone it could not update), one a line. */
+export function HubNotices({ notices, className = "" }: { notices?: string[]; className?: string }): ReactElement | null {
+  if ((notices ?? []).length === 0) return null;
+  return (
+    <ul className={`space-y-1 ${className}`}>
+      {(notices ?? []).map((n) => (
+        <li key={n} className="break-words rounded-md bg-warning/10 p-2 text-caption text-warning">
+          {n}
+        </li>
+      ))}
+    </ul>
+  );
 }
 
 const short = (sha?: string): string => (sha ?? "").slice(0, 7);
@@ -96,6 +111,7 @@ export function MarketplaceSheet(): ReactElement {
             </header>
             <RepoField url={m.url} fallback={m.default} onSaved={() => setRev((n) => n + 1)} />
             {m.error !== undefined ? <p className="rounded-md bg-danger/10 p-2 text-caption text-danger">{m.error}</p> : null}
+            <HubNotices notices={m.notices} />
             {(m.skipped ?? 0) > 0 ? (
               <p className="text-caption text-faint">
                 {m.skipped} more {m.skipped === 1 ? "entry is" : "entries are"} malformed, bundled in the catalog or not pinned to a commit, so PenguPool cannot install {m.skipped === 1 ? "it" : "them"}.

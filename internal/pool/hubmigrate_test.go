@@ -415,7 +415,7 @@ func TestMigrateHubThenSyncAgainstAnUnrelatedHub(t *testing.T) {
 		t.Fatalf("the helper is at %s, not the hub's main", got)
 	}
 	// This old clone's commit is on no remote (made here, never pushed): it stays, and the Helper hub says why.
-	if n := p.hubNotes.Load(); n == nil || len(*n) != 1 || !strings.Contains((*n)[0], "left "+realPath(clone)) || !strings.Contains((*n)[0], "unpushed") {
+	if n := p.hubNotes.Load(); n == nil || len(*n) != 1 || !strings.Contains((*n)[0], "PenguPool kept ") || !strings.Contains((*n)[0], filepath.Base(clone)+": it can't move 1 unpushed commit.") {
 		t.Fatalf("notices %v", n)
 	}
 	if _, err := os.Stat(filepath.Join(st.Dir(), "skills", "code", "gone")); err == nil {
