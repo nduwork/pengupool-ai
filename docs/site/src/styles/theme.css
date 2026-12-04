@@ -1,0 +1,11 @@
+/* PenguPool's colours: the logo's teal as the accent. Dark theme first, as Starlight does. */
+:root {
+  --sl-color-accent-low: #0b302d;
+  --sl-color-accent: #14a99c;
+  --sl-color-accent-high: #b9ece6;
+}
+:root[data-theme="light"] {
+  --sl-color-accent-low: #cdeeea;
+  --sl-color-accent: #0b7068;
+  --sl-color-accent-high: #063f3a;
+}

@@ -1,0 +1,43 @@
+---
+title: Docs
+description: Run the coding agents you already use as one team on your Mac, and answer what waits on you from the Mac or your phone.
+template: splash
+hero:
+  tagline: Run the coding agents you already use on your Mac as a team. Say how you work once, and answer what waits on you from the Mac or your phone.
+  image:
+    file: ../../assets/logo.svg
+  actions:
+    - text: Install
+      link: install/
+      icon: right-arrow
+    - text: Download the latest release
+      link: https://github.com/nduwork/pengupool-ai/releases/latest
+      icon: external
+      variant: minimal
+---
+
+import { Card, CardGrid, LinkCard } from "@astrojs/starlight/components";
+
+<CardGrid>
+  <Card title="Run agents side by side" icon="laptop">
+    Claude Code, Codex, pi, OMP and Grok, each in its own terminal session that keeps running when
+    the app or its host restarts.
+  </Card>
+  <Card title="Start a team" icon="puzzle">
+    A lead, builders that own a repository, and helpers from the Helper hub, arranged on one map.
+  </Card>
+  <Card title="Say it once" icon="pencil">
+    Tell any session how you work. It becomes a line in your Compass, and every agent gets it.
+  </Card>
+  <Card title="Answer what waits on you" icon="comment-alt">
+    Questions, check-ins and permission prompts collect in *Waiting on you*, on the Mac or in the
+    paired Muse app.
+  </Card>
+</CardGrid>
+
+<CardGrid>
+  <LinkCard title="What is PenguPool?" href="overview/" description="What it is, how it works and what you can do with it." />
+  <LinkCard title="Install and update" href="install/" description="Download the notarized app for Apple Silicon, check it, and keep it current." />
+  <LinkCard title="Your first session" href="getting-started/" description="The Setup card, the decision model, agent permissions and a first task." />
+  <LinkCard title="Troubleshooting" href="troubleshooting/" description="An agent isn't offered, the model check fails, the phone can't connect." />
+</CardGrid>

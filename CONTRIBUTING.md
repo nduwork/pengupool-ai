@@ -28,6 +28,19 @@ cd desktop && npm test        # the desktop app's tests; on a Mac they also run 
 Tests never touch your real home: anything that writes an agent's settings runs on a temporary
 directory.
 
+## Docs site
+
+The site (`docs/site`, Astro Starlight) renders README.md, `docs/*.md`, this file and CHANGELOG.md, so edit
+those, never the copies under `docs/site/src/content/docs`. Only `docs/site/src/content/docs/index.mdx`, the
+home page, lives in the site. You need Node 22.
+
+```bash
+cd docs/site && npm ci && npm run build   # the site into docs/site/dist; fails on a broken internal link
+cd docs/site && npm run dev               # serve it on localhost while you edit
+```
+
+The `pages` workflow deploys it to GitHub Pages after each release, or with "Run workflow".
+
 ## Releasing
 
 Releases are built, signed and notarized on the maintainer's Mac, with the Developer ID identity in that Mac's
