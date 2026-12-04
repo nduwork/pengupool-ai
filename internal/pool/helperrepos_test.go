@@ -323,6 +323,8 @@ func TestAFailedTranscriptCopyIsRetried(t *testing.T) {
 	c := newTestCatalog(t)
 	c.publish(map[string]string{"agents/x": ""})
 	clone, sk := oldClone(t, c, "x")
+	os.MkdirAll(filepath.Join(clone, "tmp-backup"), 0o755)
+	os.WriteFile(filepath.Join(clone, "tmp-backup", "notes.md"), []byte("the helper's\n"), 0o644)
 	home, _ := os.UserHomeDir() // a throwaway home (TestMain)
 	transcript := filepath.Join(harness.ClaudeProjectDir(home, clone), "conv-2.jsonl")
 	os.MkdirAll(filepath.Dir(transcript), 0o700)
@@ -344,6 +346,9 @@ func TestAFailedTranscriptCopyIsRetried(t *testing.T) {
 	if n := c.p.hubNotes.Load(); n == nil || !slices.Contains(*n, "PenguPool did not move x to its own folder: it can't copy its conversation file. It tries again at the next Refresh.") {
 		t.Fatalf("notices %v", n)
 	}
+	if _, err := os.Stat(filepath.Join(clone, "tmp-backup", "notes.md")); err != nil { // m2: its files wait with it
+		t.Fatalf("the files moved without their session: %v", err)
+	}
 	os.Remove(blocker)
 	c.sync("x")
 	if s, _ := c.p.session("retry0000001"); s.Cwd != c.p.helperCwd("retry0000001") {
@@ -352,8 +357,59 @@ func TestAFailedTranscriptCopyIsRetried(t *testing.T) {
 	if _, err := os.Stat(filepath.Join(blocker, "conv-2.jsonl")); err != nil {
 		t.Fatalf("the conversation was not copied on the retry: %v", err)
 	}
+	if _, err := os.Stat(filepath.Join(c.p.helperCwd("retry0000001"), "tmp-backup", "notes.md")); err != nil {
+		t.Fatalf("the files did not follow their session on the retry: %v", err)
+	}
 	if _, err := os.Stat(clone); !os.IsNotExist(err) {
 		t.Fatalf("the emptied old clone stayed after the move: %v", err)
+	}
+}
+
+// m1: a session that could not move and is running at the next Refresh keeps its Helper hub line, and
+// moves, with its files, at the first Refresh after it stops.
+func TestARunningUnmovedSessionKeepsItsNote(t *testing.T) {
+	c := newTestCatalog(t)
+	c.publish(map[string]string{"agents/x": ""})
+	clone, sk := oldClone(t, c, "x")
+	os.MkdirAll(filepath.Join(clone, "tmp-backup"), 0o755)
+	os.WriteFile(filepath.Join(clone, "tmp-backup", "notes.md"), []byte("the helper's\n"), 0o644)
+	home, _ := os.UserHomeDir() // a throwaway home (TestMain)
+	transcript := filepath.Join(harness.ClaudeProjectDir(home, clone), "conv-3.jsonl")
+	os.MkdirAll(filepath.Dir(transcript), 0o700)
+	os.WriteFile(transcript, []byte("{}\n"), 0o600)
+	_ = c.p.st.Update(func(s *store.State) error {
+		s.Sessions = append(s.Sessions, store.Session{ID: "runs00000001", Name: "x", Harness: "claude", State: "exited", SkillID: sk.ID, Cwd: clone, ConvID: "conv-3", StartedAt: time.Now()})
+		return nil
+	})
+	blocker := harness.ClaudeProjectDir(home, c.p.helperCwd("runs00000001"))
+	os.MkdirAll(filepath.Dir(blocker), 0o700)
+	os.WriteFile(blocker, nil, 0o600)
+	c.sync("x") // the helper moves, its session can't
+	os.Remove(blocker)
+	setState := func(state string) {
+		_ = c.p.st.Update(func(s *store.State) error { s.Sessions[sessionIndex(s, "runs00000001")].State = state; return nil })
+	}
+	setState("running")
+	c.sync("x")
+	if n := c.p.hubNotes.Load(); n == nil || !slices.Contains(*n, "PenguPool did not move x to its own folder: it is running. It tries again at the next Refresh.") {
+		t.Fatalf("the note went while the session runs: %v", n)
+	}
+	if s, _ := c.p.session("runs00000001"); s.Cwd != clone {
+		t.Fatalf("a running session moved: %s", s.Cwd)
+	}
+	if _, err := os.Stat(filepath.Join(clone, "tmp-backup", "notes.md")); err != nil {
+		t.Fatalf("the files moved while their session runs from there: %v", err)
+	}
+	setState("exited")
+	c.sync("x")
+	if s, _ := c.p.session("runs00000001"); s.Cwd != c.p.helperCwd("runs00000001") {
+		t.Fatalf("not moved once stopped: %s", s.Cwd)
+	}
+	if _, err := os.Stat(filepath.Join(c.p.helperCwd("runs00000001"), "tmp-backup", "notes.md")); err != nil {
+		t.Fatalf("the files did not follow: %v", err)
+	}
+	if _, err := os.Stat(clone); !os.IsNotExist(err) {
+		t.Fatalf("the emptied old clone stayed: %v", err)
 	}
 }
 

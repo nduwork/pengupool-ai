@@ -78,10 +78,13 @@ func (p *Pool) dropRetiredProviders() {
 	p.logf("pool: removed decision models no longer supported: %s; set one in Settings → Decision model", strings.Join(gone, ", "))
 }
 
+// defaultOllamaModel is the decision model Settings offers for Ollama; its model record needs Ollama 0.40.
+const defaultOllamaModel = "tev1:0.8b"
+
 func (p *Pool) providers(_ context.Context, _ struct{}) (any, error) {
 	c := p.st.Config().Decision
 	defaults := map[string]store.ProviderConfig{
-		"ollama": {Type: "ollama", Format: "ollama-systemone", Address: "http://127.0.0.1:11434", Model: "tev1:0.8b"},
+		"ollama": {Type: "ollama", Format: "ollama-systemone", Address: "http://127.0.0.1:11434", Model: defaultOllamaModel},
 		"jev":    {Type: "jev", Format: "systemone", Address: "https://api.typesafe.ai/v1/systemone", Model: "jev-latest"},
 	}
 	checked := []string{}
@@ -211,7 +214,7 @@ func (p *Pool) providerCheck(ctx context.Context, in providerTypeIn) (any, error
 		} else if decision.AnsweredOffFormat(err) {
 			hint = "The model answered, but not in the decision format: pick a System One decision model."
 		} else if pc.Type == "ollama" {
-			hint = "Is Ollama running (`ollama serve`) and is the model pulled (`ollama pull " + pc.Model + "`)? System One needs Ollama 0.35 or later. PenguPool never installs Ollama or pulls weights."
+			hint = "Is Ollama running (`ollama serve`) and is the model pulled (`ollama pull " + pc.Model + "`)? System One needs Ollama 0.35 or later, and " + defaultOllamaModel + " needs 0.40 or later. PenguPool never installs Ollama or pulls weights."
 		}
 		return map[string]any{"ok": false, "error": msg, "hint": hint}, nil
 	}

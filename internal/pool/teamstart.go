@@ -47,13 +47,19 @@ func (p *Pool) teamStart(ctx context.Context, in teamStartIn) (any, error) {
 	lead := findLead(&d)
 	if lead == nil {
 		// A fresh install has no helpers yet: the lead comes from the Helper hub, as Helpers' Install
-		// would. Every other refusal comes first, against a stand-in lead with no agent of its own, so a
-		// request that would be refused installs nothing.
-		stand := protocol.Skill{Name: teamStartLead, Capabilities: []string{"team-hub"}}
+		// would. Every other refusal comes first, against the hub's entry for it (its capabilities,
+		// agent and requires), so a request that would be refused installs nothing.
+		stand, err := p.hubLead(ctx)
+		if err != nil {
+			return nil, fmt.Errorf("%s isn't installed and could not be installed from the Helper hub: %w", teamStartLead, err)
+		}
 		if _, _, _, err := p.teamStartPlan(ctx, &d, &stand, in); err != nil {
 			return nil, err
 		}
-		_, err := p.marketplaceInstall(ctx, marketIn{Name: teamStartLead})
+		if !teamHubSkill(stand) {
+			return nil, notFound("%s from the Helper hub can't lead a team: it has no team-hub skill", teamStartLead)
+		}
+		_, err = p.marketplaceInstall(ctx, marketIn{Name: teamStartLead})
 		d = p.st.State().Domain
 		if lead = findLead(&d); lead == nil { // another start may have installed it meanwhile
 			if err != nil {
@@ -121,6 +127,25 @@ func (p *Pool) teamStart(ctx context.Context, in teamStartIn) (any, error) {
 		members = append(members, r)
 	}
 	return map[string]any{"team_id": team.ID, "name": team.Name, "lead": m.SessionID, "members": members}, nil
+}
+
+// hubLead is team-lead-agent as the Helper hub's catalog lists it, to check a start against before
+// installing it.
+func (p *Pool) hubLead(ctx context.Context) (protocol.Skill, error) {
+	dir, err := p.ensureMarket(ctx)
+	if err != nil {
+		return protocol.Skill{}, err
+	}
+	m, err := p.readCatalog(dir)
+	if err != nil {
+		return protocol.Skill{}, err
+	}
+	i := slices.IndexFunc(m.Skills, func(e MarketEntry) bool { return e.Name == teamStartLead })
+	if i < 0 {
+		return protocol.Skill{}, notFound("no entry %s in %s", teamStartLead, m.Name)
+	}
+	e := m.Skills[i]
+	return protocol.Skill{Name: e.Name, Capabilities: e.Capabilities, Harness: e.Harness, Requires: e.Requires}, nil
 }
 
 // teamStartPlan checks a start against the lead: the agent the team runs on, the picked helpers and

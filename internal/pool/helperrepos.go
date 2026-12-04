@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"maps"
 	"os"
 	"path/filepath"
 	"slices"
@@ -198,13 +199,27 @@ func (p *Pool) migrateHelperClones(ctx context.Context) []string {
 			p.logf("pool: helper migration: %s", note)
 		}
 	}
-	// A session an earlier pass could not move (its conversation not copied) though its helper moved.
+	// Sessions an earlier pass could not move (their conversation not copied, or running) though their
+	// helper moved: their old clone, with what the helpers wrote there, waits for them.
+	left := map[string][]store.Session{}
 	for _, s := range p.st.State().Sessions {
-		if s.SkillID == "" || s.State == "running" || !within(s.Cwd, old) || slices.ContainsFunc(roots, func(r string) bool { return within(s.Cwd, r) }) {
+		if s.SkillID == "" || !within(s.Cwd, old) || slices.ContainsFunc(roots, func(r string) bool { return within(s.Cwd, r) }) {
 			continue
 		}
-		if err := p.moveSessionCwd(s); err != nil {
-			notes = append(notes, cwdNote(s, err))
+		if root, own := p.ownClone(ctx, s.Cwd); own {
+			left[root] = append(left[root], s)
+		}
+	}
+	for _, root := range slices.Sorted(maps.Keys(left)) {
+		ss := left[root]
+		slices.SortFunc(ss, func(a, b store.Session) int { return b.StartedAt.Compare(a.StartedAt) })
+		strip := ""
+		d := p.st.State().Domain
+		if sk := findSkill(&d, ss[0].SkillID); sk != nil {
+			strip = strings.TrimPrefix(subdirKey(ctx, sk.Path), "/")
+		}
+		if note := p.emptyClone(ctx, root, ss, p.helperCwd(ss[0].ID), strip); note != "" {
+			notes = append(notes, note)
 		}
 	}
 	return notes
@@ -267,22 +282,31 @@ func (p *Pool) migrateClone(ctx context.Context, root string, skills []protocol.
 	if len(skills) == 1 { // what a helper wrote from its folder lands at the same place in its own folder
 		strip = strings.TrimPrefix(subdirKey(ctx, skills[0].Path), "/")
 	}
-	left := p.moveHelperFiles(ctx, root, dest, strip)
-	if _, err := os.Stat(dest); err == nil {
-		_ = os.Chtimes(dest, time.Now(), time.Now()) // kept helperTempKeep from the migration, however long ago its session ended
-	}
+	return p.emptyClone(ctx, root, moved, dest, strip)
+}
+
+// emptyClone moves the sessions that worked in an old clone to their own folders, then what the helpers
+// wrote there to dest, and removes the clone once nothing is left in it. While a session can't move (or
+// runs), the files stay with it in the clone and the Helper hub says so; a later pass finishes the job.
+func (p *Pool) emptyClone(ctx context.Context, root string, sessions []store.Session, dest, strip string) string {
 	var notes []string
-	for _, s := range moved {
-		if err := p.moveSessionCwd(s); err != nil {
+	for _, s := range sessions {
+		err := errors.New("it is running")
+		if s.State != "running" {
+			err = p.moveSessionCwd(s)
+		}
+		if err != nil {
 			notes = append(notes, cwdNote(s, err))
 		}
 	}
 	if len(notes) > 0 {
-		left = strings.Join(append(notes, left), "\n")
-		left = strings.TrimSuffix(left, "\n")
+		return strings.Join(notes, "\n") // kept: a session still works from it, with its files
 	}
-	if left != "" {
-		return left // kept, with any session that could not move: its cwd stays there until it does
+	if left := p.moveHelperFiles(ctx, root, dest, strip); left != "" {
+		return left
+	}
+	if _, err := os.Stat(dest); err == nil {
+		_ = os.Chtimes(dest, time.Now(), time.Now()) // kept helperTempKeep from the migration, however long ago its session ended
 	}
 	if p.ownersWork(ctx, root) {
 		return "" // kept: the clean-up names it on every scan (dropOrphans, keptNote)
@@ -291,7 +315,7 @@ func (p *Pool) migrateClone(ctx context.Context, root string, skills []protocol.
 		return fmt.Sprintf("left %s: %v", root, err)
 	}
 	removeIfEmpty(filepath.Dir(root))
-	p.logf("pool: helper migration: removed %s; its helpers read %s", root, clone)
+	p.logf("pool: helper migration: removed %s; what the helpers wrote there is in %s", root, dest)
 	return ""
 }
 

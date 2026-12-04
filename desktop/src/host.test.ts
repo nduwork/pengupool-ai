@@ -81,3 +81,24 @@ test("Host.ensure restarts a host that is not this build, and keeps one that is"
     rmSync(dir, { recursive: true, force: true });
   }
 });
+
+// The login shell's PATH is what sits between the markers: a profile may print before it, and a
+// .zlogout after it (the bug Ribo #61 fixed), neither of which may end up in PATH.
+test("userEnv: takes only the login shell's PATH, not what its startup or logout files print", async () => {
+  const { buildSync } = await import("esbuild");
+  const dir = mkdtempSync(join(tmpdir(), "pp-userenv-"));
+  const prevShell = process.env.SHELL;
+  try {
+    const out = join(dir, "host.mjs");
+    buildSync({ entryPoints: [join(import.meta.dirname, "host.ts")], bundle: true, platform: "node", format: "esm", outfile: out, logLevel: "silent" });
+    const { userEnv } = (await import(out)) as typeof import("./host.ts");
+    const shell = join(dir, "sh"); // stands in for zsh -l -i -c CMD
+    writeFileSync(shell, "#!/bin/sh\necho welcome\nPATH=/opt/agents/bin:/usr/bin\neval \"$4\"\necho goodbye\n", { mode: 0o755 });
+    process.env.SHELL = shell;
+    assert.equal((await userEnv()).PATH, "/opt/agents/bin:/usr/bin");
+  } finally {
+    if (prevShell === undefined) delete process.env.SHELL;
+    else process.env.SHELL = prevShell;
+    rmSync(dir, { recursive: true, force: true });
+  }
+});

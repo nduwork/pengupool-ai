@@ -90,6 +90,9 @@ func TestTeamStartRefusals(t *testing.T) {
 	t.Setenv("PATH", t.TempDir())
 	t.Setenv("HOME", t.TempDir())
 	p, st := startPool(t, nil)
+	// New adds the fixed user bins (/opt/homebrew/bin…) to PATH, where a real codex may live: the pool
+	// gets exactly the fake claude's PATH instead.
+	p.env = []string{"PATH=" + os.Getenv("PATH"), "HOME=" + os.Getenv("HOME")}
 	teams := func() int { return len(st.State().Domain.Teams) }
 	for _, c := range []struct {
 		in   map[string]any
@@ -149,19 +152,28 @@ func TestTeamStartFailures(t *testing.T) {
 }
 
 // A fresh install has no helpers: Start with a helper installs team-lead-agent from the Helper hub
-// and starts the team with it. A hub entry that can't lead (no team-hub skill) is refused, and no
-// team is left behind.
+// and starts the team with it. A hub entry that can't lead (no team-hub skill) or needs an agent that
+// isn't installed is refused before anything is installed, and no team is left behind.
 func TestTeamStartInstallsTheLead(t *testing.T) {
 	for _, c := range []struct {
-		name, caps string
-		ok         bool
-	}{{"lead from the hub", `["team-hub"]`, true}, {"entry that can't lead", `["other"]`, false}} {
+		name, caps, want string // caps is the entry's JSON from "capabilities" on
+	}{
+		{"lead from the hub", `["team-hub"]`, ""},
+		{"entry that can't lead", `["other"]`, "can't lead"},
+		{"entry that needs an agent not installed", `["team-hub"],"requires":["codex"]`, "needs codex"},
+	} {
 		t.Run(c.name, func(t *testing.T) {
+			t.Setenv("PATH", "/usr/bin:/bin") // git, and no real agent (the pool's env is pinned below)
 			agentOnPath(t)
 			cat := newTestCatalog(t)
 			cat.caps = map[string]string{"agents/team-lead-agent": c.caps}
 			cat.publish(map[string]string{"agents/team-lead-agent": ""})
 			p := cat.p
+			for i, e := range p.env { // the test catalog's git settings stay; no /opt/homebrew/bin codex
+				if strings.HasPrefix(e, "PATH=") {
+					p.env[i] = "PATH=" + os.Getenv("PATH")
+				}
+			}
 			p.testSpawn = func(r spawnReq) (store.Session, error) {
 				s := store.Session{ID: r.ID, Name: r.Name, Harness: r.Harness, Cwd: r.Cwd, State: "running", RunLog: filepath.Join(t.TempDir(), "run.log")}
 				if r.Decorate != nil {
@@ -170,14 +182,14 @@ func TestTeamStartInstallsTheLead(t *testing.T) {
 				return s, p.st.Update(func(x *store.State) error { x.Sessions = append(x.Sessions, s); return nil })
 			}
 			// A request refused for another reason installs nothing.
-			if _, err := p.teamStart(context.Background(), teamStartIn{SkillIDs: []string{"nope"}}); err == nil || !strings.Contains(err.Error(), "no helper") || skillNamed(p, "team-lead-agent").ID != "" {
+			if _, err := p.teamStart(context.Background(), teamStartIn{SkillIDs: []string{"nope"}}); err == nil || (c.want == "" && !strings.Contains(err.Error(), "no helper")) || skillNamed(p, "team-lead-agent").ID != "" {
 				t.Fatalf("refused start: %v; lead installed: %v", err, skillNamed(p, "team-lead-agent").ID != "")
 			}
 			_, err := p.teamStart(context.Background(), teamStartIn{})
 			d := p.st.State().Domain
-			if !c.ok {
-				if err == nil || !strings.Contains(err.Error(), "can't lead") || len(d.Teams) != 0 {
-					t.Fatalf("err = %v, teams = %+v", err, d.Teams)
+			if c.want != "" {
+				if err == nil || !strings.Contains(err.Error(), c.want) || len(d.Teams) != 0 || skillNamed(p, "team-lead-agent").ID != "" {
+					t.Fatalf("err = %v, teams = %+v, lead installed: %v", err, d.Teams, skillNamed(p, "team-lead-agent").ID != "")
 				}
 				return
 			}

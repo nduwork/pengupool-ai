@@ -2,6 +2,14 @@
 
 Every PenguPool AI release, newest first. Each entry describes that release as it shipped; later releases may have changed or removed what it describes. Downloads are on [GitHub Releases](https://github.com/nduwork/pengupool-ai/releases).
 
+## 0.12.4
+
+- **The app reads your login shell's `PATH` exactly.** If a shell file printed something when the shell exits (a `.zlogout` saying goodbye), that text used to end up in the `PATH` the app gave its host and agents, so agents could go missing. The app and `make install` now read only the `PATH` itself.
+- **Moving helpers to their own folders waits for each session.** When a helper session could not move yet (its conversation file couldn't be copied, or it was running), the files helpers wrote in the old clone (such as `tmp-backup/`) already moved to its new folder. They now stay with the session in the old clone until it moves. A running session that hasn't moved keeps its Helper hub note ("PenguPool did not move … it is running") instead of losing it at the next Refresh, and moves at the first Refresh after it stops.
+- **Start with a helper checks the hub's team-lead-agent before installing it.** On a fresh install, a start is now checked against the Helper hub's entry for team-lead-agent: the agent it runs on and what it requires, and that it can lead. A start that would be refused installs nothing. Before, an entry that couldn't lead was installed and then refused.
+- **A slow first start says what happened.** If installing team-lead-agent takes longer than the dialog's 10-minute wait, the dialog says the team may still start, so look on the map before starting again. The note in the dialog says the install can take a few minutes.
+- **Check connection names the Ollama the default model needs.** The hint after a failed Ollama check says tev1:0.8b needs Ollama 0.40 or later, not only System One's 0.35.
+
 ## 0.12.3
 
 - **Start with a helper works on a fresh install.** With no helpers installed yet, *Start team* installs team-lead-agent from the Helper hub and starts the team with it, instead of sending you to Helpers first.
