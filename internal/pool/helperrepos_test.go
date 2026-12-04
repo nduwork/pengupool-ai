@@ -102,7 +102,7 @@ func TestMigrationKeepsAnOldCloneItCannotEmpty(t *testing.T) {
 			c.sync("x")
 		}
 		v, _ := c.p.marketplaceList(context.Background(), struct{}{})
-		if n := v.(marketView).Notices; len(n) != 1 || !strings.Contains(n[0], "PenguPool kept ") || !strings.Contains(n[0], filepath.Join("skills", "code", "x")+": it can't move agents/x/AGENTS.md. Move or delete them yourself, then Refresh.") {
+		if n := v.(marketView).Notices; len(n) != 1 || !strings.Contains(n[0], "PenguPool kept ") || !strings.Contains(n[0], filepath.Join("skills", "code", "x")+": it can't move agents/x/AGENTS.md. Move or delete it yourself, then Refresh.") {
 			t.Fatalf("sync %d: notices %v", i+1, n)
 		}
 	}
@@ -197,7 +197,7 @@ func TestNoWritesInHelperClones(t *testing.T) {
 	})
 	for f, whose := range map[string]string{ // its own folder named by its name; another helper's by no one's
 		filepath.Join(clone, "agents", "x", "new.md"):   "x's installed skill files are",
-		filepath.Join(clone, "agents", "y", "SKILL.md"): "PenguPool's helper clones are",
+		filepath.Join(clone, "agents", "y", "SKILL.md"): "PenguPool: helper clones are",
 	} {
 		if out := preTool(t, p, "helper000001", "Write", map[string]any{"file_path": f, "content": "x"}); !strings.Contains(out, `"deny"`) || !strings.Contains(out, whose+" read-only") {
 			t.Fatalf("a write to %s: %s", f, out)

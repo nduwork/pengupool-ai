@@ -381,7 +381,11 @@ func keptNote(dir, found string) string {
 		}
 		items = append(items, l)
 	}
-	return fmt.Sprintf("PenguPool kept %s: it can't move %s. Move or delete them yourself, then Refresh.", dir, strings.Join(items, ", "))
+	them := "them"
+	if len(items) == 1 {
+		them = "it"
+	}
+	return fmt.Sprintf("PenguPool kept %s: it can't move %s. Move or delete %s yourself, then Refresh.", dir, strings.Join(items, ", "), them)
 }
 
 // ---- cleanup ---------------------------------------------------------------------------------------

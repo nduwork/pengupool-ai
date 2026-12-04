@@ -44,10 +44,12 @@ export function cardBranch(s: { branch?: string; skill_id?: string }): string {
 }
 
 /** What a map card shows where it has no branch: a helper's agent (its skill's name, keyed on its
- * skill), else the folder's name. A helper whose skill is gone shows its folder. */
+ * skill), else the folder's name. A helper whose skill is gone shows HELPER_REMOVED (its folder is a session id). */
+export const HELPER_REMOVED = "helper removed";
+
 export function cardPlace(s: { cwd: string; skill_id?: string }, skillName: (id: string) => string): string {
   if ((s.skill_id ?? "") === "") return s.cwd.split("/").filter(Boolean).pop() ?? "";
-  return skillName(s.skill_id ?? "") || "helper removed"; // its folder is a session id, no help
+  return skillName(s.skill_id ?? "") || HELPER_REMOVED;
 }
 
 /** Where MidTrunc splits a name: not at all when it is short (one span, so "main" never reads

@@ -677,7 +677,7 @@ func (p *Pool) guardSkill(s store.Session, pl map[string]any) (HookOut, bool) {
 	path = filepath.Clean(path)
 	d := p.st.State().Domain
 	sk := findSkill(&d, s.SkillID)
-	name := "PenguPool's helper clones are"
+	name := "helper clones are"
 	if sk != nil && sk.Path != "" && within(path, sk.Path) { // another helper's folder, or the clone's top: no one's in particular
 		name = sk.Name + "'s installed skill files are"
 	}

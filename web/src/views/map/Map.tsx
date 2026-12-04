@@ -15,7 +15,7 @@ import { ProposalSheet } from "../Approvals";
 import { FormationSheet, leadOf, roleOf, StartHelperSheet } from "../Formation";
 import { SessionHover, UnreadDot } from "./SessionBits";
 import { NewSessionDialog } from "../NewSession";
-import { MidTrunc, StrayWorktreesSheet, cardBranch, cardPlace } from "../worktrees";
+import { HELPER_REMOVED, MidTrunc, StrayWorktreesSheet, cardBranch, cardPlace } from "../worktrees";
 import { PATH_MIME, UNSAFE_NOTICE, typePath } from "../explorerPaths";
 import { Item, MenuContent, PreviousSheet, RenameSheet, SessionMenu, Sep } from "./actions";
 import { olderThan, type RecordedMessage } from "./olderMessages";
@@ -327,6 +327,8 @@ export function TeamMap(): ReactElement {
                   <FolderGit2 className="size-3 shrink-0" aria-hidden />
                   <MidTrunc text={cardBranch(s)} />
                 </span>
+              ) : repoName === HELPER_REMOVED ? (
+                <span className="truncate italic text-faint">{repoName}</span>
               ) : repoName !== "" ? (
                 <MidTrunc text={repoName} /> /* cut in the middle, as a branch is: the end tells folders apart */
               ) : null}
