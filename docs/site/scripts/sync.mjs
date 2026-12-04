@@ -23,7 +23,7 @@ export const pages = {
   "docs/harnesses.md": { slug: "harnesses" },
   "docs/phone.md": { slug: "phone" },
   "docs/cli.md": { slug: "cli" },
-  "docs/design.md": { slug: "design" },
+  "docs/design.md": { slug: "design", label: "Design" },
   "docs/troubleshooting.md": { slug: "troubleshooting" },
   "CONTRIBUTING.md": { slug: "contributing" },
   "CHANGELOG.md": { slug: "changelog" },
@@ -44,13 +44,18 @@ export function rewrite(from, target) {
 export function page(from, md) {
   if (from === "README.md") md = md.slice(md.indexOf("## At a glance")); // the centred logo and link row
   const h1 = md.match(/^# (.+)\n/m);
-  const title = pages[from].title ?? h1?.[1];
+  const { title: t, label } = pages[from];
+  const title = t ?? h1?.[1];
   if (!title) throw new Error(`${from}: no "# Title" line`);
   if (h1) md = md.replace(h1[0], "");
   md = md
     .replace(/\]\(([^)\s]+)\)/g, (_, t) => `](${rewrite(from, t)})`)
     .replace(/\b(src|srcset|href)="([^"]+)"/g, (_, a, t) => `${a}="${rewrite(from, t)}"`);
-  return `---\ntitle: ${JSON.stringify(title)}\neditUrl: ${JSON.stringify(blob + from)}\n---\n${md.trimStart()}`;
+  const sidebar = label ? `sidebar:\n  label: ${JSON.stringify(label)}\n` : "";
+  md = md.trimStart();
+  // The changelog is long and names everything, so it would top most searches: it counts for less.
+  if (from === "CHANGELOG.md") md = `<div data-pagefind-weight="0.2">\n\n${md}\n\n</div>\n`;
+  return `---\ntitle: ${JSON.stringify(title)}\neditUrl: ${JSON.stringify(blob + from)}\n${sidebar}---\n${md}`;
 }
 
 if (normalize(process.argv[1] ?? "") === fileURLToPath(import.meta.url)) {

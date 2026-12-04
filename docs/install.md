@@ -5,7 +5,7 @@ PenguPool is a Mac app for Apple Silicon. Each release on GitHub has one disk im
 
 ## What you need
 
-- A Mac with Apple Silicon (M1 or later). From 0.8.3 there is no Intel build.
+- A Mac with Apple Silicon (M1 or later). There is no Intel build.
 - At least one coding agent installed and signed in on its own: Claude Code, Grok, Codex, pi or OMP.
   PenguPool runs the agents it finds on your login `PATH`; it never installs them or signs in to them.
 - A decision model for triage, set up after install: a System One model, local through
@@ -32,7 +32,8 @@ With the GitHub CLI, download the latest release's disk image into the current f
 gh release download -R nduwork/pengupool-ai -p 'PenguPool-AI-*-mac-arm64.dmg'
 ```
 
-Compare its checksum with the one GitHub shows for the release. The two hex strings must match:
+Compare its checksum with the one GitHub shows for the release. GitHub prints it as `sha256:<hex>`;
+the hex after `sha256:` must match the first word `shasum` prints:
 
 ```bash
 shasum -a 256 PenguPool-AI-*-mac-arm64.dmg
