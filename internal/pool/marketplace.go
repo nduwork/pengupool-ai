@@ -532,9 +532,10 @@ func (p *Pool) syncLocked(ctx context.Context) map[string][]string {
 func (p *Pool) dropOrphans(ctx context.Context) (notes []string) {
 	p.cloneMu.Lock()
 	defer p.cloneMu.Unlock()
-	skills := p.st.State().Domain.Skills
-	used := func(dir string) bool {
-		return slices.ContainsFunc(skills, func(s protocol.Skill) bool { return within(s.Path, dir) })
+	st := p.st.State()
+	used := func(dir string) bool { // by a helper, or as the folder of a session not yet moved off an old clone
+		return slices.ContainsFunc(st.Domain.Skills, func(s protocol.Skill) bool { return within(s.Path, dir) }) ||
+			slices.ContainsFunc(st.Sessions, func(s store.Session) bool { return s.Cwd != "" && within(s.Cwd, dir) })
 	}
 	var visit func(dir string, top bool)
 	visit = func(dir string, top bool) {

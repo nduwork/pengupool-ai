@@ -338,7 +338,10 @@ func TestAFailedTranscriptCopyIsRetried(t *testing.T) {
 	if s, _ := c.p.session("retry0000001"); s.Cwd != clone {
 		t.Fatalf("moved without its conversation: %s", s.Cwd)
 	}
-	if n := c.p.hubNotes.Load(); n == nil || !slices.ContainsFunc(*n, func(l string) bool { return strings.Contains(l, "did not move x") }) {
+	if _, err := os.Stat(clone); err != nil { // its folder, for a resume until the move succeeds
+		t.Fatalf("the old clone went while a session still works from it: %v", err)
+	}
+	if n := c.p.hubNotes.Load(); n == nil || !slices.Contains(*n, "PenguPool did not move x to its own folder: it can't copy its conversation file. It tries again at the next Refresh.") {
 		t.Fatalf("notices %v", n)
 	}
 	os.Remove(blocker)
@@ -348,6 +351,9 @@ func TestAFailedTranscriptCopyIsRetried(t *testing.T) {
 	}
 	if _, err := os.Stat(filepath.Join(blocker, "conv-2.jsonl")); err != nil {
 		t.Fatalf("the conversation was not copied on the retry: %v", err)
+	}
+	if _, err := os.Stat(clone); !os.IsNotExist(err) {
+		t.Fatalf("the emptied old clone stayed after the move: %v", err)
 	}
 }
 

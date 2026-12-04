@@ -43,7 +43,7 @@ export function HubNotices({ notices, className = "" }: { notices?: string[]; cl
   return (
     <ul className={`space-y-1 ${className}`}>
       {(notices ?? []).map((n) => (
-        <li key={n} className="break-words rounded-md bg-warning/10 p-2 text-caption text-warning">
+        <li key={n} className="break-words rounded-md border-l-2 border-warning bg-warning/10 p-2 text-caption text-foreground">
           {n}
         </li>
       ))}

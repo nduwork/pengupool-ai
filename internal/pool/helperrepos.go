@@ -282,7 +282,7 @@ func (p *Pool) migrateClone(ctx context.Context, root string, skills []protocol.
 		left = strings.TrimSuffix(left, "\n")
 	}
 	if left != "" {
-		return left
+		return left // kept, with any session that could not move: its cwd stays there until it does
 	}
 	if p.ownersWork(ctx, root) {
 		return "" // kept: the clean-up names it on every scan (dropOrphans, keptNote)
@@ -345,13 +345,15 @@ func cwdNote(s store.Session, err error) string {
 func (p *Pool) moveSessionCwd(s store.Session) error {
 	cwd, err := p.ensureHelperCwd(s.ID)
 	if err != nil {
-		return err
+		p.logf("pool: helper migration: %s: %v", s.Name, err)
+		return errors.New("it can't make its folder")
 	}
 	if s.Harness == harness.Claude && s.ConvID != "" && filepath.IsLocal(s.ConvID+".jsonl") {
 		if home, err := os.UserHomeDir(); err == nil {
 			name := s.ConvID + ".jsonl"
 			if err := copyNew(filepath.Join(harness.ClaudeProjectDir(home, s.Cwd), name), filepath.Join(harness.ClaudeProjectDir(home, cwd), name)); err != nil {
-				return fmt.Errorf("copying its conversation: %w", err) // it stays where it is; the next pass tries again
+				p.logf("pool: helper migration: %s: transcript: %v", s.Name, err)
+				return errors.New("it can't copy its conversation file") // it stays where it is; the next pass tries again
 			}
 		}
 	}
