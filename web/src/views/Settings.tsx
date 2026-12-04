@@ -102,7 +102,7 @@ interface ProvidersResp {
   /** Saved models the host removed because triage no longer speaks their format. */
   removed?: RemovedModel[] | null;
   defaults: Record<string, ProviderCfg>;
-  /** The host's folder of pasted keys, e.g. ~/.pengupool-ai/v2/keys. */
+  /** The host's folder of pasted keys, e.g. ~/.pengupool-ai/keys. */
   key_dir?: string;
 }
 

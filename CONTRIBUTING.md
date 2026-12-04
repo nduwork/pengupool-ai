@@ -92,7 +92,7 @@ branch here, and the tests run on that branch's pull request: they run on the ma
 | `internal/harness` | How each agent is launched, resumed and hooked; the agent permission rules |
 | `internal/hub`, `internal/session`, `internal/vt` | Workers: one PTY per session, its terminal state, adoption after a host restart |
 | `internal/gateway` | The daemon's front door: unix socket, HTTP and WebSocket, the Muse device API |
-| `internal/store` | Durable state as JSON under `$PENGUPOOL_HOME/v2` |
+| `internal/store` | Durable state as JSON in the store (`store.DefaultDir`: `~/.pengupool-ai`, an existing `~/.pengupool-ai/v2`, or `$PENGUPOOL_HOME/v2`) |
 | `internal/agentdb` | The record: Compass lines, helpers' journals, gates (SQLite) |
 | `internal/decision` | The System One triage client |
 | `internal/node` | SSH hosts the app can switch to |

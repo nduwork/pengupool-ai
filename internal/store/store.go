@@ -28,18 +28,38 @@ func (e *ErrCorrupt) Error() string {
 
 func (e *ErrCorrupt) Unwrap() error { return e.Err }
 
+// DefaultDir is the store directory when no --store is given. $PENGUPOOL_HOME/v2 when PENGUPOOL_HOME
+// is set. Otherwise ~/.pengupool-ai/v2 when a store is already there (its state.json: installs before
+// 0.12.4 keep theirs), else ~/.pengupool-ai itself. scripts/lib/store-dir.sh, desktop/src/host.ts
+// (storeDir) and internal/node's scripts decide the same way.
+func DefaultDir() string {
+	if h := os.Getenv("PENGUPOOL_HOME"); h != "" {
+		return filepath.Join(h, "v2")
+	}
+	home, err := os.UserHomeDir()
+	if err != nil {
+		home = "."
+	}
+	base := filepath.Join(home, ".pengupool-ai")
+	if v2 := filepath.Join(base, "v2"); fileExists(filepath.Join(v2, "state.json")) {
+		return v2
+	}
+	return base
+}
+
+func fileExists(p string) bool {
+	fi, err := os.Stat(p)
+	return err == nil && !fi.IsDir()
+}
+
 // IsHomeDefault reports whether dir is the owner's real store: PENGUPOOL_HOME must be unset and dir
-// must resolve to ~/.pengupool-ai/v2. Work that reaches outside the store (Tailscale Serve)
+// must resolve to DefaultDir. Work that reaches outside the store (Tailscale Serve)
 // runs only then, so a throwaway daemon never touches the owner's machine setup.
 func IsHomeDefault(dir string) bool {
 	if os.Getenv("PENGUPOOL_HOME") != "" {
 		return false
 	}
-	home, err := os.UserHomeDir()
-	if err != nil {
-		return false
-	}
-	want := filepath.Join(home, ".pengupool-ai", "v2")
+	want := DefaultDir()
 	cdir, cerr := filepath.EvalSymlinks(filepath.Clean(dir))
 	cwant, werr := filepath.EvalSymlinks(filepath.Clean(want))
 	if cerr != nil || werr != nil {
@@ -181,7 +201,7 @@ func validateState(s State) error {
 	}
 }
 
-// Dir is the store directory, i.e. $PENGUPOOL_HOME/v2.
+// Dir is the store directory (DefaultDir unless --store named another).
 func (s *Store) Dir() string { return s.dir }
 
 // Path resolves a store-relative path.

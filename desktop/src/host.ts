@@ -25,9 +25,13 @@ export interface Environment {
   reason?: string;
 }
 
+/** The store, decided as store.DefaultDir does (internal/store/store.go): $PENGUPOOL_HOME/v2 when set;
+ * else ~/.pengupool-ai/v2 when a store is already there (its state.json); else ~/.pengupool-ai. */
 export function storeDir(): string {
   const home = process.env.PENGUPOOL_HOME;
-  return home !== undefined && home !== "" ? join(home, "v2") : join(homedir(), ".pengupool-ai", "v2");
+  if (home !== undefined && home !== "") return join(home, "v2");
+  const base = join(homedir(), ".pengupool-ai");
+  return existsSync(join(base, "v2", "state.json")) ? join(base, "v2") : base;
 }
 
 function run(file: string, args: string[], env: NodeJS.ProcessEnv, timeoutMs: number): Promise<string | null> {

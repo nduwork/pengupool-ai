@@ -76,7 +76,8 @@ echo "==> install"
 DEST="$HOME/Applications/PenguPool AI.app"
 [ -d "/Applications/PenguPool AI.app" ] && DEST="/Applications/PenguPool AI.app"
 mkdir -p "$(dirname "$DEST")" "$HOME/.local/bin"
-STORE="${PENGUPOOL_HOME:-$HOME/.pengupool-ai}/v2"
+. scripts/lib/store-dir.sh
+STORE=$(store_dir) # the store in use, as the app and the CLI decide
 CLI="$DEST/Contents/Resources/bin/pengupool"
 
 APP_WAS_OPEN=

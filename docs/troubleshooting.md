@@ -41,4 +41,4 @@ device has to pair again.
 Open an [issue](https://github.com/nduwork/pengupool-ai/issues/new/choose) with the app version
 (Settings → General), your macOS version, the agent and its version, what you did, and what happened
 instead. Leave out API keys, tokens, customer data and private paths; trim logs to the relevant lines.
-The host's logs are in `~/.pengupool-ai/v2/logs`.
+The host's logs are in `~/.pengupool-ai/logs` (`~/.pengupool-ai/v2/logs` for a store made before 0.12.4).

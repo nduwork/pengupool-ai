@@ -27,6 +27,16 @@ mkdir -p "$T/app/PenguPool AI.app" "$T/home/.pengupool-ai/v2" && touch "$T/home/
 run --purge
 [ -e "$T/home/.pengupool-ai" ] && fail "the empty ~/.pengupool-ai was kept"
 
+# A store made from 0.12.4 on is ~/.pengupool-ai itself: --purge removes it; a v2 folder that holds no
+# store (no state.json) does not make it the store.
+mkdir -p "$T/app/PenguPool AI.app" "$T/home/.pengupool-ai/logs" && touch "$T/home/.pengupool-ai/state.json"
+run
+[ -f "$T/home/.pengupool-ai/state.json" ] || fail "the ~/.pengupool-ai store was removed without --purge"
+mkdir -p "$T/app/PenguPool AI.app"
+run --purge
+[ -e "$T/home/.pengupool-ai" ] && fail "--purge kept the ~/.pengupool-ai store"
+[ -d "$T/home" ] || fail "--purge went above the store"
+
 # Without --purge the data stays.
 mkdir -p "$T/app/PenguPool AI.app" "$T/home/.pengupool-ai/v2"
 run

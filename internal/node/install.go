@@ -18,11 +18,16 @@ import (
 	"github.com/nduwork/pengupool-ai/internal/store"
 )
 
+// storeDirSh is scripts/lib/store-dir.sh's store_dir, verbatim (TestStoreDirShMatchesTheScript): a
+// node's store, decided as store.DefaultDir does.
+const storeDirSh = `store_dir() { if [ -n "${PENGUPOOL_HOME:-}" ]; then echo "$PENGUPOOL_HOME/v2"; elif [ -f "$HOME/.pengupool-ai/v2/state.json" ]; then echo "$HOME/.pengupool-ai/v2"; else echo "$HOME/.pengupool-ai"; fi; }`
+
 // startScript starts the node's daemon unless one answers, through the login shell so agents it
 // launches get the PATH the owner has in a terminal, and waits for it to come up. $1 is the
 // executable.
-const startScript = `"$1" ls >/dev/null 2>&1 && exit 0
-logs="${PENGUPOOL_HOME:-$HOME/.pengupool-ai}/v2/logs"; mkdir -p "$logs"
+const startScript = storeDirSh + `
+"$1" ls >/dev/null 2>&1 && exit 0
+logs="$(store_dir)/logs"; mkdir -p "$logs"
 nohup "${SHELL:-/bin/sh}" -lc "exec '$1' daemon" </dev/null >>"$logs/daemon.log" 2>&1 &
 i=0; while [ $i -lt 30 ]; do "$1" ls >/dev/null 2>&1 && exit 0; sleep 0.5; i=$((i+1)); done
 echo "the PenguPool host did not start; see $logs/daemon.log"; exit 1`
@@ -74,7 +79,8 @@ func (m *Manager) install(ctx context.Context, n *store.Node) error {
 // stopScript stops the daemon of the host's store — the pid in its lock file, if that process is
 // still a PenguPool daemon — and waits for it to go. Its sessions keep running and the next
 // daemon adopts them.
-const stopScript = `pid=$(head -n1 "${PENGUPOOL_HOME:-$HOME/.pengupool-ai}/v2/daemon.lock" 2>/dev/null)
+const stopScript = storeDirSh + `
+pid=$(head -n1 "$(store_dir)/daemon.lock" 2>/dev/null)
 [ -n "$pid" ] && ps -p "$pid" -o command= 2>/dev/null | grep -q ' daemon' || exit 0
 kill "$pid" 2>/dev/null
 i=0; while [ $i -lt 20 ]; do kill -0 "$pid" 2>/dev/null || exit 0; sleep 0.5; i=$((i+1)); done

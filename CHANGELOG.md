@@ -4,6 +4,7 @@ Every PenguPool AI release, newest first. Each entry describes that release as i
 
 ## 0.12.4
 
+- **A new install keeps its data in `~/.pengupool-ai`.** The store used to be `~/.pengupool-ai/v2`. If you already have a store there, PenguPool keeps using it and nothing moves; only a Mac with no store yet starts in `~/.pengupool-ai`. `--store` and `PENGUPOOL_HOME` (which keeps the store in `$PENGUPOOL_HOME/v2`) still win. The app, the command line, `make install`, `scripts/uninstall.sh` and remote hosts all decide the same way, and `scripts/uninstall.sh --purge` removes whichever store is in use.
 - **The app reads your login shell's `PATH` exactly.** If a shell file printed something when the shell exits (a `.zlogout` saying goodbye), that text used to end up in the `PATH` the app gave its host and agents, so agents could go missing. The app and `make install` now read only the `PATH` itself.
 - **A host started from a terminal finds agents as the app's does.** `pengupool daemon` run by hand takes your login shell's `PATH`, not the terminal's, so an agent your shell profile puts on `PATH` is found.
 - **`scripts/uninstall.sh` leaves other copies alone and waits for this store's sessions.** It asks the app to quit only when that copy (by its path) is running, not any PenguPool AI. A running session of its own store stops it even when no host is running, including one the host never recorded; another store's sessions don't.

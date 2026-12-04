@@ -1,4 +1,4 @@
-// Package store owns PenguPool's durable state: plain JSON files under $PENGUPOOL_HOME/v2.
+// Package store owns PenguPool's durable state: plain JSON files in the store directory (DefaultDir).
 //
 // There is no database. state.json has exactly one writer (the daemon), is replaced atomically, and
 // keeps the previous revision as state.json.bak. A corrupt state.json stops all changes and reports

@@ -13,8 +13,9 @@
 ## Install or update
 
 Install the app from the latest release, and update it from the title bar's update pill:
-[Install and update](install.md). Your sessions, settings and record live in `~/.pengupool-ai/v2`
-(set `PENGUPOOL_HOME` to move it) and are kept across updates.
+[Install and update](install.md). Your sessions, settings and record live in `~/.pengupool-ai`
+(set `PENGUPOOL_HOME` to move it) and are kept across updates. An install from before 0.12.4 keeps its
+store in `~/.pengupool-ai/v2`.
 
 ## First launch: the Setup card and Welcome
 
