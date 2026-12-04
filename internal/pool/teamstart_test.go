@@ -111,8 +111,8 @@ func TestTeamStartRefusals(t *testing.T) {
 		t.Fatalf("%d teams left after refusals", teams())
 	}
 	_ = st.Update(func(s *store.State) error { s.Domain.Skills = s.Domain.Skills[1:]; return nil })
-	// With no lead, team.start installs it from the Helper hub; a hub it can't reach (a missing local
-	// catalog here, never the network) refuses with the reason, and nothing starts.
+	// With no lead, team.start installs it from the Helper hub; a hub it can't install from (here a
+	// catalog URL PenguPool refuses to clone, so never the network) refuses with the reason, and nothing starts.
 	_ = st.UpdateConfig(func(c *store.Config) error { c.CatalogRepo = filepath.Join(t.TempDir(), "no-hub.git"); return nil })
 	if _, err := call(t, p, true, "team.start", map[string]any{"skill_ids": []string{}}); err == nil || !strings.Contains(err.Error(), "could not be installed from the Helper hub") || teams() != 0 {
 		t.Fatalf("no lead: %v", err)
@@ -168,6 +168,10 @@ func TestTeamStartInstallsTheLead(t *testing.T) {
 					r.Decorate(&s)
 				}
 				return s, p.st.Update(func(x *store.State) error { x.Sessions = append(x.Sessions, s); return nil })
+			}
+			// A request refused for another reason installs nothing.
+			if _, err := p.teamStart(context.Background(), teamStartIn{SkillIDs: []string{"nope"}}); err == nil || !strings.Contains(err.Error(), "no helper") || skillNamed(p, "team-lead-agent").ID != "" {
+				t.Fatalf("refused start: %v; lead installed: %v", err, skillNamed(p, "team-lead-agent").ID != "")
 			}
 			_, err := p.teamStart(context.Background(), teamStartIn{})
 			d := p.st.State().Domain

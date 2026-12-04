@@ -74,9 +74,15 @@ export function StartTeamSheet({ onClose, onStarted }: { onClose: () => void; on
   const start = async (): Promise<void> => {
     if (!canStart) return;
     setBusy(true);
-    const r = await app.call<StartResult>("team.start", { skill_ids: picked, folder: needFolder ? folder.trim() : "", harness: pick });
+    const params = { skill_ids: picked, folder: needFolder ? folder.trim() : "", harness: pick };
+    // Without the lead, the host first installs it from the Helper hub (a clone), so it gets longer than
+    // the usual two minutes: a retry after a timeout could start a second team.
+    const r =
+      lead !== undefined
+        ? await app.call<StartResult>("team.start", params)
+        : await app.conn.request<StartResult>("team.start", params, 10 * 60_000).catch((e: Error) => void toast.error(e.message));
     setBusy(false);
-    if (r === undefined) return; // app.call showed the host's reason; nothing was created
+    if (r === undefined) return; // the host's reason is shown; a refused start creates no team
     if (r.members.every((m) => m.ok)) {
       app.select(r.lead);
       onClose();

@@ -46,59 +46,25 @@ func (p *Pool) teamStart(ctx context.Context, in teamStartIn) (any, error) {
 	d := p.st.State().Domain
 	lead := findLead(&d)
 	if lead == nil {
-		// A fresh install has no helpers yet: the lead comes from the Helper hub, as Helpers' Install would.
-		if _, err := p.marketplaceInstall(ctx, marketIn{Name: teamStartLead}); err != nil {
-			return nil, fmt.Errorf("%s isn't installed and could not be installed from the Helper hub: %w", teamStartLead, err)
-		}
-		if d = p.st.State().Domain; findLead(&d) == nil {
-			return nil, notFound("%s from the Helper hub can't lead a team: it has no team-hub skill", teamStartLead)
-		}
-		lead = findLead(&d)
-	}
-	opts := p.agentOptions()
-	def := "" // with no agent picked, the first installed one in the app's order (Claude Code first)
-	for _, a := range harness.Agents {
-		if _, ok := opts[a.ID]; ok && def == "" {
-			def = a.ID
-		}
-	}
-	if def == "" {
-		return nil, protocol.Errorf(protocol.CodeHarnessUnavailable, "none of the agents is installed here")
-	}
-	agent, note, ok := helperAgent(*lead, in.Harness, def, opts)
-	if !ok {
-		return nil, protocol.Errorf(protocol.CodeHarnessUnavailable, "%s", note)
-	}
-	if in.Harness != "" && agent != in.Harness {
-		return nil, invalid("%s", note)
-	}
-	var picks []protocol.Skill
-	needRepo := false
-	for _, id := range in.SkillIDs {
-		sk := findSkill(&d, id)
-		switch {
-		case sk == nil:
-			return nil, notFound("no helper %s", id)
-		case sk.ID == lead.ID:
-			return nil, invalid("%s leads the team; pick other helpers", teamStartLead)
-		case slices.ContainsFunc(picks, func(x protocol.Skill) bool { return x.ID == sk.ID }):
-			continue
-		}
-		if a, n, ok := helperAgent(*sk, agent, agent, opts); !ok || a != agent {
-			return nil, invalid("%s", firstNonEmpty(n, sk.Name+" can't run on "+agent))
-		}
-		needRepo = needRepo || !teamHubSkill(*sk)
-		picks = append(picks, *sk)
-	}
-	var repo protocol.Repo
-	if strings.TrimSpace(in.Folder) != "" {
-		r, err := p.resolveSource(ctx, sourceIn{Kind: "local", Path: in.Folder})
-		if err != nil {
+		// A fresh install has no helpers yet: the lead comes from the Helper hub, as Helpers' Install
+		// would. Every other refusal comes first, against a stand-in lead with no agent of its own, so a
+		// request that would be refused installs nothing.
+		stand := protocol.Skill{Name: teamStartLead, Capabilities: []string{"team-hub"}}
+		if _, _, _, err := p.teamStartPlan(ctx, &d, &stand, in); err != nil {
 			return nil, err
 		}
-		repo = r
-	} else if needRepo {
-		return nil, invalid("choose a folder: the helpers you picked work in a repository")
+		_, err := p.marketplaceInstall(ctx, marketIn{Name: teamStartLead})
+		d = p.st.State().Domain
+		if lead = findLead(&d); lead == nil { // another start may have installed it meanwhile
+			if err != nil {
+				return nil, fmt.Errorf("%s isn't installed and could not be installed from the Helper hub: %w", teamStartLead, err)
+			}
+			return nil, notFound("%s from the Helper hub can't lead a team: it has no team-hub skill", teamStartLead)
+		}
+	}
+	agent, picks, repo, err := p.teamStartPlan(ctx, &d, lead, in)
+	if err != nil {
+		return nil, err
 	}
 
 	names := []string{teamStartLead}
@@ -155,4 +121,55 @@ func (p *Pool) teamStart(ctx context.Context, in teamStartIn) (any, error) {
 		members = append(members, r)
 	}
 	return map[string]any{"team_id": team.ID, "name": team.Name, "lead": m.SessionID, "members": members}, nil
+}
+
+// teamStartPlan checks a start against the lead: the agent the team runs on, the picked helpers and
+// the work repository, or why it can't start. It starts nothing.
+func (p *Pool) teamStartPlan(ctx context.Context, d *protocol.Domain, lead *protocol.Skill, in teamStartIn) (string, []protocol.Skill, protocol.Repo, error) {
+	var repo protocol.Repo
+	opts := p.agentOptions()
+	def := "" // with no agent picked, the first installed one in the app's order (Claude Code first)
+	for _, a := range harness.Agents {
+		if _, ok := opts[a.ID]; ok && def == "" {
+			def = a.ID
+		}
+	}
+	if def == "" {
+		return "", nil, repo, protocol.Errorf(protocol.CodeHarnessUnavailable, "none of the agents is installed here")
+	}
+	agent, note, ok := helperAgent(*lead, in.Harness, def, opts)
+	if !ok {
+		return "", nil, repo, protocol.Errorf(protocol.CodeHarnessUnavailable, "%s", note)
+	}
+	if in.Harness != "" && agent != in.Harness {
+		return "", nil, repo, invalid("%s", note)
+	}
+	var picks []protocol.Skill
+	needRepo := false
+	for _, id := range in.SkillIDs {
+		sk := findSkill(d, id)
+		switch {
+		case sk == nil:
+			return "", nil, repo, notFound("no helper %s", id)
+		case sk.ID == lead.ID || sk.Name == teamStartLead:
+			return "", nil, repo, invalid("%s leads the team; pick other helpers", teamStartLead)
+		case slices.ContainsFunc(picks, func(x protocol.Skill) bool { return x.ID == sk.ID }):
+			continue
+		}
+		if a, n, ok := helperAgent(*sk, agent, agent, opts); !ok || a != agent {
+			return "", nil, repo, invalid("%s", firstNonEmpty(n, sk.Name+" can't run on "+agent))
+		}
+		needRepo = needRepo || !teamHubSkill(*sk)
+		picks = append(picks, *sk)
+	}
+	if strings.TrimSpace(in.Folder) != "" {
+		r, err := p.resolveSource(ctx, sourceIn{Kind: "local", Path: in.Folder})
+		if err != nil {
+			return "", nil, repo, err
+		}
+		repo = r
+	} else if needRepo {
+		return "", nil, repo, invalid("choose a folder: the helpers you picked work in a repository")
+	}
+	return agent, picks, repo, nil
 }
