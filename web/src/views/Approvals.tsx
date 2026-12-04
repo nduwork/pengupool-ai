@@ -34,7 +34,7 @@ export function ApprovalsBell(): ReactElement {
         <Button size="icon" variant="ghost" aria-label={`${items.length} waiting on you`} className="relative">
           <Bell />
           {items.length > 0 ? (
-            <span className="absolute -right-0.5 -top-0.5 grid grid-cols-1 min-w-4 place-items-center rounded-full bg-warning px-1 text-micro font-bold text-black">{items.length}</span>
+            <span className="absolute -right-0.5 -top-0.5 grid grid-cols-1 min-w-4 place-items-center rounded-full bg-warning px-1 text-micro font-bold text-warning-foreground">{items.length}</span>
           ) : null}
         </Button>
       </Popover.Trigger>
