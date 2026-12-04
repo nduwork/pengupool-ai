@@ -2,6 +2,10 @@
 
 Every PenguPool AI release, newest first. Each entry describes that release as it shipped; later releases may have changed or removed what it describes. Downloads are on [GitHub Releases](https://github.com/nduwork/pengupool-ai/releases).
 
+## 0.12.3
+
+- **A helper dragged onto a team shows as a helper.** A helper started on its own (on empty canvas) and then dragged onto a card or a team's frame used to join without its skill, so its card showed no HELPER tag. It now joins as a helper, on every agent: Claude Code, Codex, Grok, OMP and Pi.
+
 ## 0.12.2
 
 0.12.2 changes where helpers live: they read their skills from one clone per repository, and work in a folder of their own.
