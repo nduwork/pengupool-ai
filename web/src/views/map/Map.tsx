@@ -15,7 +15,7 @@ import { ProposalSheet } from "../Approvals";
 import { FormationSheet, leadOf, roleOf, StartHelperSheet } from "../Formation";
 import { SessionHover, UnreadDot } from "./SessionBits";
 import { NewSessionDialog } from "../NewSession";
-import { MidTrunc, StrayWorktreesSheet, branchLabel } from "../worktrees";
+import { HELPER_REMOVED, MidTrunc, StrayWorktreesSheet, cardBranch, cardPlace } from "../worktrees";
 import { PATH_MIME, UNSAFE_NOTICE, typePath } from "../explorerPaths";
 import { Item, MenuContent, PreviousSheet, RenameSheet, SessionMenu, Sep } from "./actions";
 import { olderThan, type RecordedMessage } from "./olderMessages";
@@ -228,7 +228,7 @@ export function TeamMap(): ReactElement {
       .filter((x): x is SessionView => x !== undefined)
       .map((x) => shownStatus(x, app.gates, domain.approvals))
       .sort((a, b) => (URGENCY[b] ?? 0) - (URGENCY[a] ?? 0))[0];
-    const repoName = s.cwd.split("/").filter(Boolean).pop() ?? "";
+    const repoName = cardPlace(s, (id) => skillName(domain, id)); // a helper: its agent's name
     const mine = asks.filter((a) => a.from === s.id);
     const askName = (id: string): string => byId.get(id)?.name ?? id.slice(0, 8);
     return (
@@ -295,7 +295,7 @@ export function TeamMap(): ReactElement {
             <span className="line-clamp-2 pr-8 text-[12px] font-semibold text-foreground [overflow-wrap:anywhere]">{s.name}</span>
             {/* One line, kept inside the card: the agent and context give way first, then the branch, in
                 its middle (its end tells branches apart); then the repository or skill name. */}
-            <span className={cn("flex min-w-0 items-baseline overflow-hidden whitespace-nowrap text-muted-foreground", mine.length > 1 ? "pr-[4.5rem]" : mine.length > 0 && "pr-10")} title={[harnessLabel(s.harness), repoName, branchLabel(s.branch)].filter((x) => x !== "").join(" · ")}>
+            <span className={cn("flex min-w-0 items-baseline overflow-hidden whitespace-nowrap text-muted-foreground", mine.length > 1 ? "pr-[4.5rem]" : mine.length > 0 && "pr-10")} title={[harnessLabel(s.harness), repoName, cardBranch(s)].filter((x) => x !== "").join(" · ")}>
               {/* Gives way before the branch does (shrink 3 vs 1): the branch tells cards apart, and the
                   agent is in the title and the hover card too. */}
               <span className="min-w-[3ch] truncate [flex-shrink:3]">
@@ -313,24 +313,26 @@ export function TeamMap(): ReactElement {
                   </>
                 ) : null}
               </span>
-              {(s.branch !== undefined && s.branch !== "") || repoName !== "" ? <span className="shrink-0">&nbsp;·&nbsp;</span> : null}
+              {cardBranch(s) !== "" || repoName !== "" ? <span className="shrink-0">&nbsp;·&nbsp;</span> : null}
               {/* The branch in place of the repository's name, which the hover card and the title still give. */}
-              {s.branch !== undefined && s.branch !== "" ? (
+              {cardBranch(s) !== "" ? (
                 // The card's branch, shown, never pressed: a click selects the card, so a switch is on purpose
                 // only, from the card's menu (right click or Shift+F10 › Switch branch…; a helper has none: it
                 // stays on its branch). A short branch does not shrink: only the agent label gives way for it. On
                 // a 180px card with two or more ask badges the line has less room than that, and its end is clipped.
                 <span
-                  className={cn("-my-0.5 inline-flex min-h-5 min-w-0 items-center gap-0.5 rounded border border-transparent px-1 font-mono", branchLabel(s.branch).length <= 14 && "shrink-0")}
-                  title={(s.skill_id ?? "") !== "" ? `${s.cwd}: a helper stays on this branch` : `${s.cwd}: right-click the card to switch branch`}
+                  className={cn("-my-0.5 inline-flex min-h-5 min-w-0 items-center gap-0.5 rounded border border-transparent px-1 font-mono", cardBranch(s).length <= 14 && "shrink-0")}
+                  title={`${s.cwd}: right-click the card to switch branch`}
                 >
                   <FolderGit2 className="size-3 shrink-0" aria-hidden />
-                  <MidTrunc text={branchLabel(s.branch)} />
+                  <MidTrunc text={cardBranch(s)} />
                 </span>
+              ) : repoName === HELPER_REMOVED ? (
+                <span className="truncate pr-px italic text-muted-foreground">{repoName}</span>
               ) : repoName !== "" ? (
-                <span className="min-w-0 truncate">{repoName}</span>
+                <MidTrunc text={repoName} /> /* cut in the middle, as a branch is: the end tells folders apart */
               ) : null}
-              {member !== undefined && member.role !== "main" && member.skill_id !== undefined ? <span className="min-w-0 truncate">&nbsp;·&nbsp;{skillName(domain, member.skill_id)}</span> : null}
+              {member !== undefined && member.role !== "main" && member.skill_id !== undefined && (s.skill_id ?? "") === "" ? <span className="min-w-0 truncate">&nbsp;·&nbsp;{skillName(domain, member.skill_id)}</span> : null}
             </span>
             {/* The card stays in its folder: a worktree the agent made past PenguPool is offered as a card,
                 and where it works outside its folder is shown, never followed. */}

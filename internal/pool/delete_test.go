@@ -47,7 +47,7 @@ func TestDeleteDeprecatedClone(t *testing.T) {
 	p.env = slices.DeleteFunc(slices.Clone(p.env), func(e string) bool { return strings.HasPrefix(e, "GIT_CONFIG_") })
 	sk := res.(map[string]any)["skill"].(protocol.Skill)
 	clone, cat := sk.Path, filepath.Dir(sk.Path)
-	if filepath.Base(cat) != "planning" {
+	if cat != filepath.Join(p.repoClonesDir(), "example-test") {
 		t.Fatalf("installed at %s", clone)
 	}
 	if v, _ := p.marketplaceList(ctx, struct{}{}); v.(marketView).Skills[0].SkillID != sk.ID {
@@ -132,8 +132,8 @@ func TestDeleteDeprecatedClone(t *testing.T) {
 	if _, err := os.Stat(cat); !os.IsNotExist(err) {
 		t.Fatalf("group folder holding only .DS_Store kept: %v", err)
 	}
-	if _, err := os.Stat(filepath.Join(st.Dir(), "skills")); err != nil {
-		t.Fatalf("the skills folder itself went: %v", err)
+	if _, err := os.Stat(p.repoClonesDir()); err != nil {
+		t.Fatalf("the helper-repos folder itself went: %v", err)
 	}
 	if n, _ := p.db.AgentTotals(agentOf(sk)); n != 0 {
 		t.Fatalf("records kept: %d entries", n)

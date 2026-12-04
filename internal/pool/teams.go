@@ -593,21 +593,11 @@ func (p *Pool) startMember(ctx context.Context, team *protocol.Team, repo protoc
 		}
 	}
 	if pm.SkillID != "" {
-		// A helper advises and never edits: no worktree, no branch. It runs in its skill folder when that is a
-		// clone PenguPool installed (guardSkill protects it), else in the team's scratch folder, and reads
-		// the team's repositories by path.
+		// A helper advises and never edits: no worktree, no branch. It runs in a folder of its own,
+		// <store>/tmp/<session>, reads its skills by path and the team's repositories by path.
 		d := p.st.State().Domain
-		cwd = p.workDir(team.ID)
-		sk := findSkill(&d, pm.SkillID)
-		switch {
-		case sk != nil && pm.Copy >= 2:
-			// A further copy of the skill: a scratch folder of its own (by copy number, not by the
-			// name the owner may change), never the first copy's clone.
-			cwd = filepath.Join(cwd, slugCopy(sk.Name, pm.Copy))
-		case sk != nil && sk.Path != "" && sk.Source == "git" && within(sk.Path, filepath.Join(p.st.Dir(), "skills")):
-			cwd = sk.Path
-		}
-		if err := os.MkdirAll(cwd, 0o755); err != nil {
+		var err error
+		if cwd, err = p.ensureHelperCwd(id); err != nil {
 			return m, err
 		}
 		for _, r := range teamRepos(&d, team) {
@@ -753,11 +743,13 @@ func (p *Pool) nextCopy(t *protocol.Team, sk protocol.Skill) int {
 		}
 	}
 	work := p.workDir(t.ID)
+	running := map[string]bool{}
 	for _, s := range p.st.State().Sessions {
-		// Only this team's work folder: the skill clone is every team's first copy's folder, so a
-		// session there says nothing about this team.
-		if s.State == "running" && s.SkillID == sk.ID && s.TeamID != t.ID && s.Cwd != "" && within(s.Cwd, work) {
+		// A copy that left this team runs on with no team (a helper works in its own folder, so its
+		// folder no longer tells), or in this team's work folder (a hub agent).
+		if s.State == "running" && s.SkillID == sk.ID && s.TeamID != t.ID && (s.TeamID == "" || s.Cwd != "" && within(s.Cwd, work)) {
 			n = max(n, 1)
+			running[s.Name] = true
 		}
 	}
 	if n == 0 {
@@ -765,7 +757,7 @@ func (p *Pool) nextCopy(t *protocol.Team, sk protocol.Skill) int {
 	}
 	n++
 	for {
-		if _, err := os.Stat(filepath.Join(work, slugCopy(sk.Name, n))); err != nil {
+		if _, err := os.Stat(filepath.Join(work, slugCopy(sk.Name, n))); err != nil && !running[slugCopy(sk.Name, n)] {
 			return n
 		}
 		n++
@@ -1392,6 +1384,7 @@ func (p *Pool) teamDelete(_ context.Context, in teamIDIn) (any, error) {
 	}); err != nil {
 		return nil, err
 	}
+	p.removeTeamScratch(t.ID)
 	// Its team-hub agents' scratch folders (t.ID is the id the store gave it, never a path), except one
 	// a session still works in: the lead outlives its team's close and may be resumed there.
 	return nil, p.removeWorkDir(t.ID)

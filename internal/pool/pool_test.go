@@ -1464,7 +1464,7 @@ func installFrom(t *testing.T, plugin string) (*Pool, any, error) {
 	os.MkdirAll(filepath.Join(src, "skills", "h"), 0o755)
 	os.WriteFile(filepath.Join(src, "skills", "h", "SKILL.md"), []byte("---\nname: h\ndescription: H.\n---\nBody\n"), 0o644)
 	var sha string
-	for _, a := range [][]string{{"init", "-q"}, {"add", "."}, {"-c", "user.name=t", "-c", "user.email=t@t", "commit", "-qm", "x"}} {
+	for _, a := range [][]string{{"init", "-q", "-b", "main"}, {"add", "."}, {"-c", "user.name=t", "-c", "user.email=t@t", "commit", "-qm", "x"}} {
 		if out, err := exec.Command("git", append([]string{"-C", src}, a...)...).CombinedOutput(); err != nil {
 			t.Fatalf("git %v: %s", a, out)
 		}
@@ -1548,13 +1548,18 @@ func TestOwnerGroups(t *testing.T) {
 	}
 }
 
-func TestInstallUsesCategoryFolder(t *testing.T) {
+// A catalog helper is installed in its repository's shared clone, helper-repos/<owner>/<repo>, on main.
+func TestInstallUsesTheSharedClone(t *testing.T) {
 	p, res, err := installFrom(t, `{"name":"h","group":"code","repo":%q,"sha":%q}`)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if got, want := res.(map[string]any)["skill"].(protocol.Skill).Path, filepath.Join(p.st.Dir(), "skills", "code", "h"); got != want {
-		t.Fatalf("installed at %s, want %s", got, want)
+	got := res.(map[string]any)["skill"].(protocol.Skill).Path
+	if filepath.Dir(got) != filepath.Join(p.repoClonesDir(), "example-test") || !strings.HasPrefix(filepath.Base(got), "h-") {
+		t.Fatalf("installed at %s, want helper-repos/example-test/h-<hash>", got)
+	}
+	if b, _ := p.gitIn(context.Background(), got, "branch", "--show-current"); b != "main" {
+		t.Fatalf("the clone is on %q, want main", b)
 	}
 }
 
@@ -1575,7 +1580,7 @@ func newTestCatalog(t *testing.T) *testCatalog {
 	t.Helper()
 	root := t.TempDir()
 	bare, work := filepath.Join(root, "srv", "cat.git"), filepath.Join(root, "work")
-	for _, a := range [][]string{{"init", "-q", "--bare", bare}, {"clone", "-q", bare, work}} {
+	for _, a := range [][]string{{"init", "-q", "--bare", "-b", "main", bare}, {"clone", "-q", bare, work}, {"-C", work, "checkout", "-q", "-B", "main"}} {
 		if out, err := exec.Command("git", a...).CombinedOutput(); err != nil {
 			t.Fatalf("git %v: %s", a, out)
 		}
@@ -1670,9 +1675,9 @@ func TestHelperCarriesCatalogCredits(t *testing.T) {
 	}
 }
 
-// A helper whose entry has no sha follows the latest commit of its ref, not of the default branch:
-// the sync brings it up to date. A pinned helper stays at its pin when the repository moves on.
-func TestUnpinnedHelperFollowsLatest(t *testing.T) {
+// A helper follows the latest main: the sha its catalog entry names is ignored (owner, 2026-12-03: "only use
+// main branch"), and the clone is pulled once for all its helpers.
+func TestHelperFollowsLatestMain(t *testing.T) {
 	head := func(dir string) string {
 		out, err := exec.Command("git", "-C", dir, "rev-parse", "HEAD").Output()
 		if err != nil {
@@ -1681,48 +1686,33 @@ func TestUnpinnedHelperFollowsLatest(t *testing.T) {
 		return strings.TrimSpace(string(out))
 	}
 	c := newTestCatalog(t)
-	for _, a := range [][]string{{"commit", "-q", "--allow-empty", "-m", "default"}, {"push", "-q", "origin", "HEAD"}} {
+	c.publish(map[string]string{"agents/x": "", "agents/y": ""})
+	x, y := c.sync("x"), c.sync("y")
+	if head(x.Path) != head(c.work) || filepath.Dir(x.Path) != filepath.Dir(y.Path) {
+		t.Fatalf("x at %s in %s, y in %s; want the latest %s in one clone", head(x.Path), x.Path, y.Path, head(c.work))
+	}
+	for _, a := range [][]string{{"commit", "-q", "--allow-empty", "-m", "later"}, {"push", "-q", "origin", "HEAD:main"}} { // the catalog still pins the first commit
 		if out, err := exec.Command("git", append([]string{"-C", c.work, "-c", "user.name=t", "-c", "user.email=t@t"}, a...)...).CombinedOutput(); err != nil {
 			t.Fatalf("git %v: %s", a, out)
 		}
 	}
-	c.unpinned, c.ref = true, "dev"
-	c.publish(map[string]string{"agents/x": ""})
-	if x := c.sync("x"); head(x.Path) != head(c.work) {
-		t.Fatalf("installed at %s, want the latest %s", head(x.Path), head(c.work))
-	}
-	c.publish(map[string]string{"agents/x": ""}) // a new commit in the repository, the catalog unchanged
-	x := c.sync("x")
-	if head(x.Path) != head(c.work) || !slices.Equal(c.last["updated"], []string{"x"}) {
+	x = c.sync("x")
+	if head(x.Path) != head(c.work) || !slices.Contains(c.last["updated"], "x") || !slices.Contains(c.last["updated"], "y") {
 		t.Fatalf("after sync at %s, want %s; report %v", head(x.Path), head(c.work), c.last)
 	}
 	if c.sync("x"); len(c.last["updated"]) != 0 {
 		t.Fatalf("nothing new, yet updated: %v", c.last)
 	}
-
-	pinned := newTestCatalog(t)
-	pinned.publish(map[string]string{"agents/y": ""})
-	pin := head(pinned.work)
-	if y := pinned.sync("y"); head(y.Path) != pin {
-		t.Fatalf("pinned helper installed at %s, want %s", head(y.Path), pin)
-	}
-	for _, a := range [][]string{{"commit", "-q", "--allow-empty", "-m", "later"}, {"push", "-q", "origin", "HEAD"}} {
-		if out, err := exec.Command("git", append([]string{"-C", pinned.work, "-c", "user.name=t", "-c", "user.email=t@t"}, a...)...).CombinedOutput(); err != nil {
-			t.Fatalf("git %v: %s", a, out)
-		}
-	}
-	if y := pinned.sync("y"); head(y.Path) != pin || len(pinned.last["updated"]) != 0 {
-		t.Fatalf("pinned helper moved to %s (pin %s): %v", head(y.Path), pin, pinned.last)
-	}
 }
 
-// The catalog moves a helper from agents/x to agents/code/x: the installed helper follows, keeping
-// its id and memory, and its clone moves to the group folder.
+// The catalog moves a helper from agents/x to agents/code/x: the installed helper follows to the new folder
+// of the same shared clone, keeping its id and memory.
 func TestMovedHelperFollowsNewFolder(t *testing.T) {
 	c := newTestCatalog(t)
 	c.publish(map[string]string{"agents/x": ""})
 	before := c.sync("x")
-	if want := filepath.Join(c.p.st.Dir(), "skills", "x", "agents", "x"); before.Path != want {
+	root, _ := c.p.repoCloneDir(c.url)
+	if want := filepath.Join(root, "agents", "x"); before.Path != want {
 		t.Fatalf("installed at %s", before.Path)
 	}
 	putNotes(t, c.p, agentOf(before), "x remembers")
@@ -1731,7 +1721,7 @@ func TestMovedHelperFollowsNewFolder(t *testing.T) {
 	if !slices.Equal(c.last["moved"], []string{"x"}) {
 		t.Fatalf("report %v", c.last)
 	}
-	if after.ID != before.ID || !strings.HasSuffix(after.Path, filepath.Join("skills", "code", "x", "agents", "code", "x")) || after.Group != "code" {
+	if after.ID != before.ID || after.Path != filepath.Join(root, "agents", "code", "x") || after.Group != "code" {
 		t.Fatalf("after the move: %+v", after)
 	}
 	if after.Commit == before.Commit || after.Key != normRemote(c.url)+"/agents/code/x" {
@@ -1739,9 +1729,6 @@ func TestMovedHelperFollowsNewFolder(t *testing.T) {
 	}
 	if n, _ := c.p.db.AgentTotals(agentOf(after)); n != 1 {
 		t.Fatalf("memory after the move: %d entries", n)
-	}
-	if _, err := os.Stat(filepath.Join(c.p.st.Dir(), "skills", "x")); !os.IsNotExist(err) {
-		t.Fatalf("the old clone is still there: %v", err)
 	}
 	if len(c.p.st.State().Domain.Skills) != 1 {
 		t.Fatalf("library %+v", c.p.st.State().Domain.Skills)
@@ -1769,8 +1756,8 @@ func TestDroppedHelperStays(t *testing.T) {
 	if n, _ := c.p.db.AgentTotals(agentOf(y)); n != 1 {
 		t.Fatalf("memory after the catalog dropped it: %d entries", n)
 	}
-	if _, err := os.Stat(y.Path); err != nil {
-		t.Fatalf("the dropped helper's clone is gone: %v", err)
+	if _, err := os.Stat(c.p.repoCloneRoot(y.Path)); err != nil {
+		t.Fatalf("the shared clone is gone: %v", err)
 	}
 }
 
@@ -1793,8 +1780,8 @@ func TestLocalHelperKept(t *testing.T) {
 	}
 }
 
-// A helper with a running session is not touched (the session uses its folder): no new pin, no
-// move; the first sync after the session stops brings it to the new folder.
+// A helper with a running session follows the catalog at once: its session works in its own folder, not
+// in the clone, so nothing waits for it.
 func TestMovedHelperWaitsWhileRunning(t *testing.T) {
 	c := newTestCatalog(t)
 	c.publish(map[string]string{"agents/x": ""})
@@ -1804,12 +1791,9 @@ func TestMovedHelperWaitsWhileRunning(t *testing.T) {
 		return nil
 	})
 	c.publish(map[string]string{"agents/code/x": "code"})
-	if got := c.sync("x"); got.ID != sk.ID || got.Path != sk.Path || got.Commit != sk.Commit || got.Group != "code" {
+	root, _ := c.p.repoCloneDir(c.url)
+	if got := c.sync("x"); got.ID != sk.ID || got.Path != filepath.Join(root, "agents", "code", "x") || got.Commit == sk.Commit || got.Group != "code" {
 		t.Fatalf("while running: %+v", got)
-	}
-	_ = c.p.st.Update(func(s *store.State) error { s.Sessions[0].State = "exited"; return nil })
-	if got := c.sync("x"); got.Path != filepath.Join(c.p.st.Dir(), "skills", "code", "x", "agents", "code", "x") {
-		t.Fatalf("after it stopped: %s", got.Path)
 	}
 }
 
@@ -1836,14 +1820,22 @@ func TestOrphanClonesRemoved(t *testing.T) {
 	if out, err := exec.Command("git", "-C", filepath.Join(skills, "ahead"), "-c", "user.name=t", "-c", "user.email=t@t", "commit", "-q", "--allow-empty", "-m", "mine").CombinedOutput(); err != nil {
 		t.Fatalf("%s", out)
 	}
-	clone(filepath.Join(skills, "ignored")) // an ignored file: the owner's
+	clone(filepath.Join(c.p.repoClonesDir(), "o", "unused")) // a helper clone no helper uses any more
+	clone(filepath.Join(skills, "ignored"))                  // an ignored file: the owner's
 	os.WriteFile(filepath.Join(skills, "ignored", ".git", "info", "exclude"), []byte(".env\n"), 0o644)
 	os.WriteFile(filepath.Join(skills, "ignored", ".env"), []byte("KEY=1\n"), 0o644)
 	c.sync("x")
-	for dir, kept := range map[string]bool{"old": false, "empty": false, "edited": true, "converted": true, "x": true, "y": true, "ahead": true, "ignored": true} {
+	for dir, kept := range map[string]bool{"old": false, "empty": false, "edited": true, "converted": true, "ahead": true, "ignored": true} {
 		if _, err := os.Stat(filepath.Join(skills, dir)); (err == nil) != kept {
 			t.Errorf("%s: kept %v, want %v", dir, err == nil, kept)
 		}
+	}
+	shared, _ := c.p.repoCloneDir(c.url)
+	if _, err := os.Stat(shared); err != nil {
+		t.Errorf("the clone x and y use was removed: %v", err)
+	}
+	if _, err := os.Stat(filepath.Join(c.p.repoClonesDir(), "o")); !os.IsNotExist(err) {
+		t.Errorf("an unused helper clone and its owner folder stayed: %v", err)
 	}
 }
 
@@ -1922,7 +1914,10 @@ func TestHelperContextReadsAgentsFirst(t *testing.T) {
 // writableAfter gives a test store's helper clones their write permission back before the test's
 // temporary folders are removed: PenguPool keeps them read-only.
 func writableAfter(t *testing.T, st *store.Store) {
-	t.Cleanup(func() { _ = setWritable(filepath.Join(st.Dir(), "skills"), true) })
+	t.Cleanup(func() {
+		_ = setWritable(filepath.Join(st.Dir(), "skills"), true)
+		_ = setWritable(filepath.Join(st.Dir(), "helper-repos"), true)
+	})
 }
 
 // Closing a helper on the map just closes it: off the team and the map, its worktree kept while it
@@ -2418,7 +2413,7 @@ func TestDuplicateCatalogNameLeavesTheInstalledHelperAlone(t *testing.T) {
 		if n, _ := c.p.db.AgentTotals(agentOf(got)); n != 1 {
 			t.Fatalf("first=%v: x's journal: %d entries", first, n)
 		}
-		if len(c.last["moved"])+len(c.last["updated"]) != 0 || !slices.Equal(c.last["added"], []string{"z"}) {
+		if len(c.last["moved"]) != 0 || !slices.Equal(c.last["added"], []string{"z"}) { // "updated": the shared clone moved to z's commit
 			t.Fatalf("first=%v: report %v", first, c.last)
 		}
 	}

@@ -1296,10 +1296,13 @@ func (p *Pool) Run(ctx context.Context) {
 	go p.syncLoop(ctx)
 	go p.updateLoop(ctx)
 	go p.readyLoop(ctx)
+	go p.cleanupLoop(ctx)
 	go func() { // the Skill library follows the marketplace: a minute after start, then every 6 hours
 		p.syncMu.Lock() // the move to the Helper hub, before any sync reads the catalog
 		p.unlockClones()
 		p.migrateHub(ctx)
+		notes := append(p.migrateHelperClones(ctx), p.dropOrphans(ctx)...) // off the per-helper clones of 0.12.1 and before; what stays, named
+		p.hubNotes.Store(&notes)
 		p.syncMu.Unlock()
 		p.lockClonesIdle(ctx) // helpers' skills read-only, also those installed before 0.8.4
 		wait := time.Minute

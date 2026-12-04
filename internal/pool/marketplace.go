@@ -15,6 +15,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/nduwork/pengupool-ai/internal/harness"
 	"github.com/nduwork/pengupool-ai/internal/protocol"
 	"github.com/nduwork/pengupool-ai/internal/store"
 )
@@ -475,6 +476,16 @@ func (p *Pool) syncLocked(ctx context.Context) map[string][]string {
 	p.unlockClones() // the sync's Git work, moves and removals need write; read-only again after, also on error
 	defer p.lockClones(ctx)
 	out := map[string][]string{"added": {}, "moved": {}, "updated": {}, "failed": {}}
+	notes := p.migrateHelperClones(ctx)
+	_, pullFailed := p.pullRepoClones(ctx)
+	for root, why := range pullFailed {
+		notes = append(notes, fmt.Sprintf("PenguPool did not update %s: %s.", root, why))
+	}
+	defer func() { // with the clones the clean-up kept, read from disk: a note lasts as long as its cause
+		notes = append(notes, p.dropOrphans(ctx)...)
+		slices.Sort(notes)
+		p.hubNotes.Store(&notes)
+	}()
 	v, err := p.marketplaceList(ctx, struct{}{})
 	if err != nil {
 		p.logf("pool: library sync: %v", err)
@@ -511,29 +522,31 @@ func (p *Pool) syncLocked(ctx context.Context) map[string][]string {
 			p.logf("pool: library sync: added %s from the Helper hub", e.Name)
 		}
 	}
-	p.dropOrphans(ctx)
 	return out
 }
 
-// dropOrphans removes what PenguPool cloned under <store>/skills and no helper points into any more, when it holds none of the owner's work (changes, ignored files,
-// commits on no remote), and group folders left empty. A repository without an origin is never removed.
-func (p *Pool) dropOrphans(ctx context.Context) {
+// dropOrphans removes what PenguPool cloned under <store>/skills or <store>/helper-repos and no helper points into any more, when it holds none of the owner's work
+// (changes, ignored files, commits on no remote), and group folders left empty. A repository without an origin is never removed.
+// It returns a note for each such clone it kept because of the owner's work, for the Helper hub: read from disk at every scan,
+// so the note stays until the owner deals with the clone.
+func (p *Pool) dropOrphans(ctx context.Context) (notes []string) {
 	p.cloneMu.Lock()
 	defer p.cloneMu.Unlock()
-	skills := p.st.State().Domain.Skills
-	used := func(dir string) bool {
-		return slices.ContainsFunc(skills, func(s protocol.Skill) bool { return within(s.Path, dir) })
+	st := p.st.State()
+	used := func(dir string) bool { // by a helper, or as the folder of a session not yet moved off an old clone
+		return slices.ContainsFunc(st.Domain.Skills, func(s protocol.Skill) bool { return within(s.Path, dir) }) ||
+			slices.ContainsFunc(st.Sessions, func(s store.Session) bool { return s.Cwd != "" && within(s.Cwd, dir) })
 	}
 	var visit func(dir string, top bool)
 	visit = func(dir string, top bool) {
 		ents, _ := os.ReadDir(dir)
 		for _, e := range ents {
 			sub := filepath.Join(dir, e.Name())
-			if !e.IsDir() || used(sub) {
+			if !e.IsDir() {
 				continue
 			}
 			if _, err := os.Stat(filepath.Join(sub, ".git")); err != nil {
-				if top { // a group folder
+				if top { // a group or owner folder: each clone in it is judged on its own, used or not
 					visit(sub, false)
 					if removeIfEmpty(sub) {
 						p.logf("pool: library sync: removed the empty group folder %s", sub)
@@ -541,10 +554,14 @@ func (p *Pool) dropOrphans(ctx context.Context) {
 				}
 				continue
 			}
+			if used(sub) {
+				continue
+			}
 			if _, err := p.gitIn(ctx, sub, "remote", "get-url", "origin"); err != nil {
 				continue
 			}
-			if p.ownersWork(ctx, sub) {
+			if found := p.ownersWorkFound(ctx, sub); found != "" {
+				notes = append(notes, keptNote(sub, found))
 				continue
 			}
 			if os.RemoveAll(sub) == nil {
@@ -553,6 +570,8 @@ func (p *Pool) dropOrphans(ctx context.Context) {
 		}
 	}
 	visit(filepath.Join(p.st.Dir(), "skills"), true)
+	visit(p.repoClonesDir(), true) // helper-repos/<owner>/<repo>: an owner folder is visited like a group folder
+	return notes
 }
 
 // within reports whether path is dir or inside it.
@@ -571,6 +590,7 @@ type marketView struct {
 	Error       string            `json:"error,omitempty"`
 	Skipped     int               `json:"skipped,omitempty"`
 	Skills      []marketEntryView `json:"skills"`
+	Notices     []string          `json:"notices,omitempty"` // what the last sync or helper migration left undone, and why
 }
 
 type marketEntryView struct {
@@ -589,16 +609,28 @@ func (p *Pool) marketplaceList(ctx context.Context, _ struct{}) (any, error) {
 	byRepo := map[string]reg{}
 	var regs []reg
 	for _, sk := range p.st.State().Domain.Skills {
-		if origin, err := p.gitIn(ctx, sk.Path, "remote", "get-url", "origin"); err == nil {
-			head, _ := p.gitIn(ctx, sk.Path, "rev-parse", "HEAD")
+		dir, sub := sk.Path, ""
+		if root := p.repoCloneRoot(sk.Path); root != "" { // read from the clone: a pull may have moved the folder
+			dir = root
+			if rel, _ := filepath.Rel(root, sk.Path); rel != "." {
+				sub = "/" + filepath.ToSlash(rel)
+			}
+		} else {
+			sub = subdirKey(ctx, sk.Path)
+		}
+		if origin, err := p.gitIn(ctx, dir, "remote", "get-url", "origin"); err == nil {
+			head, _ := p.gitIn(ctx, dir, "rev-parse", "HEAD")
 			r := reg{sk.ID, head, repoKey(origin), sk.Name, sk.Path}
-			if k := r.repo + subdirKey(ctx, sk.Path); byRepo[k].id == "" {
+			if k := r.repo + sub; byRepo[k].id == "" {
 				byRepo[k] = r
 			}
 			regs = append(regs, r)
 		}
 	}
 	v := marketView{URL: p.catalogURL(), Default: mainMarketplace, Name: repoKey(p.catalogURL()), Skills: []marketEntryView{}}
+	if n := p.hubNotes.Load(); n != nil {
+		v.Notices = *n
+	}
 	dir, err := p.ensureMarket(ctx)
 	var m *Marketplace
 	if err == nil {
@@ -613,7 +645,7 @@ func (p *Pool) marketplaceList(ctx context.Context, _ struct{}) (any, error) {
 		r, ok := byRepo[e.key()]
 		if !ok {
 			for _, c := range regs {
-				if _, own := p.ownClone(ctx, c.path); own && strings.EqualFold(c.name, e.Name) && c.repo == repoKey(e.Repo) {
+				if _, own := p.ownClone(ctx, c.path); (own || p.repoCloneRoot(c.path) != "") && strings.EqualFold(c.name, e.Name) && c.repo == repoKey(e.Repo) {
 					r = c
 					break
 				}
@@ -624,9 +656,9 @@ func (p *Pool) marketplaceList(ctx context.Context, _ struct{}) (any, error) {
 	return v, nil
 }
 
-// marketplaceInstall clones an entry's repository at its pinned commit, or the latest of its ref when
-// it has no sha, into the Skill library;
-// a git-subdir entry registers its folder of that clone.
+// marketplaceInstall registers an entry's folder of its repository's shared helper clone on main
+// (ensureRepoClone), cloning the repository once for all its helpers. A destination the owner picks gets
+// a clone of its own there instead, on main too.
 func (p *Pool) marketplaceInstall(ctx context.Context, in marketIn) (any, error) {
 	dir, err := p.ensureMarket(ctx)
 	if err != nil {
@@ -641,26 +673,16 @@ func (p *Pool) marketplaceInstall(ctx context.Context, in marketIn) (any, error)
 		return nil, notFound("no entry %s in %s", in.Name, m.Name)
 	}
 	e := m.Skills[i]
-	dest := firstNonEmpty(in.Path, p.installDest(e))
-	pin := e.Commit
-	if pin == "" && e.Ref != "" {
-		pin = "origin/" + e.Ref // no sha: the latest of its ref (no ref: the clone's default branch)
+	pin := ""
+	if in.Path != "" {
+		pin = "origin/" + helperBranch
 	}
-	res, err := p.skillAdd(ctx, skillAddIn{Name: e.Name, Path: dest, URL: e.Repo, Commit: pin, Subdir: e.Path,
+	res, err := p.skillAdd(ctx, skillAddIn{Name: e.Name, Path: in.Path, URL: e.Repo, Commit: pin, Subdir: e.Path, Shared: in.Path == "",
 		Description: e.Description, Capabilities: e.Capabilities, Harness: e.Harness, Requires: e.Requires, Group: groupName(e.Category), Category: e.Category, Credits: e.Credits, Auto: in.Auto})
 	if err == nil && !in.Auto && p.db != nil && p.db.Setting(deletedKey(e.key())) != "" {
 		_ = p.db.SetSetting(deletedKey(e.key()), "") // the owner installs a helper they deleted: the sync keeps it again
 	}
 	return res, err
-}
-
-// installDest is where PenguPool clones a catalog helper: its group folder, as the marketplace lays
-// out agents/<category>/<name>.
-func (p *Pool) installDest(e MarketEntry) string {
-	if e.Category != "" {
-		return filepath.Join(p.st.Dir(), "skills", slug(e.Category), slug(e.Name))
-	}
-	return filepath.Join(p.st.Dir(), "skills", slug(e.Name))
 }
 
 // catalogFolder: a helper kept in the marketplace repository itself must sit in its group's folder,
@@ -684,11 +706,10 @@ func catalogFolder(origin, sub, group, name string) error {
 }
 
 // updateHelper brings an installed catalog helper to its entry: the catalog's description, skills,
-// agent tags and group (unless the owner made the group) always; and, when PenguPool owns the clone
-// (under <store>/skills), it is clean and no session of the helper runs (a session uses its folder),
-// the pin, the helper's folder in it, and the clone's place in the catalog's group folder; a later
-// sync retries. Each step is recorded as it lands on disk, so the record never names a folder that
-// is not there. It reports the helper's new path when it moved, and whether the pin moved.
+// agent tags and group (unless the owner made the group) always; and, for a helper in a shared helper
+// clone (pulled once per repository before, pullRepoClones), its folder when the catalog moved it within
+// the repository, and its skill files when the clone moved. It reports the helper's new path when it
+// moved, and whether its files changed. A helper in the owner's own checkout is never touched.
 func (p *Pool) updateHelper(ctx context.Context, e marketEntryView, cats map[string]bool) (string, bool, error) {
 	d := p.st.State().Domain
 	sk := findSkill(&d, e.SkillID)
@@ -710,124 +731,46 @@ func (p *Pool) updateHelper(ctx context.Context, e marketEntryView, cats map[str
 	}); err != nil {
 		return "", false, err
 	}
-	top, own := p.ownClone(ctx, sk.Path)
-	if !own {
-		return "", false, nil // the owner's own checkout: theirs to move
+	root := p.repoCloneRoot(sk.Path)
+	if root == "" {
+		return "", false, nil // the owner's own checkout, or a folder the owner picked: theirs
 	}
-	sub := filepath.FromSlash(subdirKey(ctx, sk.Path))
-	root, ok := strings.CutSuffix(sk.Path, sub) // the clone, as the store names it
-	if !ok || realPath(root) != realPath(top) {
-		p.logf("pool: library sync: %s: %s is not where its clone %s says; left alone", sk.Name, sk.Path, top)
-		return "", false, nil
-	}
-	fetched := e.Commit == ""
-	if fetched { // no sha: follow the latest of its ref
-		if _, err := p.ghGit(ctx, root, "fetch", "-q", "origin"); err != nil {
-			p.logf("pool: library sync: %s: fetch: %v (left as it is)", sk.Name, err)
-			return "", false, nil
+	cur := sk.Path
+	if want := filepath.Join(root, filepath.FromSlash(e.Path)); want != sk.Path { // the catalog moved it in its repository
+		if fi, err := os.Stat(want); err != nil || !fi.IsDir() {
+			return "", false, invalid("%s has no folder %s on %s", e.Repo, e.Path, helperBranch)
 		}
-		if e.Ref == "" { // follow the default branch even when the repository renames it
-			_, _ = p.ghGit(ctx, root, "remote", "set-head", "origin", "-a")
-		}
-		tip, err := p.gitIn(ctx, root, "rev-parse", "--verify", "origin/"+firstNonEmpty(e.Ref, "HEAD")+"^{commit}")
-		if err != nil {
-			return "", false, err
-		}
-		e.Commit = tip
-	}
-	path, dest := filepath.Join(root, filepath.FromSlash(e.Path)), p.installDest(e.MarketEntry)
-	repin, relocate := e.InstalledCommit != e.Commit || path != sk.Path, realPath(root) != realPath(dest)
-	if !repin && !relocate {
-		return "", false, nil
-	}
-	running := func() bool {
-		if slices.ContainsFunc(p.st.State().Sessions, func(s store.Session) bool { return s.SkillID == sk.ID && s.State == "running" }) {
-			p.logf("pool: library sync: %s waits while a session of it runs; a later sync updates it", sk.Name)
-			return true
-		}
-		return false
-	}
-	if running() {
-		return "", false, nil
-	}
-	dirty, err := p.gitIn(ctx, root, "status", "--porcelain")
-	if err != nil {
-		return "", false, err
-	}
-	if realChanges(dirty) != "" {
-		return "", false, conflict("%s has local changes; not updated", root)
-	}
-	if repin {
-		if !fetched {
-			if _, err := p.ghGit(ctx, root, "fetch", "-q", "origin"); err != nil {
-				return "", false, err
-			}
-		}
-		if _, err := p.gitIn(ctx, root, "cat-file", "-e", e.Commit+":"+e.Path); err != nil {
-			return "", false, invalid("%s has no folder %s at %s", e.Repo, e.Path, e.Commit[:10])
-		}
-	}
-	setPath := func(from, to string) error { // only over the path this sync read
 		var was, now string
 		if err := p.update(func(st *store.State) error {
 			s := findSkill(&st.Domain, sk.ID)
-			if s == nil || s.Path != from {
+			if s == nil || s.Path != sk.Path {
 				return conflict("%s changed during the sync", sk.Name)
 			}
 			was = agentOf(*s)
-			s.Path, s.Key = to, agentKey(ctx, to)
+			s.Path, s.Key = want, agentKey(ctx, want)
 			now = agentOf(*s)
 			return nil
 		}); err != nil {
-			return err
+			return "", false, err
 		}
-		return p.rekey(was, now)
-	}
-	cur := sk.Path
-	if relocate {
-		inside := slices.ContainsFunc(p.st.State().Domain.Skills, func(s protocol.Skill) bool { return s.ID != sk.ID && within(s.Path, root) })
-		_, taken := os.Lstat(dest)
-		switch {
-		case inside:
-			p.logf("pool: library sync: %s stays at %s; another helper is in that clone", sk.Name, root)
-		case taken == nil:
-			p.logf("pool: library sync: %s stays at %s; %s already exists", sk.Name, root, dest)
-		case running(): // a session started during the fetch: nothing has changed on disk yet
-			return "", false, nil
-		default:
-			if err := os.MkdirAll(filepath.Dir(dest), 0o755); err != nil {
-				return "", false, err
+		if err := p.rekey(was, now); err != nil {
+			return "", false, err
+		}
+		cur = want
+		for _, s := range p.st.State().Sessions { // a running Codex helper's link follows; the others read the new folder from their next start
+			if s.SkillID == sk.ID && s.State == "running" && s.Harness == harness.Codex {
+				p.linkCodexSkills(s.Cwd, cur)
 			}
-			if err := os.Rename(root, dest); err != nil {
-				return "", false, err
-			}
-			moved := dest + sub
-			if err := setPath(cur, moved); err != nil {
-				if back := os.Rename(dest, root); back != nil {
-					p.logf("pool: library sync: %s: moving %s back failed: %v", sk.Name, dest, back)
-				}
-				return "", false, err
-			}
-			root, cur = dest, moved
-			path = filepath.Join(dest, filepath.FromSlash(e.Path))
 		}
 	}
-	if repin {
-		if _, err := p.gitIn(ctx, root, "-c", "advice.detachedHead=false", "checkout", "-q", "--detach", e.Commit, "--"); err != nil {
-			return pathIf(cur, sk.Path), false, err
-		}
-		if path != cur {
-			if err := setPath(cur, path); err != nil { // back to the commit the record describes
-				_, _ = p.gitIn(ctx, root, "-c", "advice.detachedHead=false", "checkout", "-q", "--detach", e.InstalledCommit, "--")
-				return pathIf(cur, sk.Path), false, err
-			}
-			cur = path
-		}
+	head := headCommit(root)
+	if head == sk.Commit && cur == sk.Path {
+		return "", false, nil
 	}
 	if _, err := p.skillRescan(ctx, idIn{ID: sk.ID}); err != nil {
 		return pathIf(cur, sk.Path), false, err
 	}
-	return pathIf(cur, sk.Path), e.InstalledCommit != e.Commit, nil
+	return pathIf(cur, sk.Path), head != sk.Commit, nil
 }
 
 // pathIf is now when it differs from was, else "".
@@ -839,13 +782,17 @@ func pathIf(now, was string) string {
 }
 
 // ownClone is the root of the clone holding path, and whether PenguPool made it (a folder under
-// <store>/skills). The owner's own checkouts are never moved or removed.
+// <store>/helper-repos, or an earlier version's under <store>/skills). The owner's own checkouts are
+// never moved or removed.
 func (p *Pool) ownClone(ctx context.Context, path string) (string, bool) {
 	root, err := p.gitIn(ctx, path, "rev-parse", "--show-toplevel")
 	if err != nil {
 		return "", false
 	}
-	return root, strings.HasPrefix(realPath(root), realPath(filepath.Join(p.st.Dir(), "skills"))+string(filepath.Separator))
+	under := func(dir string) bool {
+		return strings.HasPrefix(realPath(root), realPath(dir)+string(filepath.Separator))
+	}
+	return root, under(p.repoClonesDir()) || under(filepath.Join(p.st.Dir(), "skills"))
 }
 
 func realPath(path string) string {

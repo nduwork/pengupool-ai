@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 
-import { branchLabel, branchesInUse, checkoutOf, freeOf, gitReason, inCheckout, midSplit } from "./worktrees";
+import { branchLabel, branchesInUse, cardBranch, cardPlace, checkoutOf, freeOf, gitReason, inCheckout, midSplit } from "./worktrees";
 
 describe("branchesInUse", () => {
   it("names the session in a worktree, else the folder", () => {
@@ -80,5 +80,24 @@ describe("gitReason", () => {
   });
   it("falls back to the message itself", () => {
     expect(gitReason(new Error("conflict: busy is working in wt, and two sessions that write must not share a folder"))).toBe("busy is working in wt, and two sessions that write must not share a folder");
+  });
+});
+
+describe("cardBranch", () => {
+  it("shows no branch for a helper, keyed on its skill", () => {
+    expect(cardBranch({ branch: "main", skill_id: "sk1" })).toBe("");
+    expect(cardBranch({ branch: "HEAD", skill_id: "sk1" })).toBe("");
+    expect(cardBranch({ branch: "main", skill_id: "" })).toBe("main");
+    expect(cardBranch({ branch: "HEAD" })).toBe("detached");
+  });
+});
+
+describe("cardPlace", () => {
+  const names = (id: string): string => (id === "sk1" ? "reviewer" : "");
+  it("shows a helper's agent name in place of its folder, keyed on its skill", () => {
+    expect(cardPlace({ cwd: "/s/tmp/01abc", skill_id: "sk1" }, names)).toBe("reviewer");
+    expect(cardPlace({ cwd: "/repos/app", skill_id: "" }, names)).toBe("app");
+    expect(cardPlace({ cwd: "/repos/app" }, names)).toBe("app");
+    expect(cardPlace({ cwd: "/s/tmp/01abc", skill_id: "gone" }, names)).toBe("helper removed");
   });
 });

@@ -149,6 +149,11 @@ func (p *Pool) spawn(ctx context.Context, r spawnReq) (store.Session, error) {
 	if r.Cols <= 0 || r.Rows <= 0 {
 		r.Cols, r.Rows = 120, 32
 	}
+	if r.Cwd == p.helperCwd(r.ID) { // a helper's own folder: made again for a resume after the cleanup removed it
+		if _, err := p.ensureHelperCwd(r.ID); err != nil {
+			return store.Session{}, err
+		}
+	}
 	if st, err := os.Stat(r.Cwd); err != nil || !st.IsDir() {
 		return store.Session{}, invalid("workspace %s is not a directory", r.Cwd)
 	}
@@ -172,9 +177,12 @@ func (p *Pool) spawn(ctx context.Context, r spawnReq) (store.Session, error) {
 	tmp := ""
 	if r.Harness != harness.Shell {
 		var err error
-		if tmp, err = ensureTemp(r.TeamID, r.ID); err != nil {
+		if tmp, err = ensureTemp(p.helperScratchKey(r.TeamID, r.SkillID), r.ID); err != nil {
 			p.logf("pool: no temp folder for %s: %v", r.Name, err)
 		}
+	}
+	if repo := p.skillRepo(r.SkillID); r.Harness == harness.Codex && repo != "" {
+		p.linkCodexSkills(r.Cwd, repo)
 	}
 	if p.testSpawn != nil {
 		return p.testSpawn(r)
@@ -223,7 +231,9 @@ func (p *Pool) spawn(ctx context.Context, r spawnReq) (store.Session, error) {
 			// Starting until the agent's SessionStart hook says it is up: a first-run dialog (folder
 			// trust, login) must never receive a typed team message.
 			// A shell in a Git folder shows its branch like an agent there.
-			s.Branch = gitBranch(r.Cwd)
+			if r.SkillID == "" { // a helper is on no branch: it reads its skills from main
+				s.Branch = gitBranch(r.Cwd)
+			}
 			if !plain {
 				s.Status = "starting"
 			}
@@ -500,13 +510,9 @@ func (p *Pool) launchHelper(ctx context.Context, in launchIn) (any, error) {
 		return nil, invalid("%s", note)
 	}
 	id, name := protocol.NewID(), firstNonEmpty(strings.TrimSpace(in.Name), p.uniqueName(slug(sk.Name)))
-	cwd := sk.Path
-	busy := slices.ContainsFunc(p.st.State().Sessions, func(x store.Session) bool { return x.State == "running" && within(x.Cwd, cwd) })
-	if fi, err := os.Stat(cwd); !installedSkill(p, *sk) || err != nil || !fi.IsDir() || busy { // a second copy gets its own folder, as a team's does
-		cwd = filepath.Join(p.st.Dir(), "work", "helpers", slug(name)+"-"+idTail(id))
-		if err := os.MkdirAll(cwd, 0o755); err != nil {
-			return nil, err
-		}
+	cwd, err := p.ensureHelperCwd(id) // its own folder, never its skill folder: it reads its skills by path
+	if err != nil {
+		return nil, err
 	}
 	s, err := p.spawn(ctx, spawnReq{
 		ID: id, Name: name, Harness: ag, Model: in.Model, Via: in.Via, Cwd: cwd, SkillID: sk.ID, Cols: in.Cols, Rows: in.Rows,
@@ -659,6 +665,38 @@ func agentIDs() string {
 	return strings.Join(ids, ", ")
 }
 
+// linkCodexSkills loads a Codex helper's skills from its first turn: Codex reads <cwd>/.agents/skills and
+// has no flag for another folder, so a helper working in a folder of the store gets that path as a link
+// to its skill folder's skills/. Never inside the skill's clone (it stays clean for updates). A link to
+// where the skill used to be (a library sync moved it) is replaced; a real file or folder there is left.
+func (p *Pool) linkCodexSkills(cwd, repo string) {
+	if !within(cwd, p.st.Dir()) || within(cwd, repo) {
+		return
+	}
+	if root := p.repoCloneRoot(repo); root != "" && within(cwd, root) {
+		return
+	}
+	link, want := filepath.Join(cwd, ".agents", "skills"), filepath.Join(repo, "skills")
+	if got, err := os.Readlink(link); err == nil {
+		if got == want {
+			return
+		}
+		if err := os.Remove(link); err != nil {
+			p.logf("pool: codex skills for %s: %v", cwd, err)
+			return
+		}
+	} else if _, err := os.Lstat(link); err == nil {
+		return // a real file or folder: the agent's own
+	}
+	if err := os.MkdirAll(filepath.Dir(link), 0o700); err != nil {
+		p.logf("pool: codex skills for %s: %v", cwd, err)
+		return
+	}
+	if err := os.Symlink(want, link); err != nil {
+		p.logf("pool: codex skills for %s: %v", cwd, err)
+	}
+}
+
 // skillRepo is the checkout of a Skill library entry, or "" when there is none on disk.
 func (p *Pool) skillRepo(id string) string {
 	if id == "" {
@@ -728,8 +766,8 @@ func (p *Pool) readyByPrompt() {
 }
 
 // tempRoot holds the team sessions' temp folders: under /tmp, which macOS clears at restart, so
-// nothing an agent leaves there persists (the per-user $TMPDIR survives restarts). PenguPool deletes
-// nothing in it. Tests move it.
+// nothing an agent leaves there persists (the per-user $TMPDIR survives restarts). PenguPool removes
+// only the folders of sessions and teams this store no longer has (sweepScratch, removeTeamScratch). Tests move it.
 var tempRoot = defaultTempRoot()
 
 // defaultTempRoot names /tmp by its real path (/private/tmp on macOS), so the folder an agent is

@@ -10,7 +10,8 @@ import (
 )
 
 // A helper's installed skill files are read-only: what the agent learns goes to its memory and
-// experience in PenguPool, not into the repository. Its folder is not: temp files and folders are fine.
+// experience in PenguPool, not into the repository. A helper never works in its clone: its session has a
+// folder of its own (helperCwd) and a scratch folder (ensureTemp).
 // Three layers hold it: in a clone PenguPool installed, the files Git tracks are read-only on disk,
 // the PreToolUse guard refuses an edit to one, and the context says so. A checkout the owner works
 // in (the marketplace repository, a helper added from a local folder) is never locked or guarded.
@@ -48,8 +49,10 @@ func setWritable(root string, w bool) error {
 // unlockClones makes every clone under <store>/skills writable for the library sync's Git work,
 // moves and removals; lockClones puts the locks back afterwards.
 func (p *Pool) unlockClones() {
-	if err := setWritable(filepath.Join(p.st.Dir(), "skills"), true); err != nil && !errors.Is(err, fs.ErrNotExist) {
-		p.logf("pool: helper skills: unlock: %v", err)
+	for _, dir := range []string{filepath.Join(p.st.Dir(), "skills"), p.repoClonesDir()} {
+		if err := setWritable(dir, true); err != nil && !errors.Is(err, fs.ErrNotExist) {
+			p.logf("pool: helper skills: unlock: %v", err)
+		}
 	}
 }
 
