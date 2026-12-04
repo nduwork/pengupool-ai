@@ -60,7 +60,7 @@
   --primary-foreground: #ffffff;
   --ring: #22b3a6;
   --success: #15803d;
-  --warning: #b45309;
+  --warning: #92400e; /* AA as text on its own 10% tint (bg-warning/10) on every light surface: 5.5:1 or more */
   --danger: #c0262d;
   --info: #2563eb;
   /* the Map's routes: a message to a child, a reply to its parent, any other message (line, beads, text) */
