@@ -107,6 +107,8 @@ type Pool struct {
 	// cloneMu: clones being registered hold it shared; the orphan clean-up takes it alone, so it
 	// never removes a clone between its clone and its registration.
 	cloneMu sync.RWMutex
+	// repoMu: one helper clone is checked for and made at a time, so two installs never clone into one folder.
+	repoMu sync.Mutex // ponytail: one lock for all repositories; per-repository if clones ever run in parallel
 	// clock replaces the wall clock for Compass signals and beliefs: the offline evaluation replays
 	// the owner's time (eval.go). Nil: the wall clock.
 	clock func() time.Time

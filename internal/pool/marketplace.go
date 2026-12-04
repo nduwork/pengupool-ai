@@ -15,6 +15,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/nduwork/pengupool-ai/internal/harness"
 	"github.com/nduwork/pengupool-ai/internal/protocol"
 	"github.com/nduwork/pengupool-ai/internal/store"
 )
@@ -540,16 +541,19 @@ func (p *Pool) dropOrphans(ctx context.Context) (notes []string) {
 		ents, _ := os.ReadDir(dir)
 		for _, e := range ents {
 			sub := filepath.Join(dir, e.Name())
-			if !e.IsDir() || used(sub) {
+			if !e.IsDir() {
 				continue
 			}
 			if _, err := os.Stat(filepath.Join(sub, ".git")); err != nil {
-				if top { // a group folder
+				if top { // a group or owner folder: each clone in it is judged on its own, used or not
 					visit(sub, false)
 					if removeIfEmpty(sub) {
 						p.logf("pool: library sync: removed the empty group folder %s", sub)
 					}
 				}
+				continue
+			}
+			if used(sub) {
 				continue
 			}
 			if _, err := p.gitIn(ctx, sub, "remote", "get-url", "origin"); err != nil {
@@ -752,6 +756,11 @@ func (p *Pool) updateHelper(ctx context.Context, e marketEntryView, cats map[str
 			return "", false, err
 		}
 		cur = want
+		for _, s := range p.st.State().Sessions { // a running Codex helper's link follows; the others read the new folder from their next start
+			if s.SkillID == sk.ID && s.State == "running" && s.Harness == harness.Codex {
+				p.linkCodexSkills(s.Cwd, cur)
+			}
+		}
 	}
 	head := headCommit(root)
 	if head == sk.Commit && cur == sk.Path {

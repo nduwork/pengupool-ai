@@ -5,6 +5,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -124,7 +125,7 @@ func TestAHelperRepositoryNeedsMain(t *testing.T) {
 	if err == nil || !strings.Contains(err.Error(), "has no main branch") {
 		t.Fatalf("installed from a repository without main: %v", err)
 	}
-	if _, err := os.Stat(filepath.Join(p.repoClonesDir(), "o", "trunk")); !os.IsNotExist(err) {
+	if _, err := os.Stat(func() string { d, _ := p.repoCloneDir("https://example.test/o/trunk.git"); return d }()); !os.IsNotExist(err) {
 		t.Fatalf("the refused clone stayed: %v", err)
 	}
 }
@@ -249,5 +250,146 @@ func TestAHelperShowsNoBranch(t *testing.T) {
 	}
 	if b := (store.Session{Branch: "feature"}).View().Branch; b != "feature" {
 		t.Fatalf("builder branch %q", b)
+	}
+}
+
+// Greptile on Ribo #54 (#1): files the migration moves into the folder of a session that ended long ago
+// get the full helperTempKeep from the migration, not from when that session ended.
+func TestMigratedFilesOutliveAnOldSession(t *testing.T) {
+	c := newTestCatalog(t)
+	c.publish(map[string]string{"agents/x": ""})
+	clone, sk := oldClone(t, c, "x")
+	os.MkdirAll(filepath.Join(clone, "tmp-backup"), 0o755)
+	os.WriteFile(filepath.Join(clone, "tmp-backup", "notes.md"), []byte("the helper's\n"), 0o644)
+	ended := time.Now().Add(-30 * 24 * time.Hour)
+	_ = c.p.st.Update(func(s *store.State) error {
+		s.Sessions = append(s.Sessions, store.Session{ID: "ended0000001", Name: "x", Harness: "claude", State: "exited", SkillID: sk.ID, Cwd: clone, StartedAt: ended, EndedAt: ended})
+		return nil
+	})
+	c.sync("x")
+	notes := filepath.Join(c.p.helperCwd("ended0000001"), "tmp-backup", "notes.md")
+	c.p.cleanHelperTemp(time.Now())
+	if _, err := os.Stat(notes); err != nil {
+		t.Fatalf("the moved files went at the first clean-up: %v", err)
+	}
+	c.p.cleanHelperTemp(time.Now().Add(helperTempKeep + time.Hour))
+	if _, err := os.Stat(notes); !os.IsNotExist(err) {
+		t.Fatalf("the moved files outlived helperTempKeep: %v", err)
+	}
+}
+
+// Greptile on Ribo #54 (#2): when the catalog moves a helper's folder, a running Codex helper's
+// .agents/skills link follows to the new folder.
+func TestACatalogMoveRelinksARunningCodexHelper(t *testing.T) {
+	c := newTestCatalog(t)
+	c.publish(map[string]string{"agents/x": ""})
+	x := c.sync("x")
+	cwd, _ := c.p.ensureHelperCwd("codex0000001")
+	_ = c.p.st.Update(func(s *store.State) error {
+		s.Sessions = append(s.Sessions, store.Session{ID: "codex0000001", Name: "x", Harness: harness.Codex, State: "running", SkillID: x.ID, Cwd: cwd})
+		return nil
+	})
+	c.p.linkCodexSkills(cwd, x.Path)
+	c.publish(map[string]string{"agents/code/x": "code"})
+	moved := c.sync("x")
+	if got, _ := os.Readlink(filepath.Join(cwd, ".agents", "skills")); got != filepath.Join(moved.Path, "skills") {
+		t.Fatalf("the link points at %q, the helper is at %s", got, moved.Path)
+	}
+}
+
+// Greptile on Ribo #54 (#3): two installs of one repository at once share one clone; neither removes
+// the other's.
+func TestConcurrentInstallsShareOneClone(t *testing.T) {
+	c := newTestCatalog(t)
+	c.publish(map[string]string{"agents/x": ""})
+	errs := make(chan error, 4)
+	for range 4 {
+		go func() { _, err := c.p.ensureRepoClone(context.Background(), c.url); errs <- err }()
+	}
+	for range 4 {
+		if err := <-errs; err != nil {
+			t.Fatalf("an install failed: %v", err)
+		}
+	}
+	dir, _ := c.p.repoCloneDir(c.url)
+	if _, err := os.Stat(filepath.Join(dir, "agents", "x", "AGENTS.md")); err != nil {
+		t.Fatalf("the shared clone: %v", err)
+	}
+}
+
+// Greptile on Ribo #54 (#4): a session whose conversation could not be copied keeps its folder, the
+// Helper hub says so, and the next sync tries again.
+func TestAFailedTranscriptCopyIsRetried(t *testing.T) {
+	c := newTestCatalog(t)
+	c.publish(map[string]string{"agents/x": ""})
+	clone, sk := oldClone(t, c, "x")
+	home, _ := os.UserHomeDir() // a throwaway home (TestMain)
+	transcript := filepath.Join(harness.ClaudeProjectDir(home, clone), "conv-2.jsonl")
+	os.MkdirAll(filepath.Dir(transcript), 0o700)
+	os.WriteFile(transcript, []byte("{}\n"), 0o600)
+	_ = c.p.st.Update(func(s *store.State) error {
+		s.Sessions = append(s.Sessions, store.Session{ID: "retry0000001", Name: "x", Harness: "claude", State: "exited", SkillID: sk.ID, Cwd: clone, ConvID: "conv-2", StartedAt: time.Now()})
+		return nil
+	})
+	blocker := harness.ClaudeProjectDir(home, c.p.helperCwd("retry0000001"))
+	os.MkdirAll(filepath.Dir(blocker), 0o700)
+	os.WriteFile(blocker, nil, 0o600) // a file where the project folder goes: the copy fails
+	c.sync("x")
+	if s, _ := c.p.session("retry0000001"); s.Cwd != clone {
+		t.Fatalf("moved without its conversation: %s", s.Cwd)
+	}
+	if n := c.p.hubNotes.Load(); n == nil || !slices.ContainsFunc(*n, func(l string) bool { return strings.Contains(l, "did not move x") }) {
+		t.Fatalf("notices %v", n)
+	}
+	os.Remove(blocker)
+	c.sync("x")
+	if s, _ := c.p.session("retry0000001"); s.Cwd != c.p.helperCwd("retry0000001") {
+		t.Fatalf("not retried: %s", s.Cwd)
+	}
+	if _, err := os.Stat(filepath.Join(blocker, "conv-2.jsonl")); err != nil {
+		t.Fatalf("the conversation was not copied on the retry: %v", err)
+	}
+}
+
+// Greptile on Ribo #54 (#5): repositories whose names slug alike, or that differ only by host, get
+// folders of their own.
+func TestRepoCloneDirsDoNotCollide(t *testing.T) {
+	p, _, _ := madeTestPool(t)
+	dir := func(u string) string {
+		d, err := p.repoCloneDir(u)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return d
+	}
+	for _, pair := range [][2]string{
+		{"https://github.com/o/my.repo", "https://github.com/o/my-repo"},
+		{"https://github.com/o/r", "https://gitlab.com/o/r"},
+	} {
+		if dir(pair[0]) == dir(pair[1]) {
+			t.Fatalf("%s and %s share %s", pair[0], pair[1], dir(pair[0]))
+		}
+	}
+	if dir("https://github.com/o/r.git") != dir("git@github.com:o/r") {
+		t.Fatal("one repository, two folders")
+	}
+}
+
+// Greptile on Ribo #54 (#6): an unused clone is removed even when a used one sits under the same owner.
+func TestUnusedSiblingCloneRemoved(t *testing.T) {
+	c := newTestCatalog(t)
+	c.publish(map[string]string{"agents/x": ""})
+	c.sync("x")
+	used, _ := c.p.repoCloneDir(c.url)
+	sibling := filepath.Join(filepath.Dir(used), "unused")
+	if out, err := exec.Command("git", "clone", "-q", c.work, sibling).CombinedOutput(); err != nil {
+		t.Fatalf("%s", out)
+	}
+	c.sync("x")
+	if _, err := os.Stat(sibling); !os.IsNotExist(err) {
+		t.Fatalf("the unused sibling stayed: %v", err)
+	}
+	if _, err := os.Stat(used); err != nil {
+		t.Fatalf("the used clone went: %v", err)
 	}
 }

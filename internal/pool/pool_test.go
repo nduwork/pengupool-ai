@@ -1554,11 +1554,12 @@ func TestInstallUsesTheSharedClone(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if b, _ := p.gitIn(context.Background(), filepath.Join(p.repoClonesDir(), "example-test", "h"), "branch", "--show-current"); b != "main" {
-		t.Fatalf("the clone is on %q, want main", b)
+	got := res.(map[string]any)["skill"].(protocol.Skill).Path
+	if filepath.Dir(got) != filepath.Join(p.repoClonesDir(), "example-test") || !strings.HasPrefix(filepath.Base(got), "h-") {
+		t.Fatalf("installed at %s, want helper-repos/example-test/h-<hash>", got)
 	}
-	if got, want := res.(map[string]any)["skill"].(protocol.Skill).Path, filepath.Join(p.repoClonesDir(), "example-test", "h"); got != want {
-		t.Fatalf("installed at %s, want %s", got, want)
+	if b, _ := p.gitIn(context.Background(), got, "branch", "--show-current"); b != "main" {
+		t.Fatalf("the clone is on %q, want main", b)
 	}
 }
 

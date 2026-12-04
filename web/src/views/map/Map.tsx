@@ -328,7 +328,7 @@ export function TeamMap(): ReactElement {
                   <MidTrunc text={cardBranch(s)} />
                 </span>
               ) : repoName === HELPER_REMOVED ? (
-                <span className="truncate italic text-faint">{repoName}</span>
+                <span className="truncate pr-px italic text-muted-foreground">{repoName}</span>
               ) : repoName !== "" ? (
                 <MidTrunc text={repoName} /> /* cut in the middle, as a branch is: the end tells folders apart */
               ) : null}

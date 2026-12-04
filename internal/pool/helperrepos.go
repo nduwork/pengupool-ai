@@ -61,7 +61,8 @@ func (p *Pool) repoCloneDir(url string) (string, error) {
 	if owner == "" || repo == "" {
 		return "", invalid("%s is not a host/owner/repository Git URL", url)
 	}
-	return filepath.Join(p.repoClonesDir(), owner, repo), nil
+	h := sha256.Sum256([]byte(normRemote(url))) // host, owner and repository exactly: slugs alone collide (my.repo, my-repo)
+	return filepath.Join(p.repoClonesDir(), owner, repo+"-"+hex.EncodeToString(h[:4])), nil
 }
 
 // repoCloneRoot is the helper clone holding path, helper-repos/<owner>/<repo>, read from the path alone
@@ -88,6 +89,8 @@ func (p *Pool) ensureRepoClone(ctx context.Context, url string) (string, error) 
 	if err != nil {
 		return "", err
 	}
+	p.repoMu.Lock()
+	defer p.repoMu.Unlock()
 	if _, err := os.Stat(filepath.Join(dir, ".git")); err == nil {
 		if origin, _ := p.gitIn(ctx, dir, "remote", "get-url", "origin"); normRemote(origin) != normRemote(url) {
 			return "", conflict("%s is a clone of %s, not %s", dir, origin, url)
@@ -195,6 +198,15 @@ func (p *Pool) migrateHelperClones(ctx context.Context) []string {
 			p.logf("pool: helper migration: %s", note)
 		}
 	}
+	// A session an earlier pass could not move (its conversation not copied) though its helper moved.
+	for _, s := range p.st.State().Sessions {
+		if s.SkillID == "" || s.State == "running" || !within(s.Cwd, old) || slices.ContainsFunc(roots, func(r string) bool { return within(s.Cwd, r) }) {
+			continue
+		}
+		if err := p.moveSessionCwd(s); err != nil {
+			notes = append(notes, cwdNote(s, err))
+		}
+	}
 	return notes
 }
 
@@ -256,15 +268,18 @@ func (p *Pool) migrateClone(ctx context.Context, root string, skills []protocol.
 		strip = strings.TrimPrefix(subdirKey(ctx, skills[0].Path), "/")
 	}
 	left := p.moveHelperFiles(ctx, root, dest, strip)
-	if len(moved) == 0 {
-		if _, err := os.Stat(dest); err == nil {
-			_ = os.Chtimes(dest, time.Now(), time.Now()) // kept helperTempKeep from the migration
-		}
+	if _, err := os.Stat(dest); err == nil {
+		_ = os.Chtimes(dest, time.Now(), time.Now()) // kept helperTempKeep from the migration, however long ago its session ended
 	}
+	var notes []string
 	for _, s := range moved {
 		if err := p.moveSessionCwd(s); err != nil {
-			p.logf("pool: helper migration: %s: %v", s.Name, err)
+			notes = append(notes, cwdNote(s, err))
 		}
+	}
+	if len(notes) > 0 {
+		left = strings.Join(append(notes, left), "\n")
+		left = strings.TrimSuffix(left, "\n")
 	}
 	if left != "" {
 		return left
@@ -320,6 +335,11 @@ func (p *Pool) moveHelperFiles(ctx context.Context, root, dest, strip string) st
 	return ""
 }
 
+// cwdNote is the Helper hub's line for a session moveSessionCwd could not move.
+func cwdNote(s store.Session, err error) string {
+	return fmt.Sprintf("PenguPool did not move %s to its own folder: %v. It tries again at the next Refresh.", s.Name, err)
+}
+
 // moveSessionCwd gives a helper session that worked in an old clone its own folder, and copies (never
 // moves) its Claude transcript to that folder's project, so a resume still finds it.
 func (p *Pool) moveSessionCwd(s store.Session) error {
@@ -331,7 +351,7 @@ func (p *Pool) moveSessionCwd(s store.Session) error {
 		if home, err := os.UserHomeDir(); err == nil {
 			name := s.ConvID + ".jsonl"
 			if err := copyNew(filepath.Join(harness.ClaudeProjectDir(home, s.Cwd), name), filepath.Join(harness.ClaudeProjectDir(home, cwd), name)); err != nil {
-				p.logf("pool: helper migration: %s: transcript: %v", s.Name, err)
+				return fmt.Errorf("copying its conversation: %w", err) // it stays where it is; the next pass tries again
 			}
 		}
 	}
@@ -413,8 +433,8 @@ func (p *Pool) cleanHelperTemp(now time.Time) {
 		case ok && s.State == "running":
 			due = false
 		case ok:
-			end := s.EndedAt
-			if end.IsZero() { // stopped before PenguPool recorded when
+			end := s.EndedAt // or later: the folder's time, which a migration into it sets
+			if fi.ModTime().After(end) {
 				end = fi.ModTime()
 			}
 			due = now.Sub(end) >= helperTempKeep
