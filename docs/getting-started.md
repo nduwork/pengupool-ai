@@ -34,15 +34,15 @@ Workspace is empty.
 
 ## Set the decision model
 
-For **Local hosted**, install [Ollama](https://ollama.com) (0.40 or later) and pull PenguPool's default
-System One model, about 1.5 GB:
+For **Local hosted**, install [Ollama](https://ollama.com) and pull PenguPool's default System One model,
+about 1.5 GB. Its model record requires Ollama 0.40 or later:
 
 ```bash
 ollama pull tev1:0.8b
 ```
 
 General chat models don't pass the check: triage needs a model with Ollama's *decision* capability.
-Until a decision model is pulled, the Model list has nothing to pick.
+Until one is pulled, the Model list offers no model to use.
 
 Then Settings → **Decision model**:
 

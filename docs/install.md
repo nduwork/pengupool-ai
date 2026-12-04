@@ -101,6 +101,15 @@ ad-hoc signature, so the in-app update skips its team check.
 
 ## Uninstall
 
-Stop your running sessions in the app, quit PenguPool, then move **PenguPool AI.app** from Applications
-to the Trash. Your data stays in `~/.pengupool-ai`. Delete that folder too if you want everything gone.
-From a source checkout, `make uninstall` does the same and keeps the data.
+1. In PenguPool, Settings → General → **Shut down**. It stops every session, then the host, then the app.
+   Quitting the app alone leaves the host and sessions running.
+2. Move **PenguPool AI.app** from Applications to the Trash.
+3. If you linked the command line, remove the link:
+
+   ```bash
+   rm ~/.local/bin/pengupool
+   ```
+
+Your data stays in `~/.pengupool-ai`. Delete that folder too if you want everything gone. From a source
+checkout, `make uninstall` removes the app and the `pengupool-ai` link that `make install` made, and keeps
+the data.

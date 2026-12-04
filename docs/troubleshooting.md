@@ -9,7 +9,7 @@ PenguPool looks for agents on your login shell's `PATH`. Check the agent runs in
 ## The decision model check fails
 
 - **Local (Ollama):** is Ollama running (`ollama serve`), and is the model pulled
-  (`ollama pull <model>`)? System One needs Ollama 0.35 or later. PenguPool never installs Ollama or
+  (`ollama pull <model>`)? System One needs Ollama 0.35 or later; the default model, tev1:0.8b, needs 0.40 or later. PenguPool never installs Ollama or
   pulls weights.
 - **"Not in the decision format":** pick a System One decision model. General chat models aren't
   supported for triage.
