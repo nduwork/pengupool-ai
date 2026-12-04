@@ -269,7 +269,7 @@ func TestADraggedSoloHelperJoinsAsHelper(t *testing.T) {
 // A dragged session that left a team still in a worktree brings that worktree back, and its skill from
 // whichever of the closed record and the session has one.
 func TestADraggedSessionWithAClosedWorktreeKeepsItsSkill(t *testing.T) {
-	for _, c := range []struct{ name, closed, session string }{{"session's skill", "", "sk"}, {"record's skill", "sk", ""}} {
+	for _, c := range []struct{ name, closed, session string }{{"session's skill", "", "sk"}, {"record's skill", "sk", ""}, {"record's skill wins", "sk", "other"}} {
 		t.Run(c.name, func(t *testing.T) {
 			st, err := store.Open(t.TempDir())
 			if err != nil {
