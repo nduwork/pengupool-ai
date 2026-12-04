@@ -26,7 +26,10 @@ The app starts its host in the background. Your sessions, settings and record li
 
 ### Download and check from the terminal (optional)
 
-With the GitHub CLI, download the latest release's disk image into the current folder:
+With the GitHub CLI, signed in (`gh auth login`; it asks even for this public repository), download the
+latest release's disk image into the current folder. Without `gh`, download it from the
+[release page](https://github.com/nduwork/pengupool-ai/releases/latest); the Gatekeeper check below
+works on it too.
 
 ```bash
 gh release download -R nduwork/pengupool-ai -p 'PenguPool-AI-*-mac-arm64.dmg'
@@ -48,6 +51,26 @@ spctl --assess --type open --context context:primary-signature -vv PenguPool-AI-
 ```
 
 Then open the image and drag the app onto Applications, as in step 2 above.
+
+## The command line
+
+The app includes the `pengupool` command-line tool, inside the app and not on your `PATH`:
+`/Applications/PenguPool AI.app/Contents/Resources/bin/pengupool`. To run it as `pengupool`, link it
+into `~/.local/bin`:
+
+```bash
+mkdir -p ~/.local/bin
+ln -sf "/Applications/PenguPool AI.app/Contents/Resources/bin/pengupool" ~/.local/bin/pengupool
+```
+
+A new Mac's shell doesn't look in `~/.local/bin`. If `pengupool version` says *command not found*, add
+it to your `PATH` and open a new terminal:
+
+```bash
+echo 'export PATH="$HOME/.local/bin:$PATH"' >> ~/.zprofile
+```
+
+Every command is on the [CLI](cli.md) page.
 
 ## Update
 

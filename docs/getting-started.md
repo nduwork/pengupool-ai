@@ -34,7 +34,17 @@ Workspace is empty.
 
 ## Set the decision model
 
-Settings → **Decision model**:
+For **Local hosted**, install [Ollama](https://ollama.com) (0.40 or later) and pull PenguPool's default
+System One model, about 1.5 GB:
+
+```bash
+ollama pull tev1:0.8b
+```
+
+General chat models don't pass the check: triage needs a model with Ollama's *decision* capability.
+Until a decision model is pulled, the Model list has nothing to pick.
+
+Then Settings → **Decision model**:
 
 1. Pick **Local hosted** (a System One decision model served by Ollama) or **Online / cloud** (a System
    One endpoint).
@@ -63,10 +73,13 @@ Details: [Agents (harnesses)](harnesses.md#agent-permissions).
   <img alt="Start with a helper: team-lead-agent leads a new team; research-agent and pr-review-agent are ticked from the suggested list" src="../assets/screenshots/screen-start-light.webp">
 </picture>
 
-- **Start with a helper.** Starts a new team led by team-lead-agent. Tick the helpers you want
+- **Start with a helper.** Starts a new team led by team-lead-agent. Tick the installed helpers you want
   (seven common ones are suggested; search reaches the rest), choose the work folder they will use,
   select an installed agent in the agent picker, and **Start team**. The lead alone needs no folder. team-lead-agent and the other
   helpers come from the Helper hub (the *Helpers* page).
+  On a fresh install no helper is installed yet. In 0.12.2, install team-lead-agent first: **Helpers**,
+  find team-lead-agent under *Available*, **Install**. From 0.12.3, *Start team* installs it for you.
+  Install other helpers the same way.
 - **Start in a folder** (⌘N, also *New session* in the sidebar). One agent in a folder, a new worktree
   of a repository, or a fresh clone.
 
@@ -79,5 +92,11 @@ When it needs you (a question, a permission prompt, or a check-in at the end of 
 under the bell as **Waiting on you**, and as a notification. Answer the question there, or pair the
 Muse app and answer it from your phone: see [Phone access → Try it](phone.md#try-it). Permission prompts
 are answered in the agent's terminal.
+
+Each agent uses its own default model; PenguPool passes one only when you set it. To start a session
+on another model (a cheaper one for a quick check, say), start it from the
+[command line](cli.md) with `--model`, for example `pengupool new --model haiku` for Claude Code, or
+switch models inside the agent (Claude Code's `/model`). The New session and Start team dialogs have
+no model field.
 
 Next: the [Guide](guide.md).
