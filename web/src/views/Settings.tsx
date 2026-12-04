@@ -112,6 +112,15 @@ const TYPES = [
   { id: "jev", label: "Online / cloud" },
 ];
 
+/**
+ * The model the picker shows. An unsaved default the provider doesn't offer (a fresh install's tev1:0.8b
+ * before it is pulled) is not pre-selected: the picker starts at "Pick a model". A saved model stays
+ * shown even when it is not offered, so the owner sees what is in use.
+ */
+export function shownModel(value: string, offered: string[] | null, saved: boolean): string {
+  return saved || offered === null || offered.includes(value) ? value : "";
+}
+
 /** The provider's models, listed by the provider itself (with the typed or saved key). With a capability,
  * only the Ollama models that declare it (Ollama's own /api/show), and only those can be picked. */
 function ProviderModel({
@@ -125,6 +134,7 @@ function ProviderModel({
   noun = "models",
   hint,
   quietError,
+  saved = true,
 }: {
   type: string;
   typedKey: string;
@@ -137,6 +147,8 @@ function ProviderModel({
   hint?: string;
   /** Shown in place of a listing error, when this provider is neither the saved one nor just checked. */
   quietError?: string;
+  /** Whether value is the provider's saved model; an unsaved one is shown only when offered. */
+  saved?: boolean;
 }): ReactElement {
   const app = useApp();
   const [models, setModels] = useState<string[] | null>(null);
@@ -159,6 +171,10 @@ function ProviderModel({
   }, [type, typedKey, hasKey, n, address, capability]);
   const list = models ?? [];
   const strict = capability !== undefined;
+  const shown = strict ? shownModel(value, models, saved) : value;
+  useEffect(() => {
+    if (shown !== value) onChange(shown); // the draft follows what the picker shows, so Save never sends a hidden model
+  }, [shown, value]);
   return (
     <Label
       hint={
@@ -182,11 +198,11 @@ function ProviderModel({
         </button>
       </span>
       {list.length > 0 || strict ? (
-        <Select value={value} onChange={(e) => onChange(e.target.value)} className="font-mono" disabled={list.length === 0}>
+        <Select value={shown} onChange={(e) => onChange(e.target.value)} className="font-mono" disabled={list.length === 0}>
           <option value="">{list.length === 0 ? "None to pick" : "Pick a model"}</option>
-          {value !== "" && !list.includes(value) ? (
-            <option value={value}>
-              {value}
+          {shown !== "" && !list.includes(shown) ? (
+            <option value={shown}>
+              {shown}
               {strict && models !== null ? " (not offered)" : ""}
             </option>
           ) : null}
@@ -368,11 +384,12 @@ function Providers(): ReactElement {
             hasKey
             address={draft.address}
             value={draft.model ?? ""}
+            saved={saved !== undefined && saved.model === draft.model}
             onChange={(m) => set("model", m)}
             capability="decision"
             noun="decision models"
             quietError={data.active === "ollama" || check !== null ? undefined : "Ollama isn't reachable at this address."}
-            hint="Ollama lists no model that declares the decision capability. Pull a System One decision model, then reload."
+            hint={`Ollama lists no model that declares the decision capability. Pull one (ollama pull ${data.defaults.ollama?.model ?? "tev1:0.8b"}, about 1.5 GB), then reload.`}
           />
         ) : (
           <Label hint="Any model string.">

@@ -1,6 +1,7 @@
 package pool
 
 import (
+	"context"
 	"errors"
 	"os"
 	"path/filepath"
@@ -110,7 +111,10 @@ func TestTeamStartRefusals(t *testing.T) {
 		t.Fatalf("%d teams left after refusals", teams())
 	}
 	_ = st.Update(func(s *store.State) error { s.Domain.Skills = s.Domain.Skills[1:]; return nil })
-	if _, err := call(t, p, true, "team.start", map[string]any{"skill_ids": []string{}}); err == nil || !strings.Contains(err.Error(), "team-lead-agent isn't installed") {
+	// With no lead, team.start installs it from the Helper hub; a hub it can't install from (here a
+	// catalog URL PenguPool refuses to clone, so never the network) refuses with the reason, and nothing starts.
+	_ = st.UpdateConfig(func(c *store.Config) error { c.CatalogRepo = filepath.Join(t.TempDir(), "no-hub.git"); return nil })
+	if _, err := call(t, p, true, "team.start", map[string]any{"skill_ids": []string{}}); err == nil || !strings.Contains(err.Error(), "could not be installed from the Helper hub") || teams() != 0 {
 		t.Fatalf("no lead: %v", err)
 	}
 }
@@ -141,5 +145,48 @@ func TestTeamStartFailures(t *testing.T) {
 	d := st.State().Domain
 	if team := findTeam(&d, r.(map[string]any)["team_id"].(string)); team == nil || len(team.Members) != 2 {
 		t.Fatalf("team %+v", team)
+	}
+}
+
+// A fresh install has no helpers: Start with a helper installs team-lead-agent from the Helper hub
+// and starts the team with it. A hub entry that can't lead (no team-hub skill) is refused, and no
+// team is left behind.
+func TestTeamStartInstallsTheLead(t *testing.T) {
+	for _, c := range []struct {
+		name, caps string
+		ok         bool
+	}{{"lead from the hub", `["team-hub"]`, true}, {"entry that can't lead", `["other"]`, false}} {
+		t.Run(c.name, func(t *testing.T) {
+			agentOnPath(t)
+			cat := newTestCatalog(t)
+			cat.caps = map[string]string{"agents/team-lead-agent": c.caps}
+			cat.publish(map[string]string{"agents/team-lead-agent": ""})
+			p := cat.p
+			p.testSpawn = func(r spawnReq) (store.Session, error) {
+				s := store.Session{ID: r.ID, Name: r.Name, Harness: r.Harness, Cwd: r.Cwd, State: "running", RunLog: filepath.Join(t.TempDir(), "run.log")}
+				if r.Decorate != nil {
+					r.Decorate(&s)
+				}
+				return s, p.st.Update(func(x *store.State) error { x.Sessions = append(x.Sessions, s); return nil })
+			}
+			// A request refused for another reason installs nothing.
+			if _, err := p.teamStart(context.Background(), teamStartIn{SkillIDs: []string{"nope"}}); err == nil || !strings.Contains(err.Error(), "no helper") || skillNamed(p, "team-lead-agent").ID != "" {
+				t.Fatalf("refused start: %v; lead installed: %v", err, skillNamed(p, "team-lead-agent").ID != "")
+			}
+			_, err := p.teamStart(context.Background(), teamStartIn{})
+			d := p.st.State().Domain
+			if !c.ok {
+				if err == nil || !strings.Contains(err.Error(), "can't lead") || len(d.Teams) != 0 {
+					t.Fatalf("err = %v, teams = %+v", err, d.Teams)
+				}
+				return
+			}
+			if err != nil {
+				t.Fatal(err)
+			}
+			if len(d.Teams) != 1 || skillNamed(p, "team-lead-agent").ID == "" {
+				t.Fatalf("teams = %+v, skills = %+v", d.Teams, d.Skills)
+			}
+		})
 	}
 }
