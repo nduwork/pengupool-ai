@@ -40,6 +40,7 @@ type fakeDaemon struct {
 
 	attach      chan *protocol.Message
 	afterAttach func(d *fakeDaemon)
+	noAttached  bool // never answer session.attach: the client waits for its outcome
 
 	lastAck atomic.Uint64
 	resizes atomic.Int64
@@ -127,8 +128,10 @@ func (d *fakeDaemon) serve() {
 				d.send(&protocol.Message{ID: m.ID, Type: protocol.TypeSessionList,
 					Sessions: []protocol.SessionView{{ID: testSessionID, Name: "smoke", State: "running", Cols: 80, Rows: 24}}})
 			case protocol.TypeSessionAttach:
-				d.send(&protocol.Message{ID: m.ID, Type: protocol.TypeSessionAttached, SessionID: testSessionID,
-					Channel: m.Channel, Generation: 1, Cols: 80, Rows: 24, Mode: protocol.ModeReplay})
+				if !d.noAttached {
+					d.send(&protocol.Message{ID: m.ID, Type: protocol.TypeSessionAttached, SessionID: testSessionID,
+						Channel: m.Channel, Generation: 1, Cols: 80, Rows: 24, Mode: protocol.ModeReplay})
+				}
 				d.attach <- m
 				if d.afterAttach != nil {
 					go d.afterAttach(d)
@@ -488,6 +491,27 @@ func TestAttachTrapsSignalsAndRestoresTerminal(t *testing.T) {
 			assertCooked(t, h)
 		})
 	}
+}
+
+// A signal while attach still waits for the attach outcome (the race behind this test's flake: the
+// daemon has the request, the client hasn't read the reply) stops it as cleanly as one after.
+func TestAttachSignalBeforeTheAttachOutcome(t *testing.T) {
+	dir := shortTempDir(t)
+	d := newFakeDaemon(t, dir)
+	d.noAttached = true
+	h := startAttach(t, d, dir, "smoke")
+	select {
+	case <-d.attach:
+	case <-time.After(5 * time.Second):
+		t.Fatal("the client never sent session.attach")
+	}
+	if err := syscall.Kill(os.Getpid(), syscall.SIGTERM); err != nil {
+		t.Fatal(err)
+	}
+	if err := h.detached(10 * time.Second); err != nil {
+		t.Fatalf("attach returned %v for a signal before the outcome, want nil", err)
+	}
+	assertCooked(t, h)
 }
 
 // assertCooked shows the local terminal is back in cooked mode: a cooked tty echoes input, a tty

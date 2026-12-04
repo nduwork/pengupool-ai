@@ -48,7 +48,7 @@ func TestDaemonWritesItsVersion(t *testing.T) {
 	}
 	home := filepath.Join(dir, "home")
 	cmd := exec.Command(bin, "daemon", "--http", "127.0.0.1:0")
-	cmd.Env = append(os.Environ(), "PENGUPOOL_HOME="+home, "PENGUPOOL_SESSION_ID=")
+	cmd.Env = append(os.Environ(), "PENGUPOOL_HOME="+home, "PENGUPOOL_SESSION_ID=", "PENGUPOOL_APP=test") // PENGUPOOL_APP: never the owner's login shell
 	if err := cmd.Start(); err != nil {
 		t.Fatal(err)
 	}
@@ -85,7 +85,7 @@ func TestHostOffersLostSessionsForRestore(t *testing.T) {
 	if out, err := exec.Command("go", "build", "-o", bin, ".").CombinedOutput(); err != nil {
 		t.Fatalf("go build: %v\n%s", err, out)
 	}
-	env := append(os.Environ(), "PENGUPOOL_HOME="+filepath.Join(dir, "h"), "PENGUPOOL_SESSION_ID=")
+	env := append(os.Environ(), "PENGUPOOL_HOME="+filepath.Join(dir, "h"), "PENGUPOOL_SESSION_ID=", "PENGUPOOL_APP=test")
 	store := filepath.Join(dir, "h", "v2")
 	host := func() *exec.Cmd {
 		_ = os.Remove(filepath.Join(store, "run", "hub.sock"))
@@ -187,5 +187,43 @@ func TestLocalNetworkRemoved(t *testing.T) {
 		if err := cmdDaemon([]string{"--store", t.TempDir(), "--http", addr}); err == nil || !strings.Contains(err.Error(), "no listener on the local network") {
 			t.Errorf("--http %s: %v, want refused", addr, err)
 		}
+	}
+}
+
+// A host started from a terminal takes the login shell's PATH, as the app's host does (Ribo #61): a shell whose profile adds a
+// folder gives that folder; a shell that fails or prints nothing leaves PATH as it was ("").
+func TestLoginShellPath(t *testing.T) {
+	dir := t.TempDir()
+	shell := filepath.Join(dir, "sh")
+	// Stands in for zsh -l -i -c CMD: a profile's greeting and PATH, the command, then a .zlogout's goodbye.
+	os.WriteFile(shell, []byte("#!/bin/sh\necho 'welcome'\nPATH=/opt/agents/bin:/usr/bin\neval \"$4\"\necho goodbye\n"), 0o755)
+	if got := loginShellPath(shell); got != "/opt/agents/bin:/usr/bin" {
+		t.Fatalf("login PATH %q", got)
+	}
+	bad := filepath.Join(dir, "bad")
+	os.WriteFile(bad, []byte("#!/bin/sh\nexit 1\n"), 0o755)
+	if got := loginShellPath(bad); got != "" {
+		t.Fatalf("a failing shell gave %q", got)
+	}
+	// A startup file leaves a child holding the output pipe: the PATH still comes, without waiting for it.
+	held := filepath.Join(dir, "held")
+	os.WriteFile(held, []byte("#!/bin/sh\nsleep 30 &\nPATH=/held/bin\neval \"$4\"\n"), 0o755)
+	start := time.Now()
+	if got := loginShellPath(held); got != "/held/bin" || time.Since(start) > 10*time.Second {
+		t.Fatalf("a held pipe gave %q after %v", got, time.Since(start))
+	}
+	// A shell that never answers gives up at the timeout, leaving PATH as it was.
+	defer func(d time.Duration) { loginShellTimeout = d }(loginShellTimeout)
+	loginShellTimeout = time.Second
+	stuck := filepath.Join(dir, "stuck")
+	os.WriteFile(stuck, []byte("#!/bin/sh\nsleep 30 &\nwait\n"), 0o755)
+	start = time.Now()
+	if got := loginShellPath(stuck); got != "" || time.Since(start) > 10*time.Second {
+		t.Fatalf("a stuck shell gave %q after %v", got, time.Since(start))
+	}
+	quiet := filepath.Join(dir, "quiet")
+	os.WriteFile(quiet, []byte("#!/bin/sh\necho hello\n"), 0o755)
+	if got := loginShellPath(quiet); got != "" {
+		t.Fatalf("a shell without the marker gave %q", got)
 	}
 }

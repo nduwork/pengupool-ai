@@ -120,6 +120,19 @@ func TestTeamStartRefusals(t *testing.T) {
 	if _, err := call(t, p, true, "team.start", map[string]any{"skill_ids": []string{}}); err == nil || !strings.Contains(err.Error(), "could not be installed from the Helper hub") || teams() != 0 {
 		t.Fatalf("no lead: %v", err)
 	}
+	// The local refusals still come first: an unreachable hub hides none of them.
+	for _, c := range []struct {
+		in   map[string]any
+		want string
+	}{
+		{map[string]any{"skill_ids": []string{"nope"}}, "no helper"},
+		{map[string]any{"skill_ids": []string{"sk-res"}}, "choose a folder"},
+		{map[string]any{"skill_ids": []string{}, "harness": "codex"}, "codex"},
+	} {
+		if _, err := call(t, p, true, "team.start", c.in); err == nil || !strings.Contains(err.Error(), c.want) || strings.Contains(err.Error(), "Helper hub") {
+			t.Errorf("no lead, unreachable hub, %v: %v", c.in, err)
+		}
+	}
 }
 
 // A lead that does not start leaves no team behind; a helper that does not start is reported, and

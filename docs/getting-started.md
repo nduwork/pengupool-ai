@@ -35,7 +35,7 @@ Workspace is empty.
 ## Set the decision model
 
 For **Local hosted**, install [Ollama](https://ollama.com) and pull PenguPool's default System One model,
-about 1.5 GB. Its model record requires Ollama 0.40 or later:
+about 1.5 GB. Its model record requires Ollama 0.40.4 or later:
 
 ```bash
 ollama pull tev1:0.8b

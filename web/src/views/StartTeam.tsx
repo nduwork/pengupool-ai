@@ -35,7 +35,6 @@ interface StartResult {
   members: { skill_id: string; name: string; ok: boolean; session_id?: string; error?: string }[];
 }
 
-/** Start with a helper: a new team led by team-lead-agent, with the helpers the owner ticks as members. */
 /** The dialog's line for a start that installs the lead and failed: a wait that ran out says nothing
  * about the host, which may still be installing and start the team after all. */
 export function leadStartError(e: Error): string {
@@ -43,6 +42,7 @@ export function leadStartError(e: Error): string {
   return `Still installing ${LEAD} after 10 minutes. The team may still start: look on the map before you start again.`;
 }
 
+/** Start with a helper: a new team led by team-lead-agent, with the helpers the owner ticks as members. */
 export function StartTeamSheet({ onClose, onStarted }: { onClose: () => void; onStarted?: () => void }): ReactElement {
   const app = useApp();
   const lead = app.domain.skills.find((s) => s.name === LEAD);

@@ -147,6 +147,9 @@ type testConn struct {
 	// cannot be recognised by value).
 	next        uint64
 	deadlineHit bool
+	// pending holds bytes of a frame not yet complete when a read deadline fired: a deadline can land
+	// mid-frame, and dropping those bytes would leave the next read in the middle of a frame.
+	pending []byte
 }
 
 func dialWorker(t *testing.T, sock string) *testConn {
@@ -186,9 +189,27 @@ func (tc *testConn) read(timeout time.Duration) (protocol.Frame, error) {
 	if err := tc.conn.SetReadDeadline(deadline); err != nil {
 		tc.t.Fatalf("set read deadline: %v", err)
 	}
-	f, err := protocol.ReadFrame(tc.conn)
-	tc.deadlineHit = err != nil && !errors.Is(err, io.EOF) && !time.Now().Before(deadline)
-	return f, err
+	tc.deadlineHit = false
+	chunk := make([]byte, 64<<10)
+	for {
+		if len(tc.pending) >= protocol.HeaderSize {
+			h, err := protocol.ParseHeader(tc.pending[:protocol.HeaderSize])
+			if err != nil {
+				return protocol.Frame{}, err
+			}
+			if n := protocol.HeaderSize + int(h.Length); len(tc.pending) >= n {
+				f, err := protocol.ReadFrame(bytes.NewReader(tc.pending[:n]))
+				tc.pending = append([]byte(nil), tc.pending[n:]...)
+				return f, err
+			}
+		}
+		k, err := tc.conn.Read(chunk)
+		tc.pending = append(tc.pending, chunk[:k]...)
+		if err != nil {
+			tc.deadlineHit = errors.Is(err, os.ErrDeadlineExceeded)
+			return protocol.Frame{}, err
+		}
+	}
 }
 
 // collect reads frames until done says stop, and returns everything it read including that frame.
@@ -688,8 +709,15 @@ func TestWorkerResizeOwnership(t *testing.T) {
 	}
 	fresh.close()
 
-	// A resize refreshes the handshake so a daemon can pick up the new size.
-	hs, err := ReadHandshake(HandshakePath(tw.dir, testSessionID))
+	// A resize refreshes the handshake so a daemon can pick up the new size. The worker writes it after
+	// the resize is answered and tells no client when: it is read until it shows the size, or 5s pass.
+	var hs Handshake
+	var err error
+	for end := time.Now().Add(5 * time.Second); ; time.Sleep(10 * time.Millisecond) {
+		if hs, err = ReadHandshake(HandshakePath(tw.dir, testSessionID)); err == nil && hs.Cols == 100 && hs.Rows == 30 || time.Now().After(end) {
+			break
+		}
+	}
 	if err != nil {
 		t.Fatalf("read refreshed handshake: %v", err)
 	}
@@ -1717,6 +1745,34 @@ func TestReadLimitStopsAtReplayEnd(t *testing.T) {
 	} {
 		if got := readLimit(c.sent, c.end); got != c.want {
 			t.Errorf("readLimit(%d, %d) = %d, want %d", c.sent, c.end, got, c.want)
+		}
+	}
+}
+
+// A read deadline that lands inside a frame keeps the bytes already read: the next read returns that
+// frame whole, then the one after it, each once and in order.
+func TestTestConnKeepsAFrameCutByADeadline(t *testing.T) {
+	a, b := net.Pipe()
+	defer a.Close()
+	defer b.Close()
+	tc := &testConn{t: t, conn: a}
+	var wire bytes.Buffer
+	for _, p := range []string{"first", "second"} {
+		if err := protocol.WriteFrame(&wire, protocol.Frame{Header: protocol.Header{Type: protocol.FrameOutput, Channel: 1, Length: uint32(len(p))}, Payload: []byte(p)}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	all := wire.Bytes()
+	cut := protocol.HeaderSize + 2 // inside the first frame's payload
+	go func() { _, _ = b.Write(all[:cut]) }()
+	if _, err := tc.read(100 * time.Millisecond); err == nil || !tc.deadlineHit {
+		t.Fatalf("a half frame was returned, or the deadline was not seen: %v", err)
+	}
+	go func() { _, _ = b.Write(all[cut:]) }()
+	for _, want := range []string{"first", "second"} {
+		f, err := tc.read(time.Second)
+		if err != nil || string(f.Payload) != want {
+			t.Fatalf("read %q, %v; want %q", f.Payload, err, want)
 		}
 	}
 }

@@ -323,8 +323,6 @@ func TestAFailedTranscriptCopyIsRetried(t *testing.T) {
 	c := newTestCatalog(t)
 	c.publish(map[string]string{"agents/x": ""})
 	clone, sk := oldClone(t, c, "x")
-	os.MkdirAll(filepath.Join(clone, "tmp-backup"), 0o755)
-	os.WriteFile(filepath.Join(clone, "tmp-backup", "notes.md"), []byte("the helper's\n"), 0o644)
 	home, _ := os.UserHomeDir() // a throwaway home (TestMain)
 	transcript := filepath.Join(harness.ClaudeProjectDir(home, clone), "conv-2.jsonl")
 	os.MkdirAll(filepath.Dir(transcript), 0o700)
@@ -336,9 +334,16 @@ func TestAFailedTranscriptCopyIsRetried(t *testing.T) {
 	blocker := harness.ClaudeProjectDir(home, c.p.helperCwd("retry0000001"))
 	os.MkdirAll(filepath.Dir(blocker), 0o700)
 	os.WriteFile(blocker, nil, 0o600) // a file where the project folder goes: the copy fails
+	os.MkdirAll(filepath.Join(clone, "tmp-backup"), 0o700)
+	os.WriteFile(filepath.Join(clone, "tmp-backup", "notes.md"), []byte("mine\n"), 0o600) // what the helper wrote
+	os.WriteFile(filepath.Join(sk.Path, "draft.md"), []byte("draft\n"), 0o600)            // in its own folder
 	c.sync("x")
 	if s, _ := c.p.session("retry0000001"); s.Cwd != clone {
 		t.Fatalf("moved without its conversation: %s", s.Cwd)
+	}
+	// m2: the files stay with the session that can't move, where a resume finds them.
+	if _, err := os.Stat(filepath.Join(clone, "tmp-backup", "notes.md")); err != nil {
+		t.Fatalf("the helper's files left the session that could not move: %v", err)
 	}
 	if _, err := os.Stat(clone); err != nil { // its folder, for a resume until the move succeeds
 		t.Fatalf("the old clone went while a session still works from it: %v", err)
@@ -346,9 +351,13 @@ func TestAFailedTranscriptCopyIsRetried(t *testing.T) {
 	if n := c.p.hubNotes.Load(); n == nil || !slices.Contains(*n, "PenguPool did not move x to its own folder: it can't copy its conversation file. It tries again at the next Refresh.") {
 		t.Fatalf("notices %v", n)
 	}
-	if _, err := os.Stat(filepath.Join(clone, "tmp-backup", "notes.md")); err != nil { // m2: its files wait with it
-		t.Fatalf("the files moved without their session: %v", err)
+	// m1: a Refresh while that session runs keeps saying why it is still there.
+	_ = c.p.st.Update(func(s *store.State) error { s.Sessions[len(s.Sessions)-1].State = "running"; return nil })
+	c.sync("x")
+	if n := c.p.hubNotes.Load(); n == nil || !slices.Contains(*n, "PenguPool did not move x to its own folder: it is still running. It tries again at the next Refresh.") {
+		t.Fatalf("a running unmoved session lost its note: %v", n)
 	}
+	_ = c.p.st.Update(func(s *store.State) error { s.Sessions[len(s.Sessions)-1].State = "exited"; return nil })
 	os.Remove(blocker)
 	c.sync("x")
 	if s, _ := c.p.session("retry0000001"); s.Cwd != c.p.helperCwd("retry0000001") {
@@ -357,59 +366,93 @@ func TestAFailedTranscriptCopyIsRetried(t *testing.T) {
 	if _, err := os.Stat(filepath.Join(blocker, "conv-2.jsonl")); err != nil {
 		t.Fatalf("the conversation was not copied on the retry: %v", err)
 	}
-	if _, err := os.Stat(filepath.Join(c.p.helperCwd("retry0000001"), "tmp-backup", "notes.md")); err != nil {
-		t.Fatalf("the files did not follow their session on the retry: %v", err)
+	if b, err := os.ReadFile(filepath.Join(c.p.helperCwd("retry0000001"), "tmp-backup", "notes.md")); err != nil || string(b) != "mine\n" {
+		t.Fatalf("the helper's files did not follow the moved session: %q %v", b, err)
+	}
+	if _, err := os.Stat(filepath.Join(c.p.helperCwd("retry0000001"), "draft.md")); err != nil { // its folder stripped, as migrateClone does
+		t.Fatalf("a file of the helper's own folder did not land at the top of the session's folder: %v", err)
 	}
 	if _, err := os.Stat(clone); !os.IsNotExist(err) {
 		t.Fatalf("the emptied old clone stayed after the move: %v", err)
 	}
 }
 
-// m1: a session that could not move and is running at the next Refresh keeps its Helper hub line, and
-// moves, with its files, at the first Refresh after it stops.
-func TestARunningUnmovedSessionKeepsItsNote(t *testing.T) {
+// Review of Ribo #64: two sessions in an old clone that both could not move. The older one moving first
+// leaves the helper's files with the latest, which still works there; they follow the latest when it moves.
+func TestRetriedFilesFollowTheLatestSession(t *testing.T) {
 	c := newTestCatalog(t)
 	c.publish(map[string]string{"agents/x": ""})
 	clone, sk := oldClone(t, c, "x")
-	os.MkdirAll(filepath.Join(clone, "tmp-backup"), 0o755)
-	os.WriteFile(filepath.Join(clone, "tmp-backup", "notes.md"), []byte("the helper's\n"), 0o644)
 	home, _ := os.UserHomeDir() // a throwaway home (TestMain)
-	transcript := filepath.Join(harness.ClaudeProjectDir(home, clone), "conv-3.jsonl")
-	os.MkdirAll(filepath.Dir(transcript), 0o700)
-	os.WriteFile(transcript, []byte("{}\n"), 0o600)
+	block := map[string]string{}
+	for i, id := range []string{"older0000001", "latest000001"} {
+		conv := "conv-" + id
+		tr := filepath.Join(harness.ClaudeProjectDir(home, clone), conv+".jsonl")
+		os.MkdirAll(filepath.Dir(tr), 0o700)
+		os.WriteFile(tr, []byte("{}\n"), 0o600)
+		_ = c.p.st.Update(func(s *store.State) error {
+			s.Sessions = append(s.Sessions, store.Session{ID: id, Name: id, Harness: "claude", State: "exited", SkillID: sk.ID, Cwd: clone, ConvID: conv, StartedAt: time.Now().Add(time.Duration(i) * time.Minute)})
+			return nil
+		})
+		block[id] = harness.ClaudeProjectDir(home, c.p.helperCwd(id))
+		os.MkdirAll(filepath.Dir(block[id]), 0o700)
+		os.WriteFile(block[id], nil, 0o600) // the copy fails for both
+	}
+	file := filepath.Join(clone, "tmp-backup", "notes.md")
+	os.MkdirAll(filepath.Dir(file), 0o700)
+	os.WriteFile(file, []byte("mine\n"), 0o600)
+	c.sync("x")
+	if _, err := os.Stat(file); err != nil {
+		t.Fatalf("the files left while no session could move: %v", err)
+	}
+	// The older one can move now; the latest runs in the old clone.
+	os.Remove(block["older0000001"])
 	_ = c.p.st.Update(func(s *store.State) error {
-		s.Sessions = append(s.Sessions, store.Session{ID: "runs00000001", Name: "x", Harness: "claude", State: "exited", SkillID: sk.ID, Cwd: clone, ConvID: "conv-3", StartedAt: time.Now()})
+		for i := range s.Sessions {
+			if s.Sessions[i].ID == "latest000001" {
+				s.Sessions[i].State = "running"
+			}
+		}
 		return nil
 	})
-	blocker := harness.ClaudeProjectDir(home, c.p.helperCwd("runs00000001"))
-	os.MkdirAll(filepath.Dir(blocker), 0o700)
-	os.WriteFile(blocker, nil, 0o600)
-	c.sync("x") // the helper moves, its session can't
-	os.Remove(blocker)
-	setState := func(state string) {
-		_ = c.p.st.Update(func(s *store.State) error { s.Sessions[sessionIndex(s, "runs00000001")].State = state; return nil })
-	}
-	setState("running")
 	c.sync("x")
-	if n := c.p.hubNotes.Load(); n == nil || !slices.Contains(*n, "PenguPool did not move x to its own folder: it is running. It tries again at the next Refresh.") {
-		t.Fatalf("the note went while the session runs: %v", n)
+	if s, _ := c.p.session("older0000001"); s.Cwd != c.p.helperCwd("older0000001") {
+		t.Fatalf("the older session did not move: %s", s.Cwd)
 	}
-	if s, _ := c.p.session("runs00000001"); s.Cwd != clone {
-		t.Fatalf("a running session moved: %s", s.Cwd)
+	if _, err := os.Stat(file); err != nil {
+		t.Fatalf("the files left the running latest session for the older one: %v", err)
 	}
-	if _, err := os.Stat(filepath.Join(clone, "tmp-backup", "notes.md")); err != nil {
-		t.Fatalf("the files moved while their session runs from there: %v", err)
-	}
-	setState("exited")
+	// The latest stops and can move: the files go with it.
+	os.Remove(block["latest000001"])
+	_ = c.p.st.Update(func(s *store.State) error {
+		for i := range s.Sessions {
+			if s.Sessions[i].ID == "latest000001" {
+				s.Sessions[i].State = "exited"
+			}
+		}
+		return nil
+	})
 	c.sync("x")
-	if s, _ := c.p.session("runs00000001"); s.Cwd != c.p.helperCwd("runs00000001") {
-		t.Fatalf("not moved once stopped: %s", s.Cwd)
+	if b, err := os.ReadFile(filepath.Join(c.p.helperCwd("latest000001"), "tmp-backup", "notes.md")); err != nil || string(b) != "mine\n" {
+		t.Fatalf("the files did not follow the latest session: %q %v", b, err)
 	}
-	if _, err := os.Stat(filepath.Join(c.p.helperCwd("runs00000001"), "tmp-backup", "notes.md")); err != nil {
-		t.Fatalf("the files did not follow: %v", err)
+}
+
+// #172 review: a session that is not a helper's (a plain one, from a local folder) working in an old clone
+// keeps it: the migration moves the helper and removes nothing that session needs.
+func TestMigrationKeepsAnOldCloneAPlainSessionUses(t *testing.T) {
+	c := newTestCatalog(t)
+	c.publish(map[string]string{"agents/x": ""})
+	clone, _ := oldClone(t, c, "x")
+	_ = c.p.st.Update(func(s *store.State) error {
+		s.Sessions = append(s.Sessions, store.Session{ID: "plain0000001", Name: "plain", Harness: "claude", State: "exited", Cwd: clone, StartedAt: time.Now()})
+		return nil
+	})
+	if x := c.sync("x"); !c.p.inRepoClones(x.Path) {
+		t.Fatalf("the helper did not move: %+v", x)
 	}
-	if _, err := os.Stat(clone); !os.IsNotExist(err) {
-		t.Fatalf("the emptied old clone stayed: %v", err)
+	if _, err := os.Stat(clone); err != nil {
+		t.Fatalf("the old clone went under a plain session: %v", err)
 	}
 }
 

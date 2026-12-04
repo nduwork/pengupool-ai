@@ -47,8 +47,13 @@ func (p *Pool) teamStart(ctx context.Context, in teamStartIn) (any, error) {
 	lead := findLead(&d)
 	if lead == nil {
 		// A fresh install has no helpers yet: the lead comes from the Helper hub, as Helpers' Install
-		// would. Every other refusal comes first, against the hub's entry for it (its capabilities,
-		// agent and requires), so a request that would be refused installs nothing.
+		// would. Every other refusal comes first, so a request that would be refused installs nothing:
+		// the local checks against a stand-in lead before the hub is read, then against the hub's entry
+		// for it (its capabilities, agent and requires).
+		bare := protocol.Skill{Name: teamStartLead, Capabilities: []string{"team-hub"}}
+		if _, _, _, err := p.teamStartPlan(ctx, &d, &bare, in); err != nil {
+			return nil, err
+		}
 		stand, err := p.hubLead(ctx)
 		if err != nil {
 			return nil, fmt.Errorf("%s isn't installed and could not be installed from the Helper hub: %w", teamStartLead, err)

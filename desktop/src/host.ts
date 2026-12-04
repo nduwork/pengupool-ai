@@ -45,7 +45,7 @@ export async function userEnv(): Promise<NodeJS.ProcessEnv> {
   const shell = env.SHELL ?? "/bin/zsh";
   // A cold first launch (after an update, say) can be slow to run the shell's startup files.
   const out = await run(shell, ["-l", "-i", "-c", 'printf "__PATH__%s__END__" "$PATH"'], env, 20000);
-  const path = out?.match(/__PATH__(.*?)__END__/s)?.[1]; // a .zlogout may print after it
+  const path = out?.match(/.*__PATH__(.*?)__END__/s)?.[1]; // the last marker, as build-app.sh's sed takes; a .zlogout may print after it
   const found = path !== undefined && path !== "";
   if (found) env.PATH = path;
   // Never leak Electron's own variables into agents.

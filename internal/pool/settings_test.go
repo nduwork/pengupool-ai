@@ -205,7 +205,7 @@ func TestActivateNeedsAPassingCheck(t *testing.T) {
 	}
 }
 
-// A failed Ollama check names the Ollama the default model needs (0.40), not only System One's 0.35.
+// A failed Ollama check names the Ollama the default model needs (0.40.4), not only System One's 0.35.
 func TestOllamaCheckHintNamesTheDefaultModelsOllama(t *testing.T) {
 	srv := httptest.NewServer(http.NotFoundHandler())
 	srv.Close() // nothing answers
@@ -218,7 +218,7 @@ func TestOllamaCheckHintNamesTheDefaultModelsOllama(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if h, _ := r.(map[string]any)["hint"].(string); !strings.Contains(h, "tev1:0.8b needs 0.40 or later") {
+	if h, _ := r.(map[string]any)["hint"].(string); !strings.Contains(h, "the default model, tev1:0.8b, needs 0.40.4 or later") {
 		t.Fatalf("hint %q", h)
 	}
 }
