@@ -4,6 +4,8 @@ Every PenguPool AI release, newest first. Each entry describes that release as i
 
 ## 0.12.3
 
+- **Start with a helper works on a fresh install.** With no helpers installed yet, *Start team* installs team-lead-agent from the Helper hub and starts the team with it, instead of sending you to Helpers first.
+- **No decision model is pre-selected that isn't there.** On a fresh install, Settings → Decision model no longer pre-selects tev1:0.8b when Ollama doesn't have it (it showed "(not offered)"). The picker starts at *Pick a model*, and when Ollama lists no decision model it names the command to get the default: `ollama pull tev1:0.8b` (about 1.5 GB). A saved model is still shown even when Ollama no longer offers it.
 - **A helper dragged onto a team shows as a helper.** A helper started on its own (on empty canvas) and then dragged onto a card or a team's frame used to join without its skill, so its card showed no HELPER tag. It now joins as a helper, on every agent: Claude Code, Codex, Grok, OMP and Pi.
 
 ## 0.12.2

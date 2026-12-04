@@ -1654,6 +1654,7 @@ type testCatalog struct {
 	credits   string              // the entries' "credits" JSON, when set
 	unpinned  bool                // publish entries without a sha: they follow the latest commit
 	ref       string              // push to this branch and name it as the entries' "ref", when set
+	caps      map[string]string   // folder → its entry's "capabilities" JSON, when set
 }
 
 func newTestCatalog(t *testing.T) *testCatalog {
@@ -1712,6 +1713,9 @@ func (c *testCatalog) publish(helpers map[string]string) {
 		}
 		if c.credits != "" {
 			e += `,"credits":` + c.credits
+		}
+		if c.caps[folder] != "" {
+			e += `,"capabilities":` + c.caps[folder]
 		}
 		plugins = append(plugins, e+"}")
 	}
