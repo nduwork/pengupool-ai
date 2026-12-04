@@ -1,0 +1,82 @@
+# Install and update
+
+PenguPool is a Mac app for Apple Silicon. Each release on GitHub has one disk image,
+`PenguPool-AI-<version>-mac-arm64.dmg`. It is signed with a Developer ID and notarized by Apple.
+
+## What you need
+
+- A Mac with Apple Silicon (M1 or later). From 0.8.3 there is no Intel build.
+- At least one coding agent installed and signed in on its own: Claude Code, Grok, Codex, pi or OMP.
+  PenguPool runs the agents it finds on your login `PATH`; it never installs them or signs in to them.
+- A decision model for triage, set up after install: a System One model, local through
+  [Ollama](https://ollama.com) or online. See [Getting started](getting-started.md#set-the-decision-model).
+- For updates from inside the app: the [GitHub CLI](https://cli.github.com) (`gh`), signed in. See [Update](#update).
+
+## Install
+
+1. Download `PenguPool-AI-<version>-mac-arm64.dmg` from the
+   [latest release](https://github.com/nduwork/pengupool-ai/releases/latest).
+2. Open the disk image and drag **PenguPool AI.app** onto **Applications**.
+3. Open PenguPool AI from Applications. macOS asks once whether to open an app downloaded from the
+   internet. Because the app is notarized, there is no unidentified-developer warning.
+
+The app starts its host in the background. Your sessions, settings and record live in
+`~/.pengupool-ai/v2`. Set `PENGUPOOL_HOME` to keep them somewhere else. Next:
+[your first session](getting-started.md).
+
+### Download and check from the terminal (optional)
+
+With the GitHub CLI, download the latest release's disk image into the current folder:
+
+```bash
+gh release download -R nduwork/pengupool-ai -p 'PenguPool-AI-*-mac-arm64.dmg'
+```
+
+Compare its checksum with the one GitHub shows for the release. The two hex strings must match:
+
+```bash
+shasum -a 256 PenguPool-AI-*-mac-arm64.dmg
+gh release view -R nduwork/pengupool-ai --json assets -q '.assets[].digest'
+```
+
+Ask Gatekeeper about the image. It should say `accepted` and `source=Notarized Developer ID`, from team
+`M5RU2CW98S`:
+
+```bash
+spctl --assess --type open --context context:primary-signature -vv PenguPool-AI-*-mac-arm64.dmg
+```
+
+Then open the image and drag the app onto Applications, as in step 2 above.
+
+## Update
+
+When a newer release is out, the title bar shows an update pill. You can also check in
+Settings → General → **About PenguPool** → **Check for updates**.
+
+1. Click the pill (or **Update…**) to see the release notes, then click **Update and restart**.
+2. PenguPool downloads the new disk image and quits. It replaces the app only if the new one has a
+   valid Developer ID signature from the same team. Then it restarts the host and opens the new app.
+3. Your agent sessions keep running through the update, and the new host picks them up again.
+   `~/.pengupool-ai/v2` is kept.
+
+If the update fails, PenguPool puts the installed app back and reopens it, and keeps the download so you
+can try again. What happened is written to `~/.pengupool-ai/v2/logs/update.log`.
+
+The in-app update reaches GitHub through the GitHub CLI. Without it, PenguPool says *install the GitHub
+CLI (brew install gh), then sign in to GitHub in Settings to check for updates*. Install `gh`, then sign
+in under Settings → **GitHub**.
+
+To update by hand, install as above and let the new **PenguPool AI.app** replace the old one in
+Applications. Your data and sessions are kept either way.
+
+## Build from source
+
+What you need and the commands (`make install`, `make app`, `make uninstall`) are in
+[Contributing → Build from source](../CONTRIBUTING.md#build-from-source). A build from source has an
+ad-hoc signature, so the in-app update skips its team check.
+
+## Uninstall
+
+Stop your running sessions in the app, quit PenguPool, then move **PenguPool AI.app** from Applications
+to the Trash. Your data stays in `~/.pengupool-ai`. Delete that folder too if you want everything gone.
+From a source checkout, `make uninstall` does the same and keeps the data.

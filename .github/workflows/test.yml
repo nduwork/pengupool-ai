@@ -54,3 +54,19 @@ jobs:
       - run: npm ci
       - run: npx tsc --noEmit -p .
       - run: npx vitest run
+
+  docs:
+    # Builds the docs site from the repository's Markdown and fails on a broken internal link.
+    runs-on: [pengupool-test]
+    defaults:
+      run:
+        working-directory: docs/site
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: 22 # no cache: the Mac keeps its own npm cache
+      - run: npm ci
+      - run: npm run build

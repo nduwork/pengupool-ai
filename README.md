@@ -20,7 +20,7 @@ place and can be answered on the Mac or from the paired Muse app.
 
 **Run it.** macOS on Apple Silicon. Download `PenguPool-AI-<version>-mac-arm64.dmg` from the
 [latest release](https://github.com/nduwork/pengupool-ai/releases/latest), drag the app onto
-Applications and open it. Details are in [Install](#install); building from source is in
+Applications and open it. Details are in [Install and update](docs/install.md); building from source is in
 [CONTRIBUTING.md](CONTRIBUTING.md#build-from-source).
 
 **Architecture.**
@@ -71,17 +71,11 @@ hands a member and picks who does it; the sender can keep its own pick with a re
 
 ## Install
 
-1. Download `PenguPool-AI-<version>-mac-arm64.dmg` from the
-   [latest release](https://github.com/nduwork/pengupool-ai/releases/latest). It runs on macOS on
-   Apple Silicon.
-2. Open the disk image, drag **PenguPool AI.app** onto Applications, and open it. The app is notarized
-   by Apple, so macOS opens it after its usual confirmation for downloaded apps, with no
-   unidentified-developer warning.
-3. Install and sign in to at least one coding agent: Claude Code, Codex, pi or OMP. PenguPool uses
-   agents already installed on your Mac; this walkthrough uses Claude Code.
-
-The app starts its host in the background and keeps its data in `~/.pengupool-ai/v2`. To build from
-source instead, see [CONTRIBUTING.md](CONTRIBUTING.md).
+Download `PenguPool-AI-<version>-mac-arm64.dmg` from the
+[latest release](https://github.com/nduwork/pengupool-ai/releases/latest), open it and drag
+**PenguPool AI.app** onto Applications. The app is notarized by Apple. Then install and sign in to at
+least one coding agent (Claude Code, Grok, Codex, pi or OMP). Checking the download, updating and
+uninstalling: [Install and update](docs/install.md).
 
 ## Your first session
 
@@ -112,7 +106,8 @@ Step by step: [docs/getting-started.md](docs/getting-started.md).
 
 | I want to… | Read |
 | --- | --- |
-| Install, set up and start my first session | [Getting started](docs/getting-started.md) |
+| Install, check or update the app | [Install and update](docs/install.md) |
+| Set up and start my first session | [Getting started](docs/getting-started.md) |
 | Work with sessions, teams, the Compass and journals | [Guide](docs/guide.md) |
 | Know which agents work and what PenguPool sets up for them | [Agents (harnesses)](docs/harnesses.md) |
 | Answer from my phone with the Muse app | [Phone access](docs/phone.md) |

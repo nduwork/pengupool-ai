@@ -12,13 +12,9 @@
 
 ## Install or update
 
-1. Download `PenguPool-AI-<version>-mac-arm64.dmg` from the
-   [latest release](https://github.com/nduwork/pengupool-ai/releases/latest).
-2. Open it and drag **PenguPool AI.app** onto Applications, replacing an older copy.
-3. Open the app. It starts its host in the background. Your sessions, settings and record live in
-   `~/.pengupool-ai/v2` (set `PENGUPOOL_HOME` to move it) and are kept across updates.
-
-When a newer release is out, the app shows an update pill in its title bar.
+Install the app from the latest release, and update it from the title bar's update pill:
+[Install and update](install.md). Your sessions, settings and record live in `~/.pengupool-ai/v2`
+(set `PENGUPOOL_HOME` to move it) and are kept across updates.
 
 ## First launch: the Setup card and Welcome
 
