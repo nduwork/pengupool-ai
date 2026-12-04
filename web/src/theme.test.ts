@@ -25,8 +25,13 @@ describe("theme", () => {
   it.each([":root", ".dark"])("%s: warning text reads at AA on its own tint", (sel) => {
     const t = block(sel);
     const w = rgb(t.warning);
-    for (const s of ["background", "panel", "raised", "sidebar", "muted"]) {
+    for (const s of ["background", "panel", "raised", "sidebar", "muted", "hover", "selected"]) {
       expect(ratio(w, tint(w, rgb(t[s]), 0.1)), s).toBeGreaterThanOrEqual(4.5);
     }
+  });
+  // A count on a solid warning badge (the Approvals bell) is text-warning-foreground on bg-warning.
+  it.each([":root", ".dark"])("%s: warning-foreground reads at AA on solid warning", (sel) => {
+    const t = block(sel);
+    expect(ratio(rgb(t["warning-foreground"]), rgb(t.warning))).toBeGreaterThanOrEqual(4.5);
   });
 });
