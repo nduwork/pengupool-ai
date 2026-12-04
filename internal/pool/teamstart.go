@@ -35,15 +35,25 @@ type teamStartMember struct {
 // start, the team goes again and nothing is left behind; a helper that does not start is reported
 // and the team keeps its lead. Helpers join through team.formation, under the same rules as on the map.
 func (p *Pool) teamStart(ctx context.Context, in teamStartIn) (any, error) {
-	d := p.st.State().Domain
-	var lead *protocol.Skill
-	for i := range d.Skills {
-		if d.Skills[i].Name == teamStartLead && teamHubSkill(d.Skills[i]) {
-			lead = &d.Skills[i]
+	findLead := func(d *protocol.Domain) *protocol.Skill {
+		for i := range d.Skills {
+			if d.Skills[i].Name == teamStartLead && teamHubSkill(d.Skills[i]) {
+				return &d.Skills[i]
+			}
 		}
+		return nil
 	}
+	d := p.st.State().Domain
+	lead := findLead(&d)
 	if lead == nil {
-		return nil, notFound("%s isn't installed, so a team can't be led: install it from Helpers", teamStartLead)
+		// A fresh install has no helpers yet: the lead comes from the Helper hub, as Helpers' Install would.
+		if _, err := p.marketplaceInstall(ctx, marketIn{Name: teamStartLead}); err != nil {
+			return nil, fmt.Errorf("%s isn't installed and could not be installed from the Helper hub: %w", teamStartLead, err)
+		}
+		if d = p.st.State().Domain; findLead(&d) == nil {
+			return nil, notFound("%s from the Helper hub can't lead a team: it has no team-hub skill", teamStartLead)
+		}
+		lead = findLead(&d)
 	}
 	opts := p.agentOptions()
 	def := "" // with no agent picked, the first installed one in the app's order (Claude Code first)

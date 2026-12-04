@@ -69,7 +69,7 @@ export function StartTeamSheet({ onClose, onStarted }: { onClose: () => void; on
   const names = picked.map((id) => all.find((s) => s.id === id)?.name ?? id);
   const toggle = (id: string): void => setPicked(picked.includes(id) ? picked.filter((x) => x !== id) : [...picked, id]);
   const plural = new Intl.PluralRules("en").select(picked.length) === "one" ? "helper" : "helpers";
-  const canStart = lead !== undefined && found !== null && pick !== "" && !busy && (!needFolder || folder.trim() !== "");
+  const canStart = found !== null && pick !== "" && !busy && (!needFolder || folder.trim() !== "");
 
   const start = async (): Promise<void> => {
     if (!canStart) return;
@@ -132,28 +132,6 @@ export function StartTeamSheet({ onClose, onStarted }: { onClose: () => void; on
           ))}
           <p className="text-caption text-muted-foreground">The team runs with the members that started. Retry, or add one later from the map.</p>
         </div>
-      </Sheet>
-    );
-  }
-
-  if (lead === undefined) {
-    return (
-      <Sheet
-        title="Start with a helper"
-        onClose={onClose}
-        footer={
-          <Button
-            variant="default"
-            onClick={() => {
-              onClose();
-              app.setNav("skills");
-            }}
-          >
-            Open Helpers
-          </Button>
-        }
-      >
-        <p className="rounded-md bg-warning/10 p-3 text-caption text-warning">{LEAD} isn&apos;t installed, so a team can&apos;t be led. Install it from Helpers, then start again.</p>
       </Sheet>
     );
   }
@@ -234,6 +212,7 @@ export function StartTeamSheet({ onClose, onStarted }: { onClose: () => void; on
             </Button>
           ) : null}
         </div>
+        {lead === undefined ? <p className="text-caption text-muted-foreground">{LEAD} isn&apos;t installed yet: Start team installs it from the Helper hub first.</p> : null}
         {picked.length > 0 ? <p className="text-caption">Picked: {names.join(", ")}</p> : null}
         {needFolder ? (
           <Label
