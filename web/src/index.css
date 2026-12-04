@@ -24,6 +24,7 @@
   --color-ring: var(--ring);
   --color-success: var(--success);
   --color-warning: var(--warning);
+  --color-warning-foreground: var(--warning-foreground);
   --color-danger: var(--danger);
   --color-info: var(--info);
   --color-terminal: var(--terminal);
@@ -60,7 +61,8 @@
   --primary-foreground: #ffffff;
   --ring: #22b3a6;
   --success: #15803d;
-  --warning: #b45309;
+  --warning: #92400e; /* AA as text on its own 10% tint (bg-warning/10) on every light surface: 5.26:1 or more (on hover) */
+  --warning-foreground: #ffffff; /* text on solid bg-warning: 7.09:1 */
   --danger: #c0262d;
   --info: #2563eb;
   /* the Map's routes: a message to a child, a reply to its parent, any other message (line, beads, text) */
@@ -95,6 +97,7 @@
   --ring: #2ec4b6;
   --success: #4ade80;
   --warning: #fbbf24;
+  --warning-foreground: #000000; /* 12.58:1 */
   --danger: #f87171;
   --info: #60a5fa;
   --route-down: #3fb950;
