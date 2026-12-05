@@ -405,6 +405,11 @@ func TestRetriedFilesFollowTheLatestSession(t *testing.T) {
 	if _, err := os.Stat(file); err != nil {
 		t.Fatalf("the files left while no session could move: %v", err)
 	}
+	// As if the record could not be written: the latest session still there is the owner all the same (Ribo #64).
+	if _, err := os.Stat(filesOwnerPath(clone)); err != nil {
+		t.Fatalf("no record of the files' owner: %v", err)
+	}
+	os.Remove(filesOwnerPath(clone))
 	// The older one can move now; the latest runs in the old clone.
 	os.Remove(block["older0000001"])
 	_ = c.p.st.Update(func(s *store.State) error {
@@ -470,6 +475,173 @@ func TestASessionStartedDuringTheMigrationKeepsItsFolder(t *testing.T) {
 	}
 	if got, _ := c.p.session(s.ID); got.Cwd != clone {
 		t.Fatalf("its folder changed under it: %s", got.Cwd)
+	}
+}
+
+// pr-review-agent-4 (S1): the hub records a session running only once its worker checks in. While a
+// resume is starting in the old clone, the migration neither moves its folder nor removes the clone.
+func TestASessionStartingInTheOldCloneKeepsIt(t *testing.T) {
+	c := newTestCatalog(t)
+	c.publish(map[string]string{"agents/x": ""})
+	clone, sk := oldClone(t, c, "x")
+	s := store.Session{ID: "start0000001", Name: "x", Harness: "claude", State: "exited", SkillID: sk.ID, Cwd: clone, StartedAt: time.Now()}
+	_ = c.p.st.Update(func(st *store.State) error { st.Sessions = append(st.Sessions, s); return nil })
+	mark := &startMark{id: s.ID, cwd: clone}
+	c.p.starting.Store(mark, true) // spawn has begun; the record still says exited
+	if x := c.sync("x"); !c.p.inRepoClones(x.Path) {
+		t.Fatalf("the helper did not move: %+v", x)
+	}
+	if got, _ := c.p.session(s.ID); got.Cwd != clone {
+		t.Fatalf("a starting session's folder moved: %s", got.Cwd)
+	}
+	if _, err := os.Stat(clone); err != nil {
+		t.Fatalf("the old clone went under a starting session: %v", err)
+	}
+	c.p.starting.Delete(mark) // it failed to start: the next pass moves it
+	c.sync("x")
+	if got, _ := c.p.session(s.ID); got.Cwd != c.p.helperCwd(s.ID) {
+		t.Fatalf("the session did not move once it was no longer starting: %s", got.Cwd)
+	}
+
+	// A new session starting in an old clone no session record names yet keeps the clone too.
+	c2 := newTestCatalog(t)
+	c2.publish(map[string]string{"agents/y": ""})
+	clone2, _ := oldClone(t, c2, "y")
+	fresh := &startMark{id: "fresh0000001", cwd: clone2}
+	c2.p.starting.Store(fresh, true)
+	c2.sync("y")
+	if _, err := os.Stat(clone2); err != nil {
+		t.Fatalf("the old clone went while a session started in it: %v", err)
+	}
+	c2.p.starting.Delete(fresh)
+
+	// pr-review-agent-4 on #174: an older session starting there keeps the files the latest one would
+	// take; they follow the latest once it is no longer starting.
+	c3 := newTestCatalog(t)
+	c3.publish(map[string]string{"agents/z": ""})
+	clone3, sk3 := oldClone(t, c3, "z")
+	for i, id := range []string{"older0000001", "latest000001"} {
+		_ = c3.p.st.Update(func(st *store.State) error {
+			st.Sessions = append(st.Sessions, store.Session{ID: id, Name: id, Harness: "claude", State: "exited", SkillID: sk3.ID, Cwd: clone3, StartedAt: time.Now().Add(time.Duration(i) * time.Minute)})
+			return nil
+		})
+	}
+	file := filepath.Join(clone3, "tmp-backup", "notes.md")
+	os.MkdirAll(filepath.Dir(file), 0o700)
+	os.WriteFile(file, []byte("mine\n"), 0o600)
+	older := &startMark{id: "older0000001", cwd: clone3}
+	c3.p.starting.Store(older, true)
+	c3.sync("z")
+	if _, err := os.Stat(file); err != nil {
+		t.Fatalf("the files left a clone a session is starting in: %v", err)
+	}
+	if got, _ := c3.p.session("latest000001"); got.Cwd != clone3 {
+		t.Fatalf("the files' owner moved without them while another session started there: %s", got.Cwd)
+	}
+	c3.p.starting.Delete(older)
+	c3.sync("z")
+	if b, err := os.ReadFile(filepath.Join(c3.p.helperCwd("latest000001"), "tmp-backup", "notes.md")); err != nil || string(b) != "mine\n" {
+		t.Fatalf("the files did not follow their owner: %q %v", b, err)
+	}
+}
+
+// pr-review-agent-4 on #174: two spawns of one session at once each hold their own mark, so the first to
+// end leaves the second one's.
+func TestTwoSpawnsOfOneSessionKeepTheirMarks(t *testing.T) {
+	p := &Pool{}
+	a, b := &startMark{id: "s1", cwd: "/x"}, &startMark{id: "s1", cwd: "/x"}
+	p.starting.Store(a, true)
+	p.starting.Store(b, true)
+	p.starting.Delete(a)
+	if !p.isStarting("s1") || p.startingOf("/x", "") != "s1" {
+		t.Fatal("the second spawn lost its mark when the first ended")
+	}
+}
+
+// Ribo #64 (Greptile): a move refused because the session was running left its conversation copied; the
+// session went on writing to the original, and the next move copies it afresh, new turns and all.
+func TestARetriedMoveCopiesTheConversationAfresh(t *testing.T) {
+	c := newTestCatalog(t)
+	c.publish(map[string]string{"agents/x": ""})
+	clone, sk := oldClone(t, c, "x")
+	home, _ := os.UserHomeDir() // a throwaway home (TestMain)
+	s := store.Session{ID: "resumed00001", Name: "x", Harness: "claude", State: "exited", SkillID: sk.ID, Cwd: clone, ConvID: "conv-r", StartedAt: time.Now()}
+	_ = c.p.st.Update(func(st *store.State) error { st.Sessions = append(st.Sessions, s); return nil })
+	src := filepath.Join(harness.ClaudeProjectDir(home, clone), "conv-r.jsonl")
+	os.MkdirAll(filepath.Dir(src), 0o700)
+	os.WriteFile(src, []byte("turn 1\n"), 0o600)
+	_ = c.p.st.Update(func(st *store.State) error { st.Sessions[sessionIndex(st, s.ID)].State = "running"; return nil })
+	if err := c.p.moveSessionCwd(s); err == nil {
+		t.Fatal("a running session was moved")
+	}
+	os.WriteFile(src, []byte("turn 1\nturn 2\n"), 0o600) // it went on in the old clone
+	_ = c.p.st.Update(func(st *store.State) error { st.Sessions[sessionIndex(st, s.ID)].State = "exited"; return nil })
+	if err := c.p.moveSessionCwd(s); err != nil {
+		t.Fatal(err)
+	}
+	dst := filepath.Join(harness.ClaudeProjectDir(home, c.p.helperCwd(s.ID)), "conv-r.jsonl")
+	if b, _ := os.ReadFile(dst); string(b) != "turn 1\nturn 2\n" {
+		t.Fatalf("the moved session's conversation is %q, not the one it went on writing", b)
+	}
+}
+
+// Ribo #64 (Greptile): the session the files wait for does not move without them while another session
+// in the old clone still runs; it moves, with them, once that one stops.
+func TestTheFilesOwnerWaitsForARunningSession(t *testing.T) {
+	c := newTestCatalog(t)
+	c.publish(map[string]string{"agents/x": ""})
+	clone, sk := oldClone(t, c, "x")
+	home, _ := os.UserHomeDir() // a throwaway home (TestMain)
+	block := map[string]string{}
+	for i, id := range []string{"older0000001", "latest000001"} {
+		conv := "conv-" + id
+		tr := filepath.Join(harness.ClaudeProjectDir(home, clone), conv+".jsonl")
+		os.MkdirAll(filepath.Dir(tr), 0o700)
+		os.WriteFile(tr, []byte("{}\n"), 0o600)
+		_ = c.p.st.Update(func(s *store.State) error {
+			s.Sessions = append(s.Sessions, store.Session{ID: id, Name: id, Harness: "claude", State: "exited", SkillID: sk.ID, Cwd: clone, ConvID: conv, StartedAt: time.Now().Add(time.Duration(i) * time.Minute)})
+			return nil
+		})
+		block[id] = harness.ClaudeProjectDir(home, c.p.helperCwd(id))
+		os.MkdirAll(filepath.Dir(block[id]), 0o700)
+		os.WriteFile(block[id], nil, 0o600) // the copy fails for both
+	}
+	file := filepath.Join(clone, "tmp-backup", "notes.md")
+	os.MkdirAll(filepath.Dir(file), 0o700)
+	os.WriteFile(file, []byte("mine\n"), 0o600)
+	c.sync("x")
+	state := func(id, st string) {
+		_ = c.p.st.Update(func(s *store.State) error {
+			for i := range s.Sessions {
+				if s.Sessions[i].ID == id {
+					s.Sessions[i].State = st
+				}
+			}
+			return nil
+		})
+	}
+	// The latest (the files' owner) could move now, but the older one runs in the old clone.
+	os.Remove(block["latest000001"])
+	state("older0000001", "running")
+	c.sync("x")
+	if s, _ := c.p.session("latest000001"); s.Cwd != clone {
+		t.Fatalf("the files' owner moved without them while another session ran: %s", s.Cwd)
+	}
+	if n := c.p.hubNotes.Load(); n == nil || !slices.Contains(*n, "PenguPool did not move latest000001 to its own folder: its files wait for older0000001, still running there. It tries again at the next Refresh.") {
+		t.Fatalf("notices %v", n)
+	}
+	if _, err := os.Stat(file); err != nil {
+		t.Fatalf("the files left while a session ran with them: %v", err)
+	}
+	// The older one stops and can move: both move, and the files go with their owner.
+	os.Remove(block["older0000001"])
+	state("older0000001", "exited")
+	c.sync("x")
+	if b, err := os.ReadFile(filepath.Join(c.p.helperCwd("latest000001"), "tmp-backup", "notes.md")); err != nil || string(b) != "mine\n" {
+		t.Fatalf("the files did not follow their owner: %q %v", b, err)
+	}
+	if s, _ := c.p.session("older0000001"); s.Cwd != c.p.helperCwd("older0000001") {
+		t.Fatalf("the older session did not move: %s", s.Cwd)
 	}
 }
 

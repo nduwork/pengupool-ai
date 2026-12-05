@@ -149,13 +149,26 @@ func (p *Pool) spawn(ctx context.Context, r spawnReq) (store.Session, error) {
 	if r.Cols <= 0 || r.Rows <= 0 {
 		r.Cols, r.Rows = 120, 32
 	}
-	if r.Cwd == p.helperCwd(r.ID) { // a helper's own folder: made again for a resume after the cleanup removed it
-		if _, err := p.ensureHelperCwd(r.ID); err != nil {
-			return store.Session{}, err
+	// The hub records a session running only once its worker checks in: until then the helper migration
+	// sees it as starting, and moves neither its folder nor the old clone it starts in (moveSessionCwd).
+	// Under startMu, so a removal either sees the mark or has finished, and the folder check fails cleanly.
+	mark := &startMark{id: r.ID, cwd: r.Cwd} // one per spawn: two resumes of one session at once each keep their own
+	p.starting.Store(mark, true)
+	defer p.starting.Delete(mark)
+	if err := func() error {
+		p.startMu.Lock()
+		defer p.startMu.Unlock()
+		if r.Cwd == p.helperCwd(r.ID) { // a helper's own folder: made again for a resume after the cleanup removed it
+			if _, err := p.ensureHelperCwd(r.ID); err != nil {
+				return err
+			}
 		}
-	}
-	if st, err := os.Stat(r.Cwd); err != nil || !st.IsDir() {
-		return store.Session{}, invalid("workspace %s is not a directory", r.Cwd)
+		if st, err := os.Stat(r.Cwd); err != nil || !st.IsDir() {
+			return invalid("workspace %s is not a directory", r.Cwd)
+		}
+		return nil
+	}(); err != nil {
+		return store.Session{}, err
 	}
 	saving := ""
 	p.saving.Range(func(k, _ any) bool { // a save removes its worktree when it ends: nothing starts there
