@@ -11,6 +11,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/nduwork/pengupool-ai/internal/term"
 )
 
 func TestBannerGivesTheLinkTheAddressAndTheToken(t *testing.T) {
@@ -209,8 +211,14 @@ func TestServeBannerToAFileHoldsNoToken(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer f.Close()
-	if isTerminal(f) {
+	if term.IsTerminal(f) {
 		t.Fatal("a file reads as a terminal")
+	}
+	if null, err := os.Open(os.DevNull); err == nil {
+		if term.IsTerminal(null) {
+			t.Fatal("/dev/null reads as a terminal")
+		}
+		null.Close()
 	}
 	old := os.Stdout
 	os.Stdout = f

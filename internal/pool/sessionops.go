@@ -1089,7 +1089,7 @@ func (p *Pool) repoCheckout(ctx context.Context, in checkoutIn) (any, error) {
 
 // repoPull fast-forwards a repository; it never merges or rewrites.
 func (p *Pool) repoPull(ctx context.Context, in pathIn) (any, error) {
-	cmd := exec.CommandContext(ctx, "git", append(append([]string{"-C", in.Path}, p.ownerCred()...), "pull", "--ff-only")...)
+	cmd := exec.CommandContext(ctx, "git", append(append([]string{"-C", in.Path}, p.ownerCred(ctx)...), "pull", "--ff-only")...)
 	cmd.Env = append(p.hostEnv(), "GIT_TERMINAL_PROMPT=0", "GIT_SSH_COMMAND=ssh -oBatchMode=yes")
 	out, err := cmd.CombinedOutput()
 	if err != nil {
@@ -1287,8 +1287,8 @@ func remoteGit(env []string, dir string, limit time.Duration, args ...string) ([
 	return out, err
 }
 
-func (p *Pool) worktreeSavePreview(_ context.Context, in saveIn) (any, error) {
-	v, err := worktreeSaveView(p.childEnv(), p.hostEnv(), p.ownerCred(), in.Path)
+func (p *Pool) worktreeSavePreview(ctx context.Context, in saveIn) (any, error) {
+	v, err := worktreeSaveView(p.childEnv(), p.hostEnv(), p.ownerCred(ctx), in.Path)
 	if err != nil {
 		return nil, conflict("git status failed in %s", in.Path)
 	}
@@ -1313,7 +1313,10 @@ func (p *Pool) worktreeSave(ctx context.Context, in saveIn) (any, error) {
 			return nil, conflict("%s is running in that worktree; close it first", s.Name)
 		}
 	}
-	v, err := worktreeSaveView(p.childEnv(), p.hostEnv(), p.ownerCred(), in.Path) // asked again now: the preview may be stale
+	// gh's sign-in is decided once for this save (the view's ls-remote, the push and its check). The view
+	// is asked again now: the preview may be stale.
+	cred := p.ownerCred(ctx)
+	v, err := worktreeSaveView(p.childEnv(), p.hostEnv(), cred, in.Path)
 	switch {
 	case err != nil:
 		return nil, conflict("git status failed in %s", in.Path)
@@ -1362,13 +1365,13 @@ func (p *Pool) worktreeSave(ctx context.Context, in saveIn) (any, error) {
 		if !v.Upstream {
 			args = []string{"push", "--porcelain", "-u", v.Remote, "refs/heads/" + v.Branch + ":refs/heads/" + v.Branch}
 		}
-		if out, err := remoteGit(p.hostEnv(), in.Path, pushLimit, append(p.ownerCred(), args...)...); err != nil {
+		if out, err := remoteGit(p.hostEnv(), in.Path, pushLimit, append(slices.Clone(cred), args...)...); err != nil {
 			// Once a push has started its commit is never undone unless the push certainly did not
 			// happen: the remote is asked what its branch holds now. There: it was pushed. Not there
 			// after git gave up waiting: it may still arrive (a hook holding it), so the commit and the
 			// worktree are kept. Not there after git finished: the remote refused it, so it is undone.
 			sha, _ := git("rev-parse", "HEAD")
-			there, aerr := remoteGit(p.hostEnv(), in.Path, remoteAskLimit, append(p.ownerCred(), "ls-remote", v.dest, "refs/heads/"+v.Branch)...)
+			there, aerr := remoteGit(p.hostEnv(), in.Path, remoteAskLimit, append(slices.Clone(cred), "ls-remote", v.dest, "refs/heads/"+v.Branch)...)
 			landed := aerr == nil && strings.HasPrefix(strings.TrimSpace(string(there)), sha)
 			switch {
 			case landed:

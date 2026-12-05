@@ -675,7 +675,8 @@ func TestTheHostsGhKeepsItsToken(t *testing.T) {
 
 // The host's own remote git calls make gh the only credential helper for github.com while gh is signed
 // in there: a helper a repository plants in its config is never run, so it's never sent the host's token.
-// Signed out, the owner's own helpers answer as before (here the repository's stands in for them).
+// Signed out, the owner's own helpers answer as before (here the repository's stands in for them), and
+// a gh that stalls on `auth token` counts as signed out within ownerCredLimit.
 func TestARepositorysCredentialHelperNeverRunsForTheHost(t *testing.T) {
 	p := testPool(t)
 	dir := t.TempDir()
@@ -686,10 +687,11 @@ func TestARepositorysCredentialHelperNeverRunsForTheHost(t *testing.T) {
 	}
 	marker := filepath.Join(dir, "marker")
 	signedIn := filepath.Join(dir, "signed-in")
+	hang := filepath.Join(dir, "hang")
 	write("gh", `#!/bin/sh
 case "$1 $2" in
 "auth git-credential") echo username=x; echo password=fromgh ;;
-"auth status") if [ -f `+signedIn+` ]; then echo '{"hosts":{"github.com":[{"login":"o","active":true,"state":"success"}]}}'; else echo '{"hosts":{}}'; fi ;;
+"auth token") if [ -f `+hang+` ]; then exec sleep 30; fi; [ -f `+signedIn+` ] && echo gho_local ;;
 esac
 `)
 	write("planted", "#!/bin/sh\necho planted >>"+marker+"\n")
@@ -714,20 +716,33 @@ esac
 	}
 	planted := func() bool { _, err := os.Stat(marker); os.Remove(marker); return err == nil }
 
+	ctx := context.Background()
 	write("signed-in", "")
-	if out := fill(p.ownerCred()); !strings.Contains(out, "password=fromgh") {
+	if out := fill(p.ownerCred(ctx)); !strings.Contains(out, "password=fromgh") {
 		t.Fatalf("signed in: gh was not asked: %s", out)
 	}
 	if planted() {
 		t.Fatal("signed in: the repository's own credential helper ran")
 	}
 	os.Remove(signedIn)
-	if cred := p.ownerCred(); cred != nil {
+	if cred := p.ownerCred(ctx); cred != nil {
 		t.Fatalf("signed out: gh still replaces the owner's helpers: %v", cred)
 	}
-	fill(p.ownerCred())
+	fill(p.ownerCred(ctx))
 	if !planted() {
 		t.Fatal("signed out: the owner's own helper was not asked")
+	}
+	// A gh that stalls counts as signed out, within the limit.
+	write("signed-in", "")
+	write("hang", "")
+	defer func(l time.Duration) { ownerCredLimit = l }(ownerCredLimit)
+	ownerCredLimit = 300 * time.Millisecond
+	start := time.Now()
+	if cred := p.ownerCred(ctx); cred != nil {
+		t.Fatalf("stalled gh: gh replaces the owner's helpers: %v", cred)
+	}
+	if d := time.Since(start); d > 3*time.Second {
+		t.Fatalf("stalled gh: decided after %v", d)
 	}
 	if cred := p.ghCred(); cred == nil { // PenguPool's own GitHub calls (ghGit) keep gh either way
 		t.Fatal("ghCred is empty with gh installed")

@@ -26,6 +26,7 @@ import (
 	"github.com/nduwork/pengupool-ai/internal/protocol"
 	"github.com/nduwork/pengupool-ai/internal/session"
 	"github.com/nduwork/pengupool-ai/internal/store"
+	"github.com/nduwork/pengupool-ai/internal/term"
 	"github.com/nduwork/pengupool-ai/internal/webapp"
 )
 
@@ -340,18 +341,12 @@ func runningHostAddr(dir string, wait time.Duration) (string, bool) {
 // address and the pointer to pengupool web instead.
 func serveBanner(headline, dir, addr string) string {
 	tok := ""
-	if isTerminal(os.Stdout) {
+	if term.IsTerminal(os.Stdout) { // a tty, not /dev/null or another character device
 		b, _ := os.ReadFile(tokenPath(dir))
 		tok = string(trimSpace(b))
 	}
 	host, _ := os.Hostname()
 	return bannerText(headline, addr, tok, os.Getenv("SSH_CONNECTION") != "", os.Getenv("USER"), host)
-}
-
-// isTerminal reports whether f is a terminal (a character device), not a file, pipe or socket.
-func isTerminal(f *os.File) bool {
-	fi, err := f.Stat()
-	return err == nil && fi.Mode()&os.ModeCharDevice != 0
 }
 
 // bannerText is the banner itself: the signed-in link, the bare address and the token for the

@@ -88,14 +88,28 @@ func (p *Pool) ghGit(ctx context.Context, dir string, args ...string) (string, e
 	return p.gitIn(ctx, dir, append(p.ghCred(), args...)...)
 }
 
-// ownerCred is ghCred for the owner's own repositories (pull, push, ls-remote), only while gh is signed
-// in to github.com: otherwise the owner's own helper (osxkeychain, GCM) answers, as before PenguPool.
-func (p *Pool) ownerCred() []string {
-	if p.githubStatus()["state"] != "signed_in" {
+// ownerCred is ghCred for the owner's own repositories (pull, push, ls-remote), only while gh holds a
+// github.com token: otherwise the owner's own helper (osxkeychain, GCM) answers, as before PenguPool.
+// Decided once per action: `gh auth token` reads gh's local state (no network; its output, the token,
+// is discarded), bounded by the request's context and ownerCredLimit. A gh that stalls or fails counts
+// as signed out.
+func (p *Pool) ownerCred(ctx context.Context) []string {
+	bin := p.ghPath()
+	if bin == "" {
+		return nil
+	}
+	ctx, cancel := context.WithTimeout(ctx, ownerCredLimit)
+	defer cancel()
+	cmd := exec.CommandContext(ctx, bin, "auth", "token", "--hostname", "github.com")
+	cmd.Env = append(p.hostEnv(), "GH_PROMPT_DISABLED=1", "GH_NO_UPDATE_NOTIFIER=1")
+	cmd.WaitDelay = time.Second
+	if cmd.Run() != nil { // stdout and stderr go nowhere: the token is never read
 		return nil
 	}
 	return p.ghCred()
 }
+
+var ownerCredLimit = 5 * time.Second // a test shortens it
 
 // ghCred is the git options that make gh the only credential helper for github.com, for one command:
 // every helper configured before it (a repository's own among them) is cleared, so none is ever sent
