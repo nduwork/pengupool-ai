@@ -8,8 +8,24 @@
 # PENGUPOOL_HOME moves the data folder as for the app; PENGUPOOL_APP_DIR names the app to remove.
 set -eu
 PATH="$PATH:/usr/sbin:/usr/bin:/bin" # lsof, ps and pgrep, whatever PATH it was started with
-APP="${PENGUPOOL_APP_DIR:-$HOME/Applications/PenguPool AI.app}"
-[ -n "${PENGUPOOL_APP_DIR:-}" ] || [ -d "$APP" ] || APP="/Applications/PenguPool AI.app"
+# The app as make install finds it: /Applications (the disk image's place) when it is there, else ~/Applications.
+SYS="${PENGUPOOL_SYSTEM_APPS:-/Applications}" # a stand-in folder in uninstall_test.sh only
+APP="$SYS/PenguPool AI.app"
+OTHER="$HOME/Applications/PenguPool AI.app"
+[ -d "$APP" ] || { APP="$OTHER"; OTHER="$SYS/PenguPool AI.app"; }
+if [ -n "${PENGUPOOL_APP_DIR:-}" ]; then
+  # It is deleted with rm -rf: only an absolute path to a PenguPool AI.app itself, never a folder that holds one.
+  case "$PENGUPOOL_APP_DIR" in
+    /*"/PenguPool AI.app" | /*"/PenguPool AI.app/") ;;
+    *) echo "PENGUPOOL_APP_DIR must be the absolute path of a PenguPool AI.app, not $PENGUPOOL_APP_DIR" >&2; exit 1 ;;
+  esac
+  APP="${PENGUPOOL_APP_DIR%/}"
+  if [ -L "$APP" ]; then
+    echo "PENGUPOOL_APP_DIR is a symbolic link; name the app itself, not $APP" >&2
+    exit 1
+  fi
+  OTHER=""
+fi
 LINK="$HOME/.local/bin/pengupool-ai"
 PENGU_LINK="$HOME/.local/bin/pengu" # left by v0.2–v0.3, which shipped the pengu CLI
 . "$(dirname "$0")/lib/store-dir.sh"
@@ -57,6 +73,7 @@ fi
 stop_store_host "$DATA" || kill -KILL "$HOST_PID" 2>/dev/null || true
 
 [ -d "$APP" ] && rm -rf "$APP" && echo "removed $APP"
+[ -n "$OTHER" ] && [ -d "$OTHER" ] && echo "another copy is still at $OTHER; remove it with PENGUPOOL_APP_DIR=\"$OTHER\" $0"
 [ -L "$LINK" ] && rm "$LINK" && echo "removed $LINK"
 # Only our own: a pengu link into a PenguPool app, never someone else's pengu.
 case "$(readlink "$PENGU_LINK" 2>/dev/null || true)" in

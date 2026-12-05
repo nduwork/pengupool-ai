@@ -2,6 +2,11 @@
 
 Every PenguPool AI release, newest first. Each entry describes that release as it shipped; later releases may have changed or removed what it describes. Downloads are on [GitHub Releases](https://github.com/nduwork/pengupool-ai/releases).
 
+## Unreleased
+
+- **`scripts/uninstall.sh` deletes only a PenguPool AI.app.** `PENGUPOOL_APP_DIR` used to be deleted with `rm -rf` whatever it named, so naming the folder that holds the app (or your home folder) deleted all of it. It must now be the absolute path of a `PenguPool AI.app` itself, not a symbolic link; anything else is refused and nothing is removed.
+- **`make uninstall` removes the copy `make install` replaces.** With copies in both `/Applications` and `~/Applications`, it removed the `~/Applications` one while `make install` updates the `/Applications` one. It now removes the `/Applications` copy first, like `make install`, and names the other copy instead of leaving it unmentioned.
+
 ## 0.12.5
 
 - **A helper session moved after a refused move resumes its whole conversation.** When a move to a helper's own folder was refused (the session was running), the copy of its conversation file stayed in the new folder. The session went on writing to the original, and the next move kept the old copy, so a resume lost every turn since. Every move now copies the conversation afresh.

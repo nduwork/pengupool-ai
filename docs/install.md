@@ -115,4 +115,6 @@ ad-hoc signature, so the in-app update skips its team check.
 
 Your data stays in `~/.pengupool-ai`. Delete that folder too if you want everything gone. From a source
 checkout, `make uninstall` removes the app and the `pengupool-ai` link that `make install` made, and keeps
-the data.
+the data. It removes the copy `make install` replaces (`/Applications`, else `~/Applications`) and names any
+other copy. To remove that one, run `PENGUPOOL_APP_DIR="$HOME/Applications/PenguPool AI.app" make uninstall`;
+`PENGUPOOL_APP_DIR` must be the full path of a `PenguPool AI.app` itself, never the folder that holds it.
