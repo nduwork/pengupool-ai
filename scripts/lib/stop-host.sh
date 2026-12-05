@@ -11,13 +11,28 @@ store_host() {
   _sh_dir=$(cd "$1" && pwd -P) || return 0
   _sh_pid=$(head -n 1 "$_sh_dir/daemon.lock" 2>/dev/null | tr -cd '0-9') || return 0
   [ -n "$_sh_pid" ] || return 0
-  _sh_cmd=$(ps -ww -o command= -p "$_sh_pid" 2>/dev/null) || return 0
+  if [ -d /proc/self/fd ]; then # Linux: /proc, no ps -ww or lsof needed (busybox has neither)
+    _sh_cmd=$(tr '[:cntrl:]' ' ' <"/proc/$_sh_pid/cmdline" 2>/dev/null) || return 0
+  else
+    _sh_cmd=$(ps -ww -o command= -p "$_sh_pid" 2>/dev/null) || return 0
+  fi
   case "$_sh_cmd" in
-  *pengupool*" daemon" | *pengupool*" daemon "*) ;;
+  *pengupool*" daemon" | *pengupool*" daemon "* | *pengupool*" serve" | *pengupool*" serve "*) ;;
   *) return 0 ;;
   esac
-  lsof -a -p "$_sh_pid" -Fn 2>/dev/null | grep -qxF "n$_sh_dir/daemon.lock" || return 0
+  holds_open "$_sh_pid" "$_sh_dir/daemon.lock" || return 0
   HOST_PID=$_sh_pid
+}
+
+# holds_open PID FILE: the process has FILE open.
+holds_open() {
+  if [ -d /proc/self/fd ]; then
+    for _sh_fd in /proc/"$1"/fd/*; do
+      [ "$(readlink "$_sh_fd" 2>/dev/null)" != "$2" ] || return 0
+    done
+    return 1
+  fi
+  lsof -a -p "$1" -Fn 2>/dev/null | grep -qxF "n$2"
 }
 
 # stop_store_host STORE [TRIES]: SIGTERM, then wait TRIES half-seconds (default 20, 10 s).
