@@ -75,13 +75,14 @@ func TestShellOpen(t *testing.T) {
 	}
 }
 
-// The shell is the login shell from the environment, as `-l`; /bin/zsh when it names none.
+// The shell is the login shell from the environment, as `-l`; the account's (harness.LoginShell) when it
+// names none.
 func TestShellCommand(t *testing.T) {
 	cmd, _, err := harness.Spec(harness.Shell, harness.Params{Env: []string{"SHELL=/bin/bash"}})
 	if err != nil || strings.Join(cmd, " ") != "/bin/bash -l" {
 		t.Fatalf("%v %v", cmd, err)
 	}
-	if cmd, _, _ = harness.Spec(harness.Shell, harness.Params{}); strings.Join(cmd, " ") != "/bin/zsh -l" {
+	if cmd, _, _ = harness.Spec(harness.Shell, harness.Params{}); strings.Join(cmd, " ") != harness.LoginShell("")+" -l" {
 		t.Fatalf("%v", cmd)
 	}
 }

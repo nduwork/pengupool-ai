@@ -2,6 +2,7 @@ package hub
 
 import (
 	"context"
+	"errors"
 	"os"
 	"path/filepath"
 	"strings"
@@ -17,12 +18,10 @@ import (
 // process table cannot be read, a pid is unknown — never "not ours". Nothing may be removed and
 // nothing may be signalled on a look that failed, or a broken ps would cost a live worker its socket.
 func TestPsFailureIsNotAForeignWorker(t *testing.T) {
-	fakeDir := t.TempDir()
-	// A ps that always fails, the way a broken or missing ps does.
-	if err := os.WriteFile(filepath.Join(fakeDir, "ps"), []byte("#!/bin/sh\nexit 1\n"), 0o755); err != nil {
-		t.Fatalf("write the broken ps: %v", err)
-	}
-	t.Setenv("PATH", fakeDir+string(os.PathListSeparator)+os.Getenv("PATH"))
+	// A process table that can't be read, the way a broken or missing ps (or an unreadable /proc) is.
+	old := psField
+	psField = func(int, string) (string, error) { return "", errors.New("the process table can't be read") }
+	t.Cleanup(func() { psField = old })
 
 	storeDir := t.TempDir()
 	st, err := store.Open(storeDir)

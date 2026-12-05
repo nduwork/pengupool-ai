@@ -13,7 +13,9 @@ import (
 // psField runs ps for one pid and field, wide enough that a long command line is not truncated. It
 // returns an error whenever ps said nothing usable: callers must treat that as "unknown", never as
 // "the process is not ours".
-func psField(pid int, field string) (string, error) {
+var psField = readField // a test makes the process table unreadable
+
+func readField(pid int, field string) (string, error) {
 	if pid <= 0 {
 		return "", errProcessGone
 	}

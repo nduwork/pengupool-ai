@@ -85,7 +85,7 @@ build:
 test:
 	go test ./... -race
 
-# The shell scripts' own tests (scripts/*_test.sh); local, not in CI yet.
+# The shell scripts' own tests (scripts/*_test.sh); CI runs the stop-host, uninstall and install ones.
 test-scripts:
 	@for t in scripts/*_test.sh; do sh "$$t" || exit 1; done
 

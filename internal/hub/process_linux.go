@@ -13,7 +13,9 @@ import (
 // elsewhere: busybox ps has no -ww and a slim image may have no ps at all. The start time is
 // printed as ps's lstart would print it, so the callers parse one format. Like ps, it returns an
 // error whenever /proc said nothing usable: callers treat that as "unknown".
-func psField(pid int, field string) (string, error) {
+var psField = readField // a test makes the process table unreadable
+
+func readField(pid int, field string) (string, error) {
 	if pid <= 0 {
 		return "", errProcessGone
 	}

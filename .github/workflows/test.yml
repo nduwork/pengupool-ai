@@ -38,11 +38,12 @@ jobs:
       - run: scripts/release-runner-gate_test.sh
       - run: scripts/test-runner-gate_test.sh
       - run: scripts/notarize_test.sh
+      - run: sh scripts/stop-host_test.sh
+      - run: sh scripts/uninstall_test.sh
 
-  secrets-linux:
-    # Secrets v1's store, env: and clean-setup suites on Linux too (the go job runs them on the Mac):
-    # Linux gains saved SSH passwords and makes no Keychain call. A GitHub-hosted runner: no secrets,
-    # read-only token.
+  go-linux:
+    # The whole Go suite on Linux (the go job runs it on the Mac): the Linux server host. A GitHub-hosted
+    # runner: no secrets, read-only token.
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -52,10 +53,50 @@ jobs:
         with:
           go-version-file: go.mod
           cache: false
-      - run: go vet ./internal/secrets ./internal/decision ./internal/pool ./internal/node
-      - run: go test -count=1 ./internal/secrets ./internal/decision
-      - run: go test -count=1 ./internal/pool -run 'TestAPIKeys|TestAProviderKeyRef|TestAMissingKey|TestASessionNever|TestAgentsCannot|TestTheCleanSetup|TestSecretsCanary|TestOnlyARetired'
-      - run: go test -count=1 ./internal/node -run 'TestASavedPassword|TestAskpass'
+      - name: Git identity
+        run: |
+          echo "GIT_CONFIG_GLOBAL=$RUNNER_TEMP/gitconfig" >>"$GITHUB_ENV"
+          git config --file "$RUNNER_TEMP/gitconfig" user.name "PenguPool CI"
+          git config --file "$RUNNER_TEMP/gitconfig" user.email "ci@users.noreply.github.com"
+      - run: go vet ./...
+      - run: go test ./... -race -count=1
+
+  linux-install:
+    # The Linux server install: the shell scripts under shellcheck and their tests (dash is /bin/sh here),
+    # then the release tarballs built and checked, and install.sh run end to end as a non-root account in
+    # a clean Debian and in busybox (scripts/install_e2e.sh): nothing outside $HOME, one PATH line, serve
+    # on 127.0.0.1:7787, an update that restarts the host, server stop.
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
+        with:
+          go-version-file: go.mod
+          cache: false
+      - run: shellcheck -x -S warning -s sh scripts/install.sh scripts/install_test.sh scripts/install_e2e.sh scripts/package-linux.sh scripts/uninstall.sh scripts/stop-host_test.sh scripts/lib/*.sh
+      - run: sh scripts/install_test.sh
+      - run: sh scripts/stop-host_test.sh
+      - name: Build the release tarballs
+        run: |
+          scripts/package-linux.sh "$RUNNER_TEMP/rel"
+          cd "$RUNNER_TEMP/rel"
+          sha256sum -c ./*.sha256
+          for a in amd64 arm64; do
+            tar -xzf "PenguPool-AI-"*"-linux-$a.tar.gz" -O --wildcards '*/pengupool-ai' >"bin-$a"
+          done
+          file bin-amd64 | grep -q 'x86-64.*statically linked'
+          file bin-arm64 | grep -q 'ARM aarch64.*statically linked'
+          rm bin-*
+      - name: Install on a clean Debian, as uid 1000
+        run: |
+          docker run --rm -v "$RUNNER_TEMP/rel:/rel:ro" -v "$PWD/scripts:/s:ro" debian:stable-slim \
+            sh -c 'useradd -m -u 1000 u && su u -s /bin/sh -c "cd && sh /s/install_e2e.sh /rel"'
+      - name: Install on busybox
+        run: |
+          docker run --rm -v "$RUNNER_TEMP/rel:/rel:ro" -v "$PWD/scripts:/s:ro" busybox:1.37 \
+            sh -c 'adduser -D -u 1000 u && su u -s /bin/sh -c "cd && sh /s/install_e2e.sh /rel && sh /s/stop-host_test.sh"'
 
   web:
     runs-on: [pengupool-test]
