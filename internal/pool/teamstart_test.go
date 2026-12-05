@@ -174,6 +174,8 @@ func TestTeamStartInstallsTheLead(t *testing.T) {
 		{"lead from the hub", `["team-hub"]`, ""},
 		{"entry that can't lead", `["other"]`, "can't lead"},
 		{"entry that needs an agent not installed", `["team-hub"],"requires":["codex"]`, "needs codex"},
+		{"tag written in capitals", `["Team-Hub"]`, ""},                            // Ribo #64 (Greptile): an install lowercases it
+		{"requires written in capitals", `["team-hub"],"requires":["Claude"]`, ""}, // and requires: a lead needing Claude, installed here, starts
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			t.Setenv("PATH", "/usr/bin:/bin") // git, and no real agent (the pool's env is pinned below)

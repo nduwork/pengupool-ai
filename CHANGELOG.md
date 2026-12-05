@@ -4,6 +4,8 @@ Every PenguPool AI release, newest first. Each entry describes that release as i
 
 ## Unreleased
 
+- **Start with a helper reads the Helper hub's tags as an install does.** A team-lead-agent entry whose capabilities or requirements are written in capitals (`Team-Hub`, `Claude`) was refused at Start team ("can't lead a team", or "needs Claude" with Claude installed), though it leads once installed. Its tags are now lowercased first, as installing it does.
+
 - **A helper's files follow their session in more cases when helpers move to their own folders.**
   - If the latest helper session was starting when the move began but its start failed, the session moved and its files stayed behind with no session to follow. They now go with it. Another session still starting in the old clone keeps both back, as before.
   - If moving the files failed after their session had moved, nothing tried again. A later Refresh now moves them.

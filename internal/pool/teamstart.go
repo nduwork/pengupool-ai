@@ -150,7 +150,8 @@ func (p *Pool) hubLead(ctx context.Context) (protocol.Skill, error) {
 		return protocol.Skill{}, notFound("no entry %s in %s", teamStartLead, m.Name)
 	}
 	e := m.Skills[i]
-	return protocol.Skill{Name: e.Name, Capabilities: e.Capabilities, Harness: e.Harness, Requires: e.Requires}, nil
+	// Tags as an install keeps them (normTags, as skillAdd does): an entry tagged "Team-Hub" leads once installed.
+	return protocol.Skill{Name: e.Name, Capabilities: normTags(e.Capabilities), Harness: e.Harness, Requires: normTags(e.Requires)}, nil
 }
 
 // teamStartPlan checks a start against the lead: the agent the team runs on, the picked helpers and
