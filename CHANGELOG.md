@@ -4,6 +4,11 @@ Every PenguPool AI release, newest first. Each entry describes that release as i
 
 ## Unreleased
 
+- **A helper's files follow their session in more cases when helpers move to their own folders.**
+  - If the latest helper session was starting when the move began but its start failed, the session moved and its files stayed behind with no session to follow. They now go with it. Another session still starting in the old clone keeps both back, as before.
+  - If moving the files failed after their session had moved, nothing tried again. A later Refresh now moves them.
+  - A session that isn't a helper's, still running in the old clone, now keeps the files there too.
+
 - **`scripts/uninstall.sh` deletes only a PenguPool AI.app.** `PENGUPOOL_APP_DIR` used to be deleted with `rm -rf` whatever it named, so naming the folder that holds the app (or your home folder) deleted all of it. It must now be the absolute path of a `PenguPool AI.app` itself, not a symbolic link; anything else is refused and nothing is removed.
 - **`make uninstall` removes the copy `make install` replaces.** With copies in both `/Applications` and `~/Applications`, it removed the `~/Applications` one while `make install` updates the `/Applications` one. It now removes the `/Applications` copy first, like `make install`, and names the other copy instead of leaving it unmentioned. The `pengupool-ai` link is removed only when it points into the copy removed, so a link to the copy that stays keeps working. A copy it can't delete (a root-owned one in `/Applications`, say) now stops the uninstall with an error and keeps the link and the data, instead of reporting success.
 
