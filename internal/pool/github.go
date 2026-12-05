@@ -65,7 +65,7 @@ func (p *Pool) ghRunFor(ctx context.Context, limit time.Duration, dir string, ar
 	ctx, cancel := context.WithTimeout(ctx, limit)
 	defer cancel()
 	cmd := exec.CommandContext(ctx, bin, args...)
-	cmd.Dir, cmd.Env = dir, append(append([]string(nil), p.env...), "GH_PROMPT_DISABLED=1", "GH_NO_UPDATE_NOTIFIER=1", "NO_COLOR=1")
+	cmd.Dir, cmd.Env = dir, append(p.childEnv(), "GH_PROMPT_DISABLED=1", "GH_NO_UPDATE_NOTIFIER=1", "NO_COLOR=1")
 	var out, errb bytes.Buffer
 	cmd.Stdout, cmd.Stderr = &out, &errb
 	if err := cmd.Run(); err != nil {
@@ -142,7 +142,7 @@ func (p *Pool) githubLogin(_ context.Context, _ struct{}) (any, error) {
 	}
 	cmd := exec.Command(bin, "auth", "login", "--hostname", "github.com", "--git-protocol", "https", "--web", "--skip-ssh-key")
 	// GH_BROWSER=true: gh must not open the browser itself; PenguPool does, once the code is shown.
-	cmd.Env = append(append([]string(nil), p.env...), "GH_BROWSER=true", "GH_NO_UPDATE_NOTIFIER=1", "NO_COLOR=1")
+	cmd.Env = append(p.childEnv(), "GH_BROWSER=true", "GH_NO_UPDATE_NOTIFIER=1", "NO_COLOR=1")
 	stderr, err := cmd.StderrPipe()
 	if err != nil {
 		gh.mu.Unlock()

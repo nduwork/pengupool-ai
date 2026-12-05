@@ -125,7 +125,7 @@ func (m *Manager) Add(ctx context.Context, in protocol.NodeAdd) (protocol.NodeVi
 			return view(n, "down", err.Error(), m.hub), protocol.Errorf(protocol.CodeUnavailable, "%v", err)
 		}
 		if in.Save {
-			if err := savePassword(n.ID, in.Password); err != nil {
+			if err := m.savePassword(n.ID, in.Password); err != nil {
 				m.closeMaster(n)
 				return view(n, "down", err.Error(), m.hub), err
 			}

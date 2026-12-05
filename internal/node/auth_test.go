@@ -15,12 +15,14 @@ import (
 	"os/exec"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"strings"
 	"testing"
 
 	"golang.org/x/crypto/ssh"
 
 	"github.com/nduwork/pengupool-ai/internal/protocol"
+	"github.com/nduwork/pengupool-ai/internal/secrets"
 	"github.com/nduwork/pengupool-ai/internal/store"
 )
 
@@ -329,22 +331,49 @@ func TestServePasswordOnce(t *testing.T) {
 	}
 }
 
-// Uses the real Keychain, so it runs only when asked: PENGUPOOL_KEYCHAIN_TEST=1.
-func TestKeychainRoundTrip(t *testing.T) {
-	if os.Getenv("PENGUPOOL_KEYCHAIN_TEST") == "" {
-		t.Skip("set PENGUPOOL_KEYCHAIN_TEST=1 to use the Keychain")
+// A saved password is the secret ssh/<node id>, a 0600 file, on every OS (Linux included): a fresh
+// daemon logs in with it, the file holds the raw password (no hex), and forgetting it removes it.
+func TestASavedPasswordIsAPrivateFile(t *testing.T) {
+	sshHost(t)
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	m := testManager(t, ctx)
+	v, err := m.Add(ctx, protocol.NodeAdd{Name: "box", Address: "testhost", Auth: "password", Password: testPassword, Save: true, TrustHostKey: true})
+	if err != nil {
+		t.Fatalf("add: %v", err)
 	}
-	id := "test-" + protocol.NewID()
-	if err := savePassword(id, testPassword); err != nil {
+	if !v.SavedPassword {
+		t.Fatalf("view = %+v", v)
+	}
+	file := filepath.Join(secrets.Dir(m.st.Dir()), secrets.KindSSH, v.ID)
+	fi, err := os.Stat(file)
+	if err != nil || fi.Mode().Perm() != 0o600 {
+		t.Fatalf("%s: %v %v", file, fi, err)
+	}
+	if b, _ := os.ReadFile(file); string(b) != testPassword {
+		t.Fatal("the saved file does not hold the password as typed")
+	}
+	n, _ := m.node(v.ID)
+	m.closeMaster(n)
+	m2 := New(m.st, m.exe, func(string, ...any) {})
+	if got := m2.Check(ctx, v.ID); got.Status != "up" {
+		t.Fatalf("a fresh daemon with the saved password: %+v", got)
+	}
+	if err := m2.ForgetPassword(v.ID); err != nil {
 		t.Fatal(err)
 	}
-	defer deletePassword(id)
-	if got, err := loadPassword(id); err != nil || got != testPassword {
-		t.Fatalf("load = %q %v", got, err)
+	if _, err := os.Stat(file); !os.IsNotExist(err) {
+		t.Fatalf("the forgotten password's file is still there: %v", err)
 	}
-	_ = deletePassword(id)
-	if _, err := loadPassword(id); err == nil {
-		t.Fatal("deleted password still loads")
+}
+
+// The askpass answers only a password prompt: a host key question or a one-time code stops ssh.
+func TestAskpassRefusesAnythingButAPassword(t *testing.T) {
+	if Askpass("/nonexistent", []string{"Are you sure you want to continue connecting (yes/no)?"}) == 0 {
+		t.Fatal("answered a host key question")
+	}
+	if Askpass("/nonexistent", []string{"Verification code:"}) == 0 {
+		t.Fatal("answered a one-time code")
 	}
 }
 
@@ -509,5 +538,13 @@ func TestAppPathWithSpace(t *testing.T) {
 	v, err := m.Add(ctx, protocol.NodeAdd{Address: "testhost", Auth: "password", Password: testPassword, TrustHostKey: true})
 	if err != nil || v.Status != "up" {
 		t.Fatalf("app in a folder with a space: %+v %v", v, err)
+	}
+}
+
+// ssh gets only what it needs of the host's environment: never a decision key held in a variable.
+func TestSSHGetsOnlyWhatItNeeds(t *testing.T) {
+	got := sshEnv([]string{"PATH=/usr/bin", "HOME=/h", "SSH_AUTH_SOCK=/s", "LC_ALL=C", "OPENAI_API_KEY=sk-canary", "PENGUPOOL_TOKEN=t"})
+	if want := []string{"PATH=/usr/bin", "HOME=/h", "SSH_AUTH_SOCK=/s", "LC_ALL=C"}; !slices.Equal(got, want) {
+		t.Fatalf("ssh env %q, want %q", got, want)
 	}
 }

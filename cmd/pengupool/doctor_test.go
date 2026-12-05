@@ -8,6 +8,7 @@ import (
 	"testing"
 
 	"github.com/nduwork/pengupool-ai/internal/pool"
+	"github.com/nduwork/pengupool-ai/internal/store"
 )
 
 const v1Settings = `{
@@ -93,17 +94,26 @@ func TestDoctorLeavesACleanOrMissingFileAlone(t *testing.T) {
 	}
 }
 
-func TestDoctorWarnsOnAnSSHLogin(t *testing.T) {
-	warn := func(env string) bool {
-		for _, c := range doctorChecks(t.TempDir(), func(string) string { return env }) {
-			if c.Name == "Keychain" {
-				return c.Warn
-			}
-		}
-		return false
+// doctor says what secrets v1's clean setup left in the Keychain, on macOS only.
+func TestDoctorShowsTheKeychainItemsLeft(t *testing.T) {
+	dir := t.TempDir()
+	if _, ok := secretsCheck(dir, "darwin"); ok {
+		t.Fatal("a check with no store")
 	}
-	if !warn("1.2.3.4 5 6.7.8.9 22") || warn("") {
-		t.Fatal("the keychain warning does not follow SSH_CONNECTION")
+	_ = os.WriteFile(filepath.Join(dir, store.ConfigFile), []byte(`{"version":1}`), 0o600)
+	if c, ok := secretsCheck(dir, "darwin"); !ok || !c.Warn {
+		t.Fatalf("setup not done: %+v %v", c, ok)
+	}
+	_ = os.WriteFile(filepath.Join(dir, store.ConfigFile), []byte(`{"version":1,"keychain_pending":[{"service":"PenguPool SSH","account":"n1"}]}`), 0o600)
+	if c, _ := secretsCheck(dir, "darwin"); !c.Warn || !strings.Contains(c.Detail, "PenguPool SSH / n1") {
+		t.Fatalf("pending not listed: %+v", c)
+	}
+	if _, ok := secretsCheck(dir, "linux"); ok {
+		t.Fatal("a Keychain check on Linux")
+	}
+	_ = os.WriteFile(filepath.Join(dir, store.ConfigFile), []byte(`{"version":1,"secrets_setup":1}`), 0o600)
+	if c, ok := secretsCheck(dir, "darwin"); !ok || c.Warn {
+		t.Fatalf("setup done: %+v %v", c, ok)
 	}
 }
 

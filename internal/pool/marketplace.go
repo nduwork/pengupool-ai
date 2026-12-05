@@ -217,7 +217,7 @@ func (p *Pool) gitEnv(ctx context.Context, dir string, env []string, args ...str
 	ctx, cancel := context.WithTimeout(ctx, 2*time.Minute)
 	defer cancel()
 	cmd := exec.CommandContext(ctx, "git", append([]string{"-C", dir}, args...)...)
-	cmd.Env = append(append(append([]string(nil), p.env...), env...),
+	cmd.Env = append(append(p.childEnv(), env...),
 		"GIT_TERMINAL_PROMPT=0", "GCM_INTERACTIVE=never", "GIT_ASKPASS=", "SSH_ASKPASS=", "GIT_SSH_COMMAND=ssh -oBatchMode=yes")
 	out, err := cmd.CombinedOutput()
 	if err != nil {

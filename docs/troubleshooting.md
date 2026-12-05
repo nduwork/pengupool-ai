@@ -13,7 +13,10 @@ PenguPool looks for agents on your login shell's `PATH`. Check the agent runs in
   pulls weights.
 - **"Not in the decision format":** pick a System One decision model. General chat models aren't
   supported for triage.
-- **Online:** check the address and the API key.
+- **Online:** check the address and the API key. *Secret not set* means the key it names is gone:
+  enter it under Settings → **Environment**. *isn't set in the host's environment* means an
+  environment-variable key the host can't see; the app starts the host with a clean environment, so
+  save the key under Settings → **Environment** instead, or start the host yourself with the variable set.
 
 After a change, **Save provider** and run **Check connection** again; a model is used for triage only
 after its check passes.

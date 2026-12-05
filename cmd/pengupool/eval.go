@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/nduwork/pengupool-ai/internal/pool"
+	"github.com/nduwork/pengupool-ai/internal/secrets"
 )
 
 // cmdEval: `eval` replays the owner's exchanges (their Claude Code transcripts, or the bundled
@@ -51,7 +52,7 @@ func cmdEval(args []string) error {
 	if err != nil {
 		return err
 	}
-	r, err := pool.Eval(cfg, filepath.Join(cfgDir, "keys"), eps)
+	r, err := pool.Eval(cfg, secrets.Dir(cfgDir), eps)
 	if err != nil {
 		return err
 	}

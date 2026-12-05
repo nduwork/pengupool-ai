@@ -111,26 +111,37 @@ func TestChatTriageModelRemovedWithANote(t *testing.T) {
 	}
 }
 
-// A saved model removed for another fault (a bad address) leaves no note: the note claims an
-// unsupported format.
-func TestRemovedWithoutANote(t *testing.T) {
+// Only a retired kind or format retires a saved model (secrets v1, A7 step 1): one with a fault of its
+// own (a bad address, a key that is empty or no longer valid) is kept, and shows why, rather than
+// vanish; a retired type is still dropped.
+func TestOnlyARetiredKindOrFormatDropsAModel(t *testing.T) {
 	st, err := store.Open(t.TempDir())
 	if err != nil {
 		t.Fatal(err)
 	}
 	cfg := st.Config()
-	cfg.Decision.Active = "ollama"
+	cfg.Decision.Active = "jev"
 	cfg.Decision.Providers = map[string]store.ProviderConfig{
 		"ollama": {Type: "ollama", Format: "ollama-systemone", Address: "ftp://x", Model: "m"},
+		"jev":    {Type: "jev", Format: "systemone", Address: "https://jev.example/v1", KeyRef: "keyfile:../nope"},
+		"meta":   {Type: "meta", Format: "meta-chat", Address: "https://api.meta.ai/v1", Model: "m"},
 	}
 	_ = st.SaveConfig(cfg)
 	New(Options{Store: st, Exe: "pengupool"})
-	if d := st.Config().Decision; len(d.Providers) != 0 || len(d.Removed) != 0 {
-		t.Fatalf("decision = %+v", d)
+	d := st.Config().Decision
+	if _, ok := d.Providers["meta"]; ok {
+		t.Fatal("a retired type was kept")
+	}
+	if _, ok := d.Providers["ollama"]; !ok {
+		t.Fatal("a model with a bad address was dropped")
+	}
+	if jev, ok := d.Providers["jev"]; !ok || jev.KeyRef != "" || d.Active != "jev" {
+		t.Fatalf("the keyless model was not kept with its key cleared: %+v", d)
 	}
 }
 
-// The saved key goes only to the saved address: listing models at any other address sends a typed key or none.
+// A key goes only where a saved provider already sends it: the picked key_ref is never sent to an address the
+// request names, nor a host variable no provider uses (security review of #179).
 func TestProviderModelsKeepsTheKeyToItsAddress(t *testing.T) {
 	var auths []string
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -143,24 +154,31 @@ func TestProviderModelsKeepsTheKeyToItsAddress(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Setenv("PP_TEST_SAVED_KEY", "saved-key")
+	t.Setenv("PP_TEST_PICKED_KEY", "typed")
 	p := New(Options{Store: st, Exe: "pengupool"}) // (it drops online providers at start, so save after)
 	cfg := st.Config()
-	cfg.Decision.Providers = map[string]store.ProviderConfig{"other": {Type: "other", Format: "openai-chat", Address: srv.URL + "/v1", Model: "m", KeyRef: "env:PP_TEST_SAVED_KEY"}}
+	cfg.Decision.Providers = map[string]store.ProviderConfig{
+		"other": {Type: "other", Format: "openai-chat", Address: srv.URL + "/v1", Model: "m", KeyRef: "env:PP_TEST_SAVED_KEY"},
+		"jev":   {Type: "jev", Format: "systemone", Address: srv.URL + "/v3", Model: "m", KeyRef: "env:PP_TEST_PICKED_KEY"},
+	}
 	if err := st.SaveConfig(cfg); err != nil {
 		t.Fatal(err)
 	}
 	ctx := context.Background()
 	for _, in := range []providerModelsIn{
 		{Type: "other"}, // the saved address
-		{Type: "other", Address: srv.URL + "/v1/"}, // the same, with a slash
-		{Type: "other", Address: srv.URL + "/v2"},  // another address
-		{Type: "other", Address: srv.URL + "/v2", Key: "typed"},
+		{Type: "other", Address: srv.URL + "/v1/"},                                  // the same, with a slash
+		{Type: "other", Address: srv.URL + "/v2"},                                   // another address
+		{Type: "other", Address: srv.URL + "/v2", KeyRef: "env:PP_TEST_PICKED_KEY"}, // a picked key to an address the request names
+		{Type: "other", KeyRef: "env:HOME"},                                         // a host variable no provider uses
+		{Type: "other", Address: srv.URL + "/v3", KeyRef: "env:PP_TEST_PICKED_KEY"}, // where jev already sends it
+		{Type: "other", KeyRef: "env:PP_TEST_PICKED_KEY"},                           // jev's key to other's address
 	} {
 		if _, err := p.providerModels(ctx, in); err != nil {
 			t.Fatal(err)
 		}
 	}
-	if want := []string{"Bearer saved-key", "Bearer saved-key", "", "Bearer typed"}; !slices.Equal(auths, want) {
+	if want := []string{"Bearer saved-key", "Bearer saved-key", "", "", "", "Bearer typed", ""}; !slices.Equal(auths, want) {
 		t.Fatalf("auth headers %q, want %q", auths, want)
 	}
 }

@@ -512,7 +512,7 @@ func (p *Pool) launchTeam(ctx context.Context, a protocol.Approval) (any, error)
 		for _, m := range started {
 			_ = p.hub.Kill(context.Background(), m.SessionID)
 			if m.Worktree != "" {
-				_ = removeWorktree(repo.Path, m.Worktree, m.Branch, true)
+				_ = removeWorktree(p.childEnv(), repo.Path, m.Worktree, m.Branch, true)
 			}
 		}
 		p.resolveApproval(a.ID, "denied")
@@ -625,7 +625,7 @@ func (p *Pool) startMember(ctx context.Context, team *protocol.Team, repo protoc
 	})
 	if err != nil {
 		if m.Worktree != "" && !m.OwnerFolder {
-			_ = removeWorktree(repo.Path, m.Worktree, m.Branch, true)
+			_ = removeWorktree(p.childEnv(), repo.Path, m.Worktree, m.Branch, true)
 		}
 		return m, err
 	}
@@ -721,7 +721,7 @@ func (p *Pool) placeHelper(ctx context.Context, in placeIn) (any, error) {
 	}); err != nil {
 		_ = p.hub.Kill(context.Background(), m.SessionID)
 		if m.Worktree != "" {
-			_ = removeWorktree(repo.Path, m.Worktree, m.Branch, true)
+			_ = removeWorktree(p.childEnv(), repo.Path, m.Worktree, m.Branch, true)
 		}
 		return nil, err
 	}
@@ -998,20 +998,26 @@ var lfsGuard = regexp.MustCompile(`^command -v git-lfs >/dev/null 2>&1 \|\| \{ (
 // untracked files are hooks git-lfs generated, it forces: deleting them first would not do, as git's
 // own status check in a worktree checked out within the last second runs the LFS filter, and git-lfs
 // writes them again. rollback also drops the branch a failed launch just created (safe -d only: it
-// refuses a branch with commits).
-func removeWorktree(repo, wt, branch string, rollback bool) error {
+// refuses a branch with commits). Its git calls get env (the pool's childEnv): a branch delete runs the
+// reference-transaction hook, which must never see a decision key.
+func removeWorktree(env []string, repo, wt, branch string, rollback bool) error {
 	args := []string{"-C", repo, "worktree", "remove", wt}
 	if work, gen, err := worktreeChanges(wt); err == nil && len(work) == 0 && len(gen) > 0 {
 		args = append(args, "--force")
 	}
-	if out, err := exec.Command("git", args...).CombinedOutput(); err != nil {
+	git := func(args ...string) *exec.Cmd {
+		cmd := exec.Command("git", args...)
+		cmd.Env = env
+		return cmd
+	}
+	if out, err := git(args...).CombinedOutput(); err != nil {
 		if _, serr := os.Stat(wt); !errors.Is(serr, fs.ErrNotExist) {
 			return fmt.Errorf("git worktree remove: %s", strings.TrimSpace(string(out)))
 		}
-		_ = exec.Command("git", "-C", repo, "worktree", "prune").Run()
+		_ = git("-C", repo, "worktree", "prune").Run()
 	}
 	if rollback && branch != "" {
-		_ = exec.Command("git", "-C", repo, "branch", "-d", branch).Run()
+		_ = git("-C", repo, "branch", "-d", branch).Run()
 	}
 	return nil
 }
@@ -1085,7 +1091,7 @@ func (p *Pool) closeHelper(ctx context.Context, in closeIn) (any, error) {
 	}
 	result := map[string]any{}
 	if removable && m.Worktree != "" {
-		if err := removeWorktree(repo.Path, m.Worktree, "", false); err != nil {
+		if err := removeWorktree(p.childEnv(), repo.Path, m.Worktree, "", false); err != nil {
 			result["worktree"] = "kept: " + err.Error()
 		} else {
 			result["worktree"] = "removed (" + why + "); branch " + m.Branch + " kept"

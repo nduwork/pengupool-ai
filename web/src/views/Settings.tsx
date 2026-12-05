@@ -19,15 +19,17 @@ import { pairBlocker, serveLine, type MuseRefusal, type MuseServe, type Tailscal
 import { RestartAllSheet } from "./RestartAllSheet";
 import { agentsRunning, busyNow, restartActive, restartLabel, restartSummary, type RestartItem } from "./restartAll";
 import { formatName, type RemovedModel } from "./triage";
+import { Environment, KeyPicker, SecretsNotice } from "./Environment";
 
 // Settings, one subpanel per topic: General (the host, updates, terminal history, the daily backup),
-// Agents (which are installed, Claude Code on Ollama), Decision model, GitHub (the account and sync),
-// Tailscale, Muse app and SSH hosts.
+// Agents (which are installed, Claude Code on Ollama), Environment (the API keys), Decision model,
+// GitHub (the account and sync), Tailscale, Muse app and SSH hosts.
 
 // [id, label, icon]
 const SECTIONS: Array<[string, string, ReactElement]> = [
   ["general", "General", <Settings2 key="s" />],
   ["agents", "Agents", <Terminal key="a" />],
+  ["environment", "Environment", <KeyRound key="e" />],
   ["models", "Decision model", <Sparkles key="p" />],
   ["github", "GitHub", <GitBranch key="g" />],
   ["tailscale", "Tailscale", <Waypoints key="t" />],
@@ -62,8 +64,10 @@ export function Settings(): ReactElement {
         </nav>
         <div className="min-w-0 flex-1 overflow-auto">
           <div className="mx-auto max-w-3xl p-6">
+            <SecretsNotice />
             {section === "general" ? <General /> : null}
             {section === "agents" ? <Agents /> : null}
+            {section === "environment" ? <Environment /> : null}
             {section === "models" ? <Providers /> : null}
             {section === "github" ? <GitHub /> : null}
             {section === "tailscale" ? <Tailscale /> : null}
@@ -91,7 +95,16 @@ interface ProviderCfg {
   name?: string;
   address: string;
   model?: string;
+  /** secret:model/<name> (an API key under Settings › Environment), env:<VAR>, or "". */
   key_ref?: string;
+  /** From the host only: why the saved key can't be used now. Never sent back. */
+  key_error?: string;
+}
+
+/** A provider's settings as provider.save takes them: without the host's key_error. */
+function settingsOf(p: ProviderCfg): ProviderCfg {
+  const { key_error: _, ...rest } = p;
+  return rest;
 }
 
 interface ProvidersResp {
@@ -102,8 +115,8 @@ interface ProvidersResp {
   /** Saved models the host removed because triage no longer speaks their format. */
   removed?: RemovedModel[] | null;
   defaults: Record<string, ProviderCfg>;
-  /** The host's folder of pasted keys, e.g. ~/.pengupool-ai/keys. */
-  key_dir?: string;
+  /** The API keys saved under Settings › Environment (secrets.list's names), for the key picker. */
+  keys?: string[];
 }
 
 // Two kinds of decision model, one slot: local hosted (Ollama) and online (Jev). Either is chosen with Use for triage.
@@ -121,11 +134,11 @@ export function shownModel(value: string, offered: string[] | null, saved: boole
   return saved || offered === null || offered.includes(value) ? value : "";
 }
 
-/** The provider's models, listed by the provider itself (with the typed or saved key). With a capability,
+/** The provider's models, listed by the provider itself (with the picked or saved key). With a capability,
  * only the Ollama models that declare it (Ollama's own /api/show), and only those can be picked. */
 function ProviderModel({
   type,
-  typedKey,
+  keyRef,
   hasKey,
   value,
   onChange,
@@ -137,7 +150,7 @@ function ProviderModel({
   saved = true,
 }: {
   type: string;
-  typedKey: string;
+  keyRef: string;
   hasKey: boolean;
   value: string;
   onChange: (m: string) => void;
@@ -162,13 +175,13 @@ function ProviderModel({
       return;
     }
     const t = window.setTimeout(() => {
-      app.conn.request<string[]>("provider.models", { type, key: typedKey === "" ? undefined : typedKey, address, capability }).then(setModels, (e: Error) => {
+      app.conn.request<string[]>("provider.models", { type, key_ref: keyRef === "" ? undefined : keyRef, address, capability }).then(setModels, (e: Error) => {
         setModels([]);
         setError(e.message.replace(/^unavailable: /, ""));
       });
     }, 400);
     return () => window.clearTimeout(t);
-  }, [type, typedKey, hasKey, n, address, capability]);
+  }, [type, keyRef, hasKey, n, address, capability]);
   const list = models ?? [];
   const strict = capability !== undefined;
   const shown = strict ? shownModel(value, models, saved) : value;
@@ -187,7 +200,7 @@ function ProviderModel({
                 ? (hint ?? `No ${noun} found.`)
                 : hasKey
                   ? "The provider listed no models; type one."
-                  : "Add the API key above to choose from the provider's models."
+                  : "Pick the API key above to choose from the provider's models."
               : `${list.length} ${list.length === 1 ? noun.replace(/s$/, "") : noun} found.`
       }
     >
@@ -263,7 +276,6 @@ function Providers(): ReactElement {
   const [type, setType] = useState("ollama");
   // One draft per provider type; selecting a type never activates it.
   const [drafts, setDrafts] = useState<Record<string, ProviderCfg>>({});
-  const [key, setKey] = useState("");
   const [check, setCheck] = useState<CheckResp | "running" | null>(null);
   const [n, setN] = useState(0);
   useEffect(() => {
@@ -271,13 +283,21 @@ function Providers(): ReactElement {
       if (r === undefined) return;
       setData(r);
       const d: Record<string, ProviderCfg> = {};
-      for (const t of TYPES) d[t.id] = r.providers?.[t.id] ?? r.defaults[t.id];
+      for (const t of TYPES) d[t.id] = settingsOf(r.providers?.[t.id] ?? r.defaults[t.id]);
       setDrafts(d);
     });
   }, [n]);
+  // A key added from the picker refreshes only the key list: the provider drafts, the picked key among
+  // them, stay as typed.
+  const refreshKeys = async (): Promise<void> => {
+    const r = await app.call<{ name: string }[]>("secrets.list", { kind: "model" });
+    if (r !== undefined) setData((d) => (d === null ? d : { ...d, keys: (r ?? []).map((k) => k.name) }));
+  };
   if (data === null) return <p className="text-label text-faint">Loading…</p>;
   const draft = drafts[type];
-  const saved = data.providers?.[type];
+  const savedView = data.providers?.[type];
+  const saved = savedView === undefined ? undefined : settingsOf(savedView);
+  const keyError = savedView?.key_error ?? "";
   const unchanged = saved !== undefined && JSON.stringify(draft) === JSON.stringify(saved);
   const passed = unchanged && (data.checked ?? []).includes(type);
   const set = (k: keyof ProviderCfg, v: string): void => setDrafts({ ...drafts, [type]: { ...draft, [k]: v } });
@@ -287,7 +307,9 @@ function Providers(): ReactElement {
       ? "unsaved"
       : !unchanged
         ? "dirty"
-        : check === "running"
+        : keyError !== ""
+          ? "needskey"
+          : check === "running"
           ? "checking"
           : check !== null && !check.ok
             ? "failed"
@@ -296,10 +318,11 @@ function Providers(): ReactElement {
               : passed
                 ? "passed"
                 : "unchecked";
-  const next = state === "unsaved" || state === "dirty" ? "save" : state === "failed" || state === "unchecked" ? "check" : state === "passed" ? "use" : "";
+  const next = state === "unsaved" || state === "dirty" || state === "needskey" ? "save" : state === "failed" || state === "unchecked" ? "check" : state === "passed" ? "use" : "";
   const status: Record<typeof state, ReactNode> = {
     unsaved: "Save these settings, then check the connection.",
     dirty: "Unsaved changes. Save them and check again, or Discard changes to go back to the saved settings.",
+    needskey: "Needs a key: pick one above and save, then check the connection. Check connection and Use for triage stay off until then.",
     checking: "Checking the saved settings: a yes/no, a pick-one and a score question…",
     failed: "The check failed, so Use for triage stays off. Fix the settings, save, and check again.",
     unchecked: "Not checked since the last save. Use for triage turns on once Check connection passes.",
@@ -340,7 +363,6 @@ function Providers(): ReactElement {
             onClick={() => {
               setType(t.id);
               setCheck(null);
-              setKey("");
             }}
             className={cn("h-7 flex-1 whitespace-nowrap rounded-md px-2", type === t.id ? "bg-panel font-medium shadow-sm" : "text-muted-foreground")}
           >
@@ -361,26 +383,12 @@ function Providers(): ReactElement {
           <Input value={draft.address} onChange={(e) => set("address", e.target.value)} className="font-mono" />
         </Label>
         {type !== "ollama" ? (
-          <div className="grid grid-cols-2 gap-3">
-            <Label hint={keyHint(saved?.key_ref, type, data.key_dir)}>
-              API key
-              <Input type="password" value={key} onChange={(e) => setKey(e.target.value)} autoComplete="off" />
-            </Label>
-            <Label hint="Or reference an environment variable of the host.">
-              Key reference
-              <Input
-                value={draft.key_ref?.startsWith("env:") === true ? draft.key_ref : ""}
-                onChange={(e) => set("key_ref", e.target.value)}
-                placeholder={`env:${type.toUpperCase()}_API_KEY`}
-                className="font-mono"
-              />
-            </Label>
-          </div>
+          <KeyPicker value={draft.key_ref ?? ""} keys={data.keys ?? []} onChange={(r) => set("key_ref", r)} onAdded={() => void refreshKeys()} error={unchanged ? keyError : undefined} />
         ) : null}
         {type === "ollama" ? (
           <ProviderModel
             type={type}
-            typedKey={key}
+            keyRef={draft.key_ref ?? ""}
             hasKey
             address={draft.address}
             value={draft.model ?? ""}
@@ -401,12 +409,8 @@ function Providers(): ReactElement {
           <Button
             variant={next === "save" ? "default" : "secondary"}
             onClick={async () => {
-              const r = await app.call("provider.save", {
-                provider: { ...draft, type },
-                key: key === "" ? undefined : key,
-              });
+              const r = await app.call("provider.save", { provider: { ...draft, type } });
               if (r !== undefined) {
-                setKey("");
                 setCheck(null); // the result described the settings before this save
                 setN(n + 1);
                 toast.success("Saved. Run the connection check before relying on it.");
@@ -420,7 +424,7 @@ function Providers(): ReactElement {
           </Button>
           <Button
             variant={next === "check" ? "default" : "secondary"}
-            disabled={!unchanged || state === "checking"}
+            disabled={!unchanged || state === "checking" || state === "needskey"}
             title="Asks the saved model a yes/no, a pick-one and a score question with plain answers, and grades its replies"
             onClick={async () => {
               setCheck("running");
@@ -615,8 +619,8 @@ function Nodes(): ReactElement {
   return (
     <div>
       <H title="SSH hosts">
-        Run workers on other machines over your system OpenSSH (ssh config, ProxyJump and host keys apply). Log in with your keys, or with a password that PenguPool can keep in the
-        Keychain. Opening a host switches the whole app to it, like a remote window in an editor: its sessions, teams, skills, memories and settings. PenguPool installs or
+        Run workers on other machines over your system OpenSSH (ssh config, ProxyJump and host keys apply). Log in with your keys (add a key with a passphrase to your ssh-agent), or with a password that
+        PenguPool can save in a file only your account can read. Opening a host switches the whole app to it, like a remote window in an editor: its sessions, teams, skills, memories and settings. PenguPool installs or
         updates itself there (macOS or Linux) and reaches it through an SSH port forward; no remote listener is opened. Switch back with the menu at the top left.
       </H>
       <Card className="mb-4 divide-y divide-border">
@@ -631,7 +635,7 @@ function Nodes(): ReactElement {
 }
 
 function loginSummary(nd: NodeView): string {
-  if (nd.auth === "password") return nd.saved_password === true ? "password, saved in Keychain" : "password, not saved";
+  if (nd.auth === "password") return nd.saved_password === true ? "password, saved" : "password, not saved";
   return nd.identity_file !== undefined ? `key ${nd.identity_file.replace(/^\/Users\/[^/]+/, "~")}` : "keys and agent";
 }
 
@@ -727,8 +731,8 @@ function UnlockForm({ nd, onDone }: { nd: NodeView; onDone: () => void }): React
       }}
     >
       <Input type="password" autoComplete="off" autoFocus className="w-56" value={pw} onChange={(e) => setPw(e.target.value)} placeholder={`Password for ${nd.address}`} />
-      <LabeledSwitch checked={save} onCheckedChange={setSave} label="Save in Keychain" />
-      <span className="text-caption text-muted-foreground">{save ? "Reconnects on its own after restarts." : "Kept in memory; asked again after the host restarts."}</span>
+      <LabeledSwitch checked={save} onCheckedChange={setSave} label="Save the password" />
+      <span className="text-caption text-muted-foreground">{save ? "Saved in a file only your account can read; reconnects on its own after restarts." : "Kept in memory; asked again after the host restarts."}</span>
       <Button type="submit" variant="default" size="sm" disabled={busy || pw === ""} className="ml-auto">
         {busy ? "Connecting…" : "Connect"}
       </Button>
@@ -785,9 +789,9 @@ function AddHost(): ReactElement {
         <div className="mt-3 space-y-3">
           <Input type="password" autoComplete="off" className="w-full sm:w-72" value={pw} onChange={(e) => setPw(e.target.value)} placeholder="Password" />
           <div className="flex flex-col gap-2">
-            <LabeledSwitch checked={save} onCheckedChange={setSave} label="Save the password in the Keychain" />
+            <LabeledSwitch checked={save} onCheckedChange={setSave} label="Save the password" />
             <p className="pl-11 text-caption text-muted-foreground">
-              {save ? "The host reconnects on its own after restarts and network drops." : "Kept in memory only: after the host restarts it waits for you to enter the password again."}
+              {save ? "Saved in a file only your account can read: the host reconnects on its own after restarts and network drops." : "Kept in memory only: after the host restarts it waits for you to enter the password again."}
             </p>
             <LabeledSwitch checked={trust} onCheckedChange={setTrust} label="Trust the host's key on first connect" />
             <p className="pl-11 text-caption text-muted-foreground">Accepts the key of a host this machine has never connected to. A changed key is always refused.</p>
@@ -1756,10 +1760,3 @@ function TailscaleChecklist({ rev, onChanged }: { rev: number; onChanged: () => 
 }
 
 /** Where a decision model's key lives, for the API key field's hint. */
-function keyHint(ref: string | undefined, type: string, dir = "PenguPool's keys folder"): string {
-  const file = `a ${type} file in ${dir}`;
-  if (ref?.startsWith("keyfile:") === true) return `A key is saved in ${file}: only your account can read it.`;
-  if (ref?.startsWith("keychain:") === true) return `A key from an earlier version is in the macOS Keychain; it moves to ${file} when next used.`;
-  if (ref?.startsWith("env:") === true) return `Read from the host's ${ref.slice(4)} environment variable.`;
-  return `A key you paste is saved in ${file}, which only your account can read; never in settings.`;
-}

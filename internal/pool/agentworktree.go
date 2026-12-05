@@ -254,7 +254,7 @@ func (p *Pool) agentWorktreeCard(s store.Session, ask worktreeAsk) string {
 		Decorate: func(n *store.Session) { n.MadeBy, n.MadeKey, n.MadeAt = by, key, time.Now().UTC() },
 	})
 	if err != nil {
-		_ = removeWorktree(main, wt, map[bool]string{true: ask.branch}[ask.newBranch], true)
+		_ = removeWorktree(p.childEnv(), main, wt, map[bool]string{true: ask.branch}[ask.newBranch], true)
 		return fmt.Sprintf("%s. It made no card: %v.", pinned, err)
 	}
 	if _, err := p.teamGroup(ctx, groupIn{SessionID: x.ID, ParentID: s.ID}); err != nil {

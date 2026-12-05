@@ -270,7 +270,7 @@ func TestExpireQueuedYieldsToADeliveryAndARestart(t *testing.T) {
 }
 
 // TestMain gives the tests a home of their own: nothing a test starts may touch the developer's
-// ~/.claude.json or ~/.codex.
+// ~/.claude.json, ~/.codex or Keychain.
 func TestMain(m *testing.M) {
 	home, err := os.MkdirTemp("", "pool-test-home-*")
 	if err != nil {

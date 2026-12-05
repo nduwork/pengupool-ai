@@ -42,7 +42,8 @@ type Node struct {
 	Auth string `json:"auth,omitempty"`
 	// IdentityFile is the private key PenguPool set up for this node, if any.
 	IdentityFile string `json:"identity_file,omitempty"`
-	// SavedPassword means the password is in the OS vault; otherwise it is held in memory only.
+	// SavedPassword means the password is saved in the secrets store (secret:ssh/<id>); otherwise it is
+	// held in memory only.
 	SavedPassword bool `json:"saved_password,omitempty"`
 }
 
@@ -163,6 +164,21 @@ type Config struct {
 	// AgentPermissionsGrant is what the owner's "allowed" covers, as commands ("experience search"):
 	// the list when they said yes. A moved app or a retry rewrites only these, never a longer list.
 	AgentPermissionsGrant []string `json:"agent_permissions_grant,omitempty"`
+	// SecretsSetup is 1 once secrets v1's clean setup finished (pool.secretsSetup): the earlier
+	// versions' keys and saved passwords are cleared and their Keychain items deleted.
+	SecretsSetup int `json:"secrets_setup,omitempty"`
+	// SecretsCleared names what the clean setup cleared, for Settings' one-time notice ("Re-enter: …");
+	// emptied when the owner dismisses it.
+	SecretsCleared []string `json:"secrets_cleared,omitempty"`
+	// KeychainPending are the earlier versions' Keychain items the clean setup has still to delete, by
+	// exact service and account: tried again at each start until gone (doctor lists them).
+	KeychainPending []KeychainItem `json:"keychain_pending,omitempty"`
+}
+
+// KeychainItem names one macOS Keychain item exactly.
+type KeychainItem struct {
+	Service string `json:"service"`
+	Account string `json:"account"`
 }
 
 // AgentPermission is what PenguPool wrote for one agent: the file, the lines it added (a line the
@@ -191,8 +207,8 @@ type AgentModels struct {
 }
 
 // ProviderConfig is one saved decision provider. KeyRef names where the key lives:
-// "keyfile:<name>" (the store's keys folder), "env:<VAR>", or an earlier version's
-// "keychain:<account>"; the key itself is never in this file.
+// "secret:model/<name>" (an API key in the store's secrets folder) or "env:<VAR>" (the host's own
+// environment); "" for none. The key itself is never in this file.
 type ProviderConfig struct {
 	Type    string `json:"type"`   // ollama | jev
 	Format  string `json:"format"` // systemone | ollama-systemone

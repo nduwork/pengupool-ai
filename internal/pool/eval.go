@@ -265,8 +265,8 @@ var errNoModel = errors.New("no decision model is configured: nothing can be cla
 // evalExit ends the process on an interrupt; a test replaces it.
 var evalExit = os.Exit
 
-// Eval replays episodes through a temporary pool using cfg's decision model, whose keyfile: key is
-// read from keyDir (the owner's store's keys folder).
+// Eval replays episodes through a temporary pool using cfg's decision model, whose secret:model/ key
+// is read from keyDir (the owner's store's secrets folder).
 func Eval(cfg store.Config, keyDir string, eps []Episode) (EvalReport, error) {
 	if len(eps) == 0 {
 		return EvalReport{}, errors.New("no episodes to replay")

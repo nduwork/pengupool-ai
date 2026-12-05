@@ -72,6 +72,41 @@ check-ins are answered right there; a permission prompt is answered in the agent
 model answers some check-ins for you from your recorded decisions; anything on the floor (pushes,
 merges, deletions, releases and similar) still comes to you.
 
+## Environment and API keys
+
+Settings → **Environment** keeps the secrets the host uses itself. Today these are the decision
+model's **API keys**. Each is a file in your store's `secrets/model` folder that only your account can
+read (`0600`, in a `0700` folder). A key is never shown again once saved: you can **Replace** it or
+**Delete** it, and Delete is off while a decision model uses it. API keys are never passed to agent
+sessions or to the tools PenguPool runs.
+
+A decision model's **API key** picks one of:
+
+- **a saved key**, by name (or **Add a key…** to save one on the spot);
+- **Environment variable…**, a variable such as `OPENAI_API_KEY` read from the host's own environment
+  at each call. The app starts the host with a clean environment, so this is for a host you start
+  yourself (`pengupool daemon` from a shell, systemd or a container). If the variable isn't set, the
+  model shows *isn't set in the host's environment*. The variable is removed from every session's
+  environment.
+
+Agents can't list, read, add or delete secrets; only you can, from the app or the browser.
+
+**SSH passwords.** When you unlock an SSH host with its password and choose **Save the password**,
+PenguPool keeps it in `secrets/ssh` in your store, in a file only your account can read; it no longer
+uses the Keychain, so saving works on Linux too. **Forget password** removes it. A key in your ssh-agent
+(`ssh-add <key>`) needs no saved password.
+
+**After an upgrade to 0.13.0.** Earlier releases kept these secrets in the macOS Keychain or in key
+files. On its first start 0.13.0 clears them instead of moving them: a decision model's `keychain:`
+and `keyfile:` keys, every saved SSH password and the old `keys/` folder. A banner at the top of every
+Settings page lists what to enter again, until you dismiss it. Keys named by environment variable are kept.
+On a Mac it also deletes the Keychain items this store's own records name, by exact name: the account
+of each `keychain:` key, and the `PenguPool SSH` item of each host that had a saved password. If one
+couldn't be deleted (a locked keychain, say), `pengupool doctor` names it and the next start tries
+again. Any other PenguPool item stays in the Keychain (one this store's records don't name, such as another
+store's or an older install's). To remove one, open **Keychain Access**, search for `PenguPool`, and delete the
+items whose kind is *application password* and whose name is `PenguPool` or `PenguPool SSH`.
+
 ## Restart and quit
 
 Quitting the app leaves the host and its sessions running. Settings → General → **Restart host**

@@ -259,7 +259,7 @@ func (p *Pool) addMember(ctx context.Context, teamID string, c protocol.Formatio
 	}
 	drop := func() { // a new worktree made for a builder that did not start goes with it
 		if made {
-			_ = removeWorktree(repo.Path, folder, map[bool]string{true: c.Branch}[c.NewBranch], true)
+			_ = removeWorktree(p.childEnv(), repo.Path, folder, map[bool]string{true: c.Branch}[c.NewBranch], true)
 		}
 	}
 	m, err := p.startMember(ctx, team, *repo, task, protocol.ProposedMember{Name: slug(repo.Name), Role: "sme", Assignment: assignment, Harness: c.Harness, Model: c.Model, Folder: folder}, "")

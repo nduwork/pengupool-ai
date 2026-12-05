@@ -15,7 +15,7 @@ image. Building from source with `make install` also links it into `~/.local/bin
 | `attach <session>` | Attach this terminal to a session |
 | `kill <session>` | Stop a session |
 | `web` | Print the browser app's URL for the running host |
-| `doctor [--fix] [--restore]` | Check this machine: agent CLIs, keychain, what reaches the Compass |
+| `doctor [--fix] [--restore]` | Check this machine: agent CLIs, secrets left to clear after an upgrade, what reaches the Compass |
 | `experience export FILE` / `experience import FILE` | Back up or restore helpers' journals |
 | `daemon [--store DIR] [--http ADDR]` | Run the host yourself (the app normally does this) |
 | `version` | Print the version |

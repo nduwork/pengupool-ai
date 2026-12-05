@@ -86,7 +86,7 @@ func (p *Pool) launch(ctx context.Context, in launchIn) (any, error) {
 		// nothing of its own (safe -d: a branch from a From that HEAD does not contain stays). Any
 		// pretrust entry for the folder stays in the agent's list: harmless, as the folder is gone.
 		if trust != "" {
-			_ = removeWorktree(repo.Path, cwd, map[bool]string{true: in.Source.Branch}[in.Source.NewBranch], true)
+			_ = removeWorktree(p.childEnv(), repo.Path, cwd, map[bool]string{true: in.Source.Branch}[in.Source.NewBranch], true)
 		}
 		return nil, err
 	}
@@ -119,7 +119,9 @@ func (p *Pool) addWorktree(ctx context.Context, repo protocol.Repo, src sourceIn
 			args = append(args, src.From)
 		}
 	}
-	if out, err := exec.CommandContext(ctx, "git", args...).CombinedOutput(); err != nil {
+	add := exec.CommandContext(ctx, "git", args...)
+	add.Env = p.childEnv() // a post-checkout hook runs: never with a decision key
+	if out, err := add.CombinedOutput(); err != nil {
 		return "", invalid("git worktree add: %s", strings.TrimSpace(string(out)))
 	}
 	return wt, nil
@@ -223,11 +225,11 @@ func (p *Pool) spawn(ctx context.Context, r spawnReq) (store.Session, error) {
 	}
 	cmd, env, err := harness.Spec(r.Harness, harness.Params{
 		SessionID: r.ID, Name: r.Name, Cwd: r.Cwd, Exe: p.exe, StoreDir: p.st.Dir(), Wrap: wrap,
-		Model: r.Model, Effort: r.Effort, Resume: r.Resume, Command: r.Command, Env: p.env,
+		Model: r.Model, Effort: r.Effort, Resume: r.Resume, Command: r.Command, Env: p.childEnv(),
 		SkillRepo: p.skillRepo(r.SkillID), ReadDirs: appendNonEmpty(slices.Clone(r.ReadDirs), tmp), // the temp folder needs no prompt to write
 	})
 	if plain {
-		env = append([]string(nil), p.env...) // a plain shell is no session: none of the session markers
+		env = p.childEnv() // a plain shell is no session: none of the session markers
 	}
 	if err != nil {
 		if strings.HasPrefix(err.Error(), "harness_unavailable") {
@@ -345,7 +347,7 @@ func (p *Pool) clone(ctx context.Context, raw, dest string) (string, error) {
 		args = append([]string{"-c", "credential.https://github.com.helper=", "-c", "credential.https://github.com.helper=!" + gh + " auth git-credential"}, args...)
 	}
 	cmd := exec.CommandContext(ctx, "git", args...)
-	cmd.Env = append(append([]string(nil), p.env...),
+	cmd.Env = append(p.childEnv(),
 		"GIT_TERMINAL_PROMPT=0", "GCM_INTERACTIVE=never", "GIT_ASKPASS=", "SSH_ASKPASS=",
 		"GIT_SSH_COMMAND=ssh -oBatchMode=yes")
 	if out, err := cmd.CombinedOutput(); err != nil {
