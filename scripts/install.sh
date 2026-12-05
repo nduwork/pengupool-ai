@@ -179,8 +179,9 @@ main() {
   # Only files and folders: a link (l; h, a hard link) or a device could point a later member outside.
   # The first column of tar -tv is the type, in GNU tar, bsdtar and busybox alike.
   tar -tvzf "$pkg" >"$TMP/types" || die "the tarball can't be read (nothing was installed)"
-  if grep -qv '^[-d]' "$TMP/types"; then
-    die "the tarball has a member that is not a file or folder ($(grep -v '^[-d]' "$TMP/types" | head -n 1)); nothing was installed"
+  # bsdtar lists a hard link as a plain file followed by "link to".
+  if grep -qv '^[-d]' "$TMP/types" || grep -q ' link to ' "$TMP/types"; then
+    die "the tarball has a member that is not a file or folder ($(grep -v '^[-d]' "$TMP/types" | head -n 1)$(grep ' link to ' "$TMP/types" | head -n 1)); nothing was installed"
   fi
   mkdir "$TMP/x"
   tar -xzf "$pkg" -C "$TMP/x"

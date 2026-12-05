@@ -922,11 +922,20 @@ func worktreeState(repo, wt, branch, base string) (removable bool, reason string
 // out, so a worktree nobody touched would otherwise never be clean. Those come back as generated,
 // absolute paths.
 func worktreeChanges(wt string) (work, generated []string, err error) {
-	out, err := exec.Command("git", "-C", wt, "status", "--porcelain", "-z", "--untracked-files=all").Output()
+	return worktreeChangesEnv(nil, wt)
+}
+
+// worktreeChangesEnv is worktreeChanges with git run in env (nil: the host's).
+func worktreeChangesEnv(env []string, wt string) (work, generated []string, err error) {
+	st := exec.Command("git", "-C", wt, "status", "--porcelain", "-z", "--untracked-files=all")
+	st.Env = env
+	out, err := st.Output()
 	if err != nil {
 		return nil, nil, err
 	}
-	hooks, _ := exec.Command("git", "-C", wt, "rev-parse", "--path-format=absolute", "--git-path", "hooks").Output()
+	hk := exec.Command("git", "-C", wt, "rev-parse", "--path-format=absolute", "--git-path", "hooks")
+	hk.Env = env
+	hooks, _ := hk.Output()
 	hookDir := realPath(strings.TrimSpace(string(hooks)))
 	recs := strings.Split(string(out), "\x00")
 	for i := 0; i < len(recs); i++ {

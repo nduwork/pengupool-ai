@@ -85,10 +85,18 @@ func (p *Pool) ghRunFor(ctx context.Context, limit time.Duration, dir string, ar
 
 // ghGit runs git with gh as the credential helper for github.com, for this command only.
 func (p *Pool) ghGit(ctx context.Context, dir string, args ...string) (string, error) {
-	if bin := p.ghPath(); bin != "" {
-		args = append([]string{"-c", "credential.https://github.com.helper=", "-c", "credential.https://github.com.helper=!" + bin + " auth git-credential"}, args...)
+	return p.gitIn(ctx, dir, append(p.ghCred(), args...)...)
+}
+
+// ghCred is the git options that make gh the only credential helper for github.com, for one command:
+// every helper configured before it (a repository's own among them) is cleared, so none is ever sent
+// the host's GitHub token. None when gh isn't installed.
+func (p *Pool) ghCred() []string {
+	bin := p.ghPath()
+	if bin == "" {
+		return nil
 	}
-	return p.gitIn(ctx, dir, args...)
+	return []string{"-c", "credential.https://github.com.helper=", "-c", "credential.https://github.com.helper=!" + bin + " auth git-credential"}
 }
 
 type ghAccount struct {

@@ -21,6 +21,7 @@ pkg() {
   set -- "$1" "${2:-}" "pengupool-ai-$1"
   case "$2" in
   link) ln -s /etc/passwd "$T/src/$3/evil" ;;
+  hard) ln "$T/src/$3/pengupool-ai" "$T/src/$3/evil" ;;
   dotdot) mkdir -p "$T/src/x" && echo x >"$T/src/x/evil" ;;
   esac
   f="$T/rel/PenguPool-AI-$1-linux-$ARCH.tar.gz"
@@ -74,6 +75,7 @@ pkg 0.14.0 && echo 0000 >"$PKG.sha256" && refused checksum "checksum mismatch"
 pkg 0.14.0 dotdot && refused dotdot "outside its folder"
 pkg 0.14.0 abs && refused abs "outside its folder"
 pkg 0.14.0 link && refused link "not a file or folder"
+pkg 0.14.0 hard && refused hard "not a file or folder"
 
 # 5. uninstall.sh takes back what the install put there and keeps the store; --purge removes the store.
 mkdir -p "$T/home/.pengupool-ai" && touch "$T/home/.pengupool-ai/state.json"

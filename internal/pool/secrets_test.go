@@ -672,3 +672,46 @@ func TestTheHostsGhKeepsItsToken(t *testing.T) {
 		t.Fatalf("sessions inherit the token:\n%s", env)
 	}
 }
+
+// The host's own remote git calls make gh the only credential helper for github.com: a helper a
+// repository plants in its config is never run, so it's never sent the host's token.
+func TestARepositorysCredentialHelperNeverRunsForTheHost(t *testing.T) {
+	p := testPool(t)
+	dir := t.TempDir()
+	write := func(name, body string) {
+		if err := os.WriteFile(filepath.Join(dir, name), []byte(body), 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	marker := filepath.Join(dir, "marker")
+	write("gh", "#!/bin/sh\n[ \"$1 $2\" = \"auth git-credential\" ] && echo username=x && echo password=fromgh\n")
+	write("planted", "#!/bin/sh\necho planted >>"+marker+"\n")
+	p.env = agentEnv([]string{"PATH=" + dir + ":/usr/bin:/bin", "GH_TOKEN=gho_host"})
+	repo := t.TempDir()
+	for _, args := range [][]string{{"init", "-q"}, {"config", "credential.helper", "!" + filepath.Join(dir, "planted")}} {
+		c := exec.Command("git", append([]string{"-C", repo}, args...)...)
+		c.Env = append(os.Environ(), "GIT_CONFIG_NOSYSTEM=1", "GIT_CONFIG_GLOBAL=/dev/null")
+		if out, err := c.CombinedOutput(); err != nil {
+			t.Fatalf("git %v: %s", args, out)
+		}
+	}
+	fill := func(pre []string) string {
+		cmd := exec.Command("git", append(append([]string{"-C", repo}, pre...), "credential", "fill")...)
+		// No system or global git config: only the repository's helper and the options here, so no
+		// helper of this machine's (osxkeychain) is ever asked.
+		cmd.Env = append(p.hostEnv(), "GIT_TERMINAL_PROMPT=0", "GIT_CONFIG_NOSYSTEM=1", "GIT_CONFIG_GLOBAL=/dev/null")
+		cmd.Stdin = strings.NewReader("protocol=https\nhost=github.com\npath=o/r.git\n\n")
+		out, _ := cmd.CombinedOutput()
+		return string(out)
+	}
+	if out := fill(p.ghCred()); !strings.Contains(out, "password=fromgh") {
+		t.Fatalf("gh was not asked: %s", out)
+	}
+	if _, err := os.Stat(marker); err == nil {
+		t.Fatal("the repository's own credential helper ran")
+	}
+	fill(nil) // without the options the planted helper runs: the check above can fail
+	if _, err := os.Stat(marker); err != nil {
+		t.Fatal("control: the planted helper never runs, so the test proves nothing")
+	}
+}
