@@ -162,6 +162,7 @@ type Pool struct {
 	madeMu          sync.Mutex                // counts and makes agent-made cards one at a time (agentworktree.go)
 	keysDir         string                    // Options.KeyDir: empty means the store's secrets folder
 	hubNotes        atomic.Pointer[[]string]  // what the last library sync or helper migration left undone, for the Helper hub
+	setupDone       chan struct{}             // closed once secrets v1's clean setup is over (its Keychain deletes run in the background)
 	keySaveMu       sync.Mutex                // one API key write, delete or provider save at a time: a delete never races a save that names the key
 
 	reposCache atomic.Pointer[ghRepos] // the GitHub account's repositories

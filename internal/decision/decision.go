@@ -492,7 +492,7 @@ func Redact(v any) any {
 
 // KeyNotSet is a decision model's key error when no key is saved for it: none picked, an
 // earlier version's key the clean setup cleared, or an API key since deleted.
-const KeyNotSet = "secret not set: enter it under Settings › Environment"
+const KeyNotSet = "Secret not set: enter it under Settings › Environment"
 
 // EnvKeyMissing is the key error of an env: reference whose variable the host's environment lacks.
 func EnvKeyMissing(v string) string {

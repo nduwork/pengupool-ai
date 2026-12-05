@@ -206,11 +206,14 @@ func Read(root, kind, name string) (string, error) {
 	if fi, err := f.Stat(); err != nil || !fi.Mode().IsRegular() {
 		return "", fmt.Errorf("the secret %s/%s is not a plain file", kind, name)
 	}
-	b, err := io.ReadAll(io.LimitReader(f, MaxValue+2))
+	b, err := io.ReadAll(io.LimitReader(f, MaxValue+3))
 	if err != nil {
 		return "", fmt.Errorf("the secret %s/%s cannot be read", kind, name)
 	}
-	v := strings.TrimSuffix(string(b), "\n")
+	v := strings.TrimSuffix(strings.TrimSuffix(string(b), "\n"), "\r")
+	if len(v) > MaxValue {
+		return "", fmt.Errorf("the secret %s/%s is longer than %d bytes", kind, name, MaxValue)
+	}
 	if v == "" {
 		return "", ErrNotSet
 	}
@@ -286,6 +289,17 @@ var SecurityPath = "/usr/bin/security"
 // SecurityTimeout bounds every security(1) call, so a hang fails the delete instead of the start.
 var SecurityTimeout = 10 * time.Second
 
+// ErrTimeout is a security(1) call that ran past SecurityTimeout (a locked keychain waiting on a prompt).
+var ErrTimeout = errors.New("security timed out")
+
+// In a test binary security(1) starts as a file that doesn't exist: a test reaches the delete only by
+// pointing SecurityPath at a fake in its temp folder (and testGuard refuses anything else).
+func init() {
+	if testing.Testing() {
+		SecurityPath = "/nonexistent/pengupool-no-security-in-tests"
+	}
+}
+
 // DeleteKeychainItem deletes one item an earlier version kept in the macOS Keychain, named by exact
 // service and account: one `security delete-generic-password -s <service> -a <account>`, never a
 // search and never a delete by service alone. Exit 44 (no such item) counts as gone. It is the only
@@ -303,7 +317,7 @@ func DeleteKeychainItem(service, account string) error {
 	cmd.WaitDelay = time.Second
 	err := cmd.Run()
 	if ctx.Err() != nil {
-		return fmt.Errorf("security timed out after %s", SecurityTimeout)
+		return fmt.Errorf("%w after %s", ErrTimeout, SecurityTimeout)
 	}
 	var ee *exec.ExitError
 	if err == nil || errors.As(err, &ee) && ee.ExitCode() == 44 {
@@ -313,8 +327,9 @@ func DeleteKeychainItem(service, account string) error {
 }
 
 // testGuard keeps every test away from the real Keychain: under go test, security(1) runs only when
-// path, with every symbolic link resolved, is inside the temp folder (where t.TempDir puts a fake).
-// /usr/bin/security, or a link in the temp folder pointing at it, is refused before anything runs.
+// path, with every symbolic link resolved, is inside the temp folder (where t.TempDir puts a fake) and
+// is not the real security(1). /usr/bin/security, or a link anywhere pointing at it (even with TMPDIR
+// set to /usr), is refused before anything runs.
 func testGuard(path string) error {
 	if !testing.Testing() {
 		return nil
@@ -322,6 +337,9 @@ func testGuard(path string) error {
 	refuse := fmt.Errorf("refused under go test: %s is not a fake security in the test's temp folder", path)
 	real, err := filepath.EvalSymlinks(path)
 	if err != nil {
+		return refuse
+	}
+	if sys, err := filepath.EvalSymlinks("/usr/bin/security"); err == nil && sys == real {
 		return refuse
 	}
 	tmp, err := filepath.EvalSymlinks(os.TempDir())
@@ -332,4 +350,17 @@ func testGuard(path string) error {
 		return refuse
 	}
 	return nil
+}
+
+// Scrub replaces a secret, and any printed prefix of it of 8 or more characters, with [secret]: an
+// error from a provider or ssh may echo what it was sent. A value under 8 characters is left alone: it
+// can't be told from ordinary words, and replacing it everywhere would garble the message.
+func Scrub(msg, value string) string {
+	if len(value) < 8 {
+		return msg
+	}
+	for n := len(value); n >= 8; n-- {
+		msg = strings.ReplaceAll(msg, value[:n], "[secret]")
+	}
+	return msg
 }

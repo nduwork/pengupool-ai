@@ -24,8 +24,8 @@ export function Environment(): ReactElement {
   const [n, setN] = useState(0);
   useEffect(() => {
     void app.call<APIKey[]>("secrets.list", { kind: "model" }).then((r) => setKeys(r ?? []));
-    void app.call<{ secrets_cleared?: string[] | null; store?: string }>("settings.get").then((r) => {
-      setNotice(r?.secrets_cleared ?? []);
+    void app.call<{ secrets_notice?: string[] | null; store?: string }>("settings.get").then((r) => {
+      setNotice(r?.secrets_notice ?? []);
       setStore(r?.store ?? "");
     });
   }, [n]);
@@ -130,7 +130,7 @@ function KeyRow({ k, onChanged }: { k: APIKey; onChanged: () => void }): ReactEl
           </Button>
         </span>
       </div>
-      {used ? <p className="mt-1 text-caption text-faint">Delete is off while a model uses it: pick another key there first.</p> : null}
+      {used ? <p className="mt-1 text-caption text-muted-foreground">Delete is off while a model uses it: pick another key there first.</p> : null}
       {replacing ? (
         <form onSubmit={(e) => void replace(e)} className="mt-2 flex gap-2">
           <Input
@@ -141,9 +141,21 @@ function KeyRow({ k, onChanged }: { k: APIKey; onChanged: () => void }): ReactEl
             autoComplete="off"
             spellCheck={false}
             placeholder="New key"
+            autoFocus
           />
           <Button size="sm" type="submit" disabled={value === ""}>
-            Save
+            Replace
+          </Button>
+          <Button
+            size="sm"
+            variant="ghost"
+            type="button"
+            onClick={() => {
+              setValue("");
+              setReplacing(false);
+            }}
+          >
+            Cancel
           </Button>
         </form>
       ) : null}
@@ -220,8 +232,8 @@ export function KeyPicker({
               {k}
             </option>
           ))}
-          <option value="__env">Environment variable…</option>
           <option value="__add">Add a key…</option>
+          <option value="__env">Environment variable…</option>
         </Select>
       </Label>
       {c.mode === "env" && !adding ? (
@@ -247,7 +259,7 @@ export function KeyPicker({
         />
       ) : null}
       {error !== undefined && error !== "" ? (
-        <p role="alert" className="text-caption text-danger">
+        <p role="status" className="text-caption text-warning">
           {error}
         </p>
       ) : null}

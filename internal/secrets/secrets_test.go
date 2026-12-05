@@ -1,6 +1,7 @@
 package secrets
 
 import (
+	"errors"
 	"io/fs"
 	"os"
 	"path/filepath"
@@ -256,11 +257,11 @@ func useSecurity(t *testing.T, path string) {
 	t.Cleanup(func() { SecurityPath = old })
 }
 
-// TestMain keeps every test off the real Keychain: security(1) is a file that doesn't exist until a
-// test installs a fake.
-func TestMain(m *testing.M) {
-	SecurityPath = filepath.Join(os.TempDir(), "no-security-in-tests")
-	os.Exit(m.Run())
+// The package's init points SecurityPath at a missing file outside the temp folder in every test binary.
+func TestATestStartsWithoutSecurity(t *testing.T) {
+	if SecurityPath != "/nonexistent/pengupool-no-security-in-tests" || testGuard(SecurityPath) == nil {
+		t.Fatalf("SecurityPath %q in a test", SecurityPath)
+	}
 }
 
 // The hard guard: under go test, the real /usr/bin/security never runs, nor a link to it in the temp
@@ -279,11 +280,16 @@ func TestTheRealSecurityIsRefusedInTests(t *testing.T) {
 	if err := DeleteKeychainItem("PenguPool", "provider-jev"); err == nil || !strings.Contains(err.Error(), "refused under go test") {
 		t.Fatalf("a link to the real security: %v", err)
 	}
-	if b, _ := os.ReadFile(log); len(b) != 0 {
-		t.Fatalf("security ran: %q", b)
-	}
 	if testGuard(filepath.Join(filepath.Dir(log), "security")) != nil {
 		t.Fatal("the fake in the temp folder is refused")
+	}
+	t.Setenv("TMPDIR", "/usr/bin") // the temp folder can't make the real one a fake
+	useSecurity(t, "/usr/bin/security")
+	if err := DeleteKeychainItem("PenguPool", "provider-jev"); err == nil || !strings.Contains(err.Error(), "refused under go test") {
+		t.Fatalf("the real security with TMPDIR=/usr/bin: %v", err)
+	}
+	if b, _ := os.ReadFile(log); len(b) != 0 {
+		t.Fatalf("security ran: %q", b)
 	}
 }
 
@@ -299,7 +305,30 @@ func TestASecurityThatHangsTimesOut(t *testing.T) {
 	t.Cleanup(func() { SecurityTimeout = old })
 	start := time.Now()
 	err := DeleteKeychainItem("PenguPool", "provider-jev")
-	if err == nil || !strings.Contains(err.Error(), "timed out") || time.Since(start) > 5*time.Second {
+	if !errors.Is(err, ErrTimeout) || time.Since(start) > 5*time.Second {
 		t.Fatalf("a hung security: %v after %s", err, time.Since(start))
+	}
+}
+
+// A secret file over MaxValue is an error, never a truncated key.
+func TestAnOversizedSecretIsAnError(t *testing.T) {
+	root := t.TempDir()
+	if err := Write(root, KindModel, "big", "x"); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(root, KindModel, "big"), []byte(strings.Repeat("x", MaxValue+1)), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if v, err := Read(root, KindModel, "big"); err == nil || v != "" {
+		t.Fatalf("an oversized secret read as %d bytes, %v", len(v), err)
+	}
+}
+
+func TestScrub(t *testing.T) {
+	if got := Scrub("denied: sk-proj-abcdef123 and sk-proj-ab…", "sk-proj-abcdef123"); got != "denied: [secret] and [secret]…" {
+		t.Fatalf("scrub %q", got)
+	}
+	if got := Scrub("an error at line 7", "e"); got != "an error at line 7" {
+		t.Fatalf("a short value garbled the message: %q", got)
 	}
 }

@@ -98,10 +98,14 @@ uses the Keychain, so saving works on Linux too. **Forget password** removes it.
 
 **After an upgrade to 0.13.0.** Earlier releases kept these secrets in the macOS Keychain or in key
 files. On its first start 0.13.0 clears them instead of moving them: a decision model's `keychain:`
-and `keyfile:` keys and every saved SSH password, PenguPool's Keychain items (only its own, by exact
-name) and the old `keys/` folder. A banner at the top of Settings → **Environment** lists what to enter
-again. Keys named by environment variable are kept. If a Keychain item couldn't be deleted,
-`pengupool doctor` names it and the next start tries again.
+and `keyfile:` keys, every saved SSH password and the old `keys/` folder. A banner at the top of
+Settings → **Environment** lists what to enter again. Keys named by environment variable are kept.
+On a Mac it also deletes the Keychain items this store's own records name, by exact name: the account
+of each `keychain:` key, and the `PenguPool SSH` item of each host that had a saved password. If one
+couldn't be deleted (a locked keychain, say), `pengupool doctor` names it and the next start tries
+again. Any other PenguPool item stays in the Keychain (one this store's records don't name, such as another
+store's or an older install's). To remove one, open **Keychain Access**, search for `PenguPool`, and delete the
+items whose kind is *application password* and whose name is `PenguPool` or `PenguPool SSH`.
 
 ## Restart and quit
 

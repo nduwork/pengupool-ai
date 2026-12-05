@@ -209,6 +209,14 @@ func useSecurity(t *testing.T, path string) {
 	t.Cleanup(func() { secrets.SecurityPath = old })
 }
 
+// setupPool starts a pool on st and waits for its clean setup, Keychain deletes included.
+func setupPool(t *testing.T, st *store.Store) *Pool {
+	t.Helper()
+	p := New(Options{Store: st, Exe: "pengupool"})
+	<-p.setupDone
+	return p
+}
+
 func setKeychainOS(t *testing.T, goos string) {
 	old := keychainOS
 	keychainOS = goos
@@ -251,13 +259,12 @@ func legacyStore(t *testing.T) *store.Store {
 	return st
 }
 
+// Exactly the pairs the fixture's records name: jev's keychain: account and the two hosts with a saved
+// password. No provider-<type> guess (ollama's keyfile: names no Keychain item), and never node-c.
 var wantKeychainCalls = []string{
 	"delete-generic-password -s PenguPool -a provider-jev",
-	"delete-generic-password -s PenguPool -a provider-meta",
-	"delete-generic-password -s PenguPool -a provider-ollama",
 	"delete-generic-password -s PenguPool SSH -a node-a",
 	"delete-generic-password -s PenguPool SSH -a node-b",
-	"delete-generic-password -s PenguPool SSH -a node-c",
 }
 
 // The clean setup (secrets v1, A7): every provider and host kept with its secret cleared, keys/ gone,
@@ -269,6 +276,7 @@ func TestTheCleanSetup(t *testing.T) {
 	var logs []string
 	var mu sync.Mutex
 	p := New(Options{Store: st, Exe: "pengupool", Logf: func(f string, a ...any) { mu.Lock(); logs = append(logs, fmt.Sprintf(f, a...)); mu.Unlock() }})
+	<-p.setupDone
 	cfg := st.Config()
 	if len(cfg.Decision.Providers) != 2 || cfg.Decision.Providers["jev"].KeyRef != "" || cfg.Decision.Providers["ollama"].KeyRef != "" || cfg.Decision.Active != "jev" {
 		t.Fatalf("providers = %+v", cfg.Decision)
@@ -289,9 +297,9 @@ func TestTheCleanSetup(t *testing.T) {
 			t.Fatalf("%s was touched: %v", keep, err)
 		}
 	}
-	wantCleared := []string{"the jev decision model's API key", "the ollama decision model's API key", "the password of SSH host box", "the password of SSH host lab"}
-	if !slices.Equal(cfg.SecretsCleared, wantCleared) {
-		t.Fatalf("notice = %q", cfg.SecretsCleared)
+	wantCleared := []string{"the Local hosted decision model's API key", "the Online / cloud decision model's API key", "the SSH password for box", "the SSH password for lab"}
+	if !slices.Equal(cfg.SecretsNotice, wantCleared) {
+		t.Fatalf("notice = %q", cfg.SecretsNotice)
 	}
 	got := jsonOf(t, mustCall(t, p, "decision.providers", struct{}{}))
 	if !strings.Contains(got, `"key_error":"`+decision.KeyNotSet+`"`) {
@@ -304,6 +312,9 @@ func TestTheCleanSetup(t *testing.T) {
 	slices.Sort(calls)
 	if !slices.Equal(calls, wantKeychainCalls) {
 		t.Fatalf("security calls:\n%s", strings.Join(calls, "\n"))
+	}
+	if strings.Contains(strings.Join(calls, "\n"), "node-c") {
+		t.Fatal("a host without a saved password was named") // node-c has none
 	}
 	if cfg.SecretsSetup != 1 || len(cfg.KeychainPending) != 0 {
 		t.Fatalf("marker %d, pending %v", cfg.SecretsSetup, cfg.KeychainPending)
@@ -320,10 +331,10 @@ func TestTheCleanSetup(t *testing.T) {
 		t.Fatal("a key value reached the log")
 	}
 	mustCall(t, p, "settings.save", map[string]any{"secrets_notice_seen": true})
-	if st.Config().SecretsCleared != nil {
+	if st.Config().SecretsNotice != nil {
 		t.Fatal("the notice was not dismissed")
 	}
-	New(Options{Store: st, Exe: "pengupool"}) // with the marker set: nothing again
+	setupPool(t, st) // with the marker set: nothing again
 	if calls := argv(); len(calls) != 0 {
 		t.Fatalf("security called again: %q", calls)
 	}
@@ -335,22 +346,38 @@ func TestTheCleanSetupRetriesAFailedKeychainDelete(t *testing.T) {
 	setKeychainOS(t, "darwin")
 	argv, setCode := fakeSecurity(t, "51")
 	st := legacyStore(t)
-	New(Options{Store: st, Exe: "pengupool"})
+	setupPool(t, st)
 	if len(argv()) != len(wantKeychainCalls) || st.Config().SecretsSetup != 0 || len(st.Config().KeychainPending) != len(wantKeychainCalls) {
 		t.Fatalf("after a failed delete: marker %d, pending %v", st.Config().SecretsSetup, st.Config().KeychainPending)
 	}
-	notice := st.Config().SecretsCleared
+	notice := st.Config().SecretsNotice
+	// Between the two starts the owner saves box's password again, in this version: the retry only
+	// deletes, and keeps that password.
+	if err := secrets.Write(secrets.Dir(st.Dir()), secrets.KindSSH, "node-a", "new-password"); err != nil {
+		t.Fatal(err)
+	}
+	_ = st.Update(func(s *store.State) error {
+		for i := range s.Nodes {
+			if s.Nodes[i].ID == "node-a" {
+				s.Nodes[i].SavedPassword = true
+			}
+		}
+		return nil
+	})
 	setCode("44") // gone already: counts as deleted
-	New(Options{Store: st, Exe: "pengupool"})
+	setupPool(t, st)
+	if v, err := secrets.Read(secrets.Dir(st.Dir()), secrets.KindSSH, "node-a"); err != nil || v != "new-password" || !slices.ContainsFunc(st.State().Nodes, func(n store.Node) bool { return n.ID == "node-a" && n.SavedPassword }) {
+		t.Fatalf("the retry cleared a password saved in this version: %q %v", v, err)
+	}
 	calls := argv()
 	slices.Sort(calls)
 	if !slices.Equal(calls, wantKeychainCalls) || st.Config().SecretsSetup != 1 || len(st.Config().KeychainPending) != 0 {
 		t.Fatalf("retry: %q, marker %d", calls, st.Config().SecretsSetup)
 	}
-	if !slices.Equal(st.Config().SecretsCleared, notice) {
-		t.Fatalf("the retry changed the notice: %q", st.Config().SecretsCleared)
+	if !slices.Equal(st.Config().SecretsNotice, notice) {
+		t.Fatalf("the retry changed the notice: %q", st.Config().SecretsNotice)
 	}
-	New(Options{Store: st, Exe: "pengupool"})
+	setupPool(t, st)
 	if calls := argv(); len(calls) != 0 {
 		t.Fatalf("called after success: %q", calls)
 	}
@@ -362,14 +389,14 @@ func TestTheCleanSetupIsIdempotent(t *testing.T) {
 	setKeychainOS(t, "darwin")
 	useSecurity(t, filepath.Join(t.TempDir(), "security")) // no security at all
 	st := legacyStore(t)
-	New(Options{Store: st, Exe: "pengupool"})
+	setupPool(t, st)
 	first := st.Config()
 	if first.SecretsSetup != 0 || len(first.KeychainPending) == 0 {
 		t.Fatalf("without security: marker %d", first.SecretsSetup)
 	}
-	New(Options{Store: st, Exe: "pengupool"})
+	setupPool(t, st)
 	again := st.Config()
-	if !slices.Equal(again.SecretsCleared, first.SecretsCleared) || !slices.Equal(again.KeychainPending, first.KeychainPending) || jsonOf(t, again.Decision) != jsonOf(t, first.Decision) {
+	if !slices.Equal(again.SecretsNotice, first.SecretsNotice) || !slices.Equal(again.KeychainPending, first.KeychainPending) || jsonOf(t, again.Decision) != jsonOf(t, first.Decision) {
 		t.Fatalf("a second run changed the state:\n%+v\n%+v", first, again)
 	}
 }
@@ -383,7 +410,7 @@ func TestTheCleanSetupWithoutAKeychain(t *testing.T) {
 	cfg := st.Config()
 	cfg.Decision.Providers["jev"] = store.ProviderConfig{Type: "jev", Format: "systemone", Address: "https://jev.example/v1", KeyRef: "env:JEV_KEY"}
 	_ = st.SaveConfig(cfg)
-	New(Options{Store: st, Exe: "pengupool"})
+	setupPool(t, st)
 	if calls := argv(); len(calls) != 0 {
 		t.Fatalf("security on Linux: %q", calls)
 	}
@@ -398,6 +425,22 @@ func TestTheCleanSetupWithoutAKeychain(t *testing.T) {
 	fresh := testPool(t)
 	if calls := argv(); len(calls) != 0 || fresh.st.Config().SecretsSetup != 1 {
 		t.Fatalf("a new store: %q, marker %d", calls, fresh.st.Config().SecretsSetup)
+	}
+	// On a Mac, a store with providers and key files but no keychain: key and no saved password names
+	// no Keychain item, so it deletes none (the items a guess would name may be another store's).
+	st = legacyStore(t)
+	cfg = st.Config()
+	cfg.Decision.Providers["jev"] = store.ProviderConfig{Type: "jev", Format: "systemone", Address: "https://jev.example/v1", KeyRef: "env:JEV_KEY"}
+	_ = st.SaveConfig(cfg)
+	_ = st.Update(func(s *store.State) error {
+		for i := range s.Nodes {
+			s.Nodes[i].SavedPassword = false
+		}
+		return nil
+	})
+	setupPool(t, st)
+	if calls := argv(); len(calls) != 0 || st.Config().SecretsSetup != 1 {
+		t.Fatalf("a Mac store whose records name no item: %q, marker %d", calls, st.Config().SecretsSetup)
 	}
 }
 
@@ -422,6 +465,7 @@ func TestSecretsCanary(t *testing.T) {
 	}
 	var logs []string
 	p := New(Options{Store: st, Exe: "pengupool", Logf: func(f string, a ...any) { mu.Lock(); logs = append(logs, fmt.Sprintf(f, a...)); mu.Unlock() }})
+	<-p.setupDone
 	t.Setenv("PP_CANARY_ENV", envCanary)
 	p.env = append(p.env, "PP_CANARY_ENV="+envCanary)
 	var replies []any
@@ -445,23 +489,56 @@ func TestSecretsCanary(t *testing.T) {
 	}
 }
 
-// A security(1) that hangs fails each delete after secrets.SecurityTimeout; the host still starts, the
-// marker stays unset and every pair stays pending for the next start.
+// A security(1) that hangs (a locked keychain) fails after secrets.SecurityTimeout and ends this start's
+// deletes: one call, so a start waits one timeout, not one per item. The host still starts, the marker
+// stays unset and every pair stays pending for the next start.
 func TestTheCleanSetupOutlivesAHungSecurity(t *testing.T) {
 	setKeychainOS(t, "darwin")
 	dir := t.TempDir()
-	if err := os.WriteFile(filepath.Join(dir, "security"), []byte("#!/bin/sh\nexec sleep 30\n"), 0o755); err != nil {
+	if err := os.WriteFile(filepath.Join(dir, "security"), []byte("#!/bin/sh\necho \"$*\" >> "+filepath.Join(dir, "argv")+"\nexec sleep 30\n"), 0o755); err != nil {
 		t.Fatal(err)
 	}
 	useSecurity(t, filepath.Join(dir, "security"))
 	old := secrets.SecurityTimeout
-	secrets.SecurityTimeout = 100 * time.Millisecond
+	secrets.SecurityTimeout = time.Second // long enough for the fake to log its call
 	t.Cleanup(func() { secrets.SecurityTimeout = old })
 	st := legacyStore(t)
 	start := time.Now()
-	New(Options{Store: st, Exe: "pengupool"})
+	p := New(Options{Store: st, Exe: "pengupool"})
+	if time.Since(start) >= secrets.SecurityTimeout {
+		t.Fatalf("New waited on the Keychain: %s", time.Since(start))
+	}
+	<-p.setupDone
 	cfg := st.Config()
 	if cfg.SecretsSetup != 0 || len(cfg.KeychainPending) != len(wantKeychainCalls) || time.Since(start) > 10*time.Second {
 		t.Fatalf("after a hung security: marker %d, pending %d, %s", cfg.SecretsSetup, len(cfg.KeychainPending), time.Since(start))
+	}
+	if b, _ := os.ReadFile(filepath.Join(dir, "argv")); strings.Count(string(b), "\n") != 1 {
+		t.Fatalf("calls after the first timeout: %q", b)
+	}
+}
+
+// If the earlier key files can't be removed, the setup stops before the Keychain and the marker: it is
+// never marked done over plaintext key files left behind, and runs again at the next start.
+func TestTheCleanSetupStopsWhenKeysStay(t *testing.T) {
+	setKeychainOS(t, "darwin")
+	argv, _ := fakeSecurity(t, "0")
+	st := legacyStore(t)
+	keys := filepath.Join(st.Dir(), "keys")
+	if err := os.Chmod(keys, 0o500); err != nil { // its files can't be unlinked
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.Chmod(keys, 0o700) })
+	setupPool(t, st)
+	if cfg := st.Config(); cfg.SecretsSetup != 0 || len(cfg.KeychainPending) == 0 {
+		t.Fatalf("with keys/ kept: marker %d, pending %d", cfg.SecretsSetup, len(cfg.KeychainPending))
+	}
+	if calls := argv(); len(calls) != 0 {
+		t.Fatalf("security ran with keys/ kept: %q", calls)
+	}
+	_ = os.Chmod(keys, 0o700)
+	setupPool(t, st)
+	if _, err := os.Stat(keys); !os.IsNotExist(err) || st.Config().SecretsSetup != 1 {
+		t.Fatalf("the next start: keys/ %v, marker %d", err, st.Config().SecretsSetup)
 	}
 }

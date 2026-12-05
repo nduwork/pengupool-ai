@@ -15,6 +15,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"strings"
 	"testing"
 
@@ -30,7 +31,6 @@ func TestMain(m *testing.M) {
 	if fifo := os.Getenv(AskpassEnv); fifo != "" {
 		os.Exit(Askpass(fifo, os.Args[1:]))
 	}
-	secrets.SecurityPath = filepath.Join(os.TempDir(), "no-security-in-tests") // never the real Keychain
 	os.Exit(m.Run())
 }
 
@@ -538,5 +538,13 @@ func TestAppPathWithSpace(t *testing.T) {
 	v, err := m.Add(ctx, protocol.NodeAdd{Address: "testhost", Auth: "password", Password: testPassword, TrustHostKey: true})
 	if err != nil || v.Status != "up" {
 		t.Fatalf("app in a folder with a space: %+v %v", v, err)
+	}
+}
+
+// ssh gets only what it needs of the host's environment: never a decision key held in a variable.
+func TestSSHGetsOnlyWhatItNeeds(t *testing.T) {
+	got := sshEnv([]string{"PATH=/usr/bin", "HOME=/h", "SSH_AUTH_SOCK=/s", "LC_ALL=C", "OPENAI_API_KEY=sk-canary", "PENGUPOOL_TOKEN=t"})
+	if want := []string{"PATH=/usr/bin", "HOME=/h", "SSH_AUTH_SOCK=/s", "LC_ALL=C"}; !slices.Equal(got, want) {
+		t.Fatalf("ssh env %q, want %q", got, want)
 	}
 }

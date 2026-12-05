@@ -283,8 +283,8 @@ func (p *Pool) settingsGet(_ context.Context, _ struct{}) (any, error) {
 	out["github"] = p.githubStatus()
 	out["agent_permissions"] = p.agentPermissionsView()
 	out["sync"] = p.syncView()
-	out["backup"] = out["sync"]                 // the old name, kept one release
-	out["secrets_cleared"] = cfg.SecretsCleared // the clean setup's one-time notice; null once dismissed
+	out["backup"] = out["sync"]               // the old name, kept one release
+	out["secrets_notice"] = cfg.SecretsNotice // the clean setup's one-time notice; null once dismissed
 	return out, nil
 }
 
@@ -313,7 +313,7 @@ func (p *Pool) settingsSave(ctx context.Context, in settingsIn) (any, error) {
 			cfg.Network.Tailscale = strings.TrimRight(strings.TrimSpace(*in.Tailscale), "/")
 		}
 		if in.SecretsNoticeSeen {
-			cfg.SecretsCleared = nil
+			cfg.SecretsNotice = nil
 		}
 		return nil
 	})
@@ -1340,7 +1340,7 @@ func (p *Pool) Run(ctx context.Context) {
 
 type providerModelsIn struct {
 	Type   string `json:"type"`
-	KeyRef string `json:"key_ref,omitempty"` // the key picked in the form, maybe not saved with the provider yet
+	KeyRef string `json:"key_ref,omitempty"` // the key picked in the form; sent only where a saved provider already sends it
 	// Address is the form's, which may not be saved yet; else the saved provider's.
 	Address string `json:"address,omitempty"`
 	// Capability keeps only the Ollama models that declare it: decision, completion or tools.
@@ -1349,23 +1349,29 @@ type providerModelsIn struct {
 
 // providerModels lists the models a provider offers, so the model is picked rather than typed:
 // GET {address}/models (the OpenAI-compatible data[].id shape) or
-// Ollama's /api/tags. Uses the key picked in the form, else the saved one.
+// Ollama's /api/tags. A key goes only where a saved provider already sends it: the picked key_ref when
+// some saved provider at exactly this address uses it, else this provider's saved key at its saved
+// address. Any other address, or a key or host variable no provider at it uses, gets no key.
 func (p *Pool) providerModels(ctx context.Context, in providerModelsIn) (any, error) {
 	cfg := p.st.Config()
 	pc := cfg.Decision.Providers[in.Type]
-	// The saved key goes only to the saved address: a half-typed or other address gets a typed key or none.
-	savedKey := in.Address == "" || strings.TrimRight(in.Address, "/") == strings.TrimRight(pc.Address, "/")
 	if in.Address != "" {
 		pc.Address = in.Address
 	}
 	if pc.Address == "" {
 		return []string{}, nil
 	}
-	var key string
+	ref := cfg.Decision.Providers[in.Type].KeyRef
 	if in.KeyRef != "" {
-		key, _ = decision.ResolveKey(p.keyDir(), in.KeyRef)
-	} else if savedKey && pc.KeyRef != "" {
-		key, _ = decision.ResolveKey(p.keyDir(), pc.KeyRef)
+		ref = in.KeyRef
+	}
+	sent := false
+	for _, o := range cfg.Decision.Providers {
+		sent = sent || ref != "" && o.KeyRef == ref && strings.TrimRight(o.Address, "/") == strings.TrimRight(pc.Address, "/")
+	}
+	var key string
+	if sent {
+		key, _ = decision.ResolveKey(p.keyDir(), ref)
 	}
 	list, err := listProviderModels(ctx, in.Type, pc, key)
 	if err != nil || in.Type != "ollama" || in.Capability == "" {

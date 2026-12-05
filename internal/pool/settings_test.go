@@ -140,7 +140,8 @@ func TestOnlyARetiredKindOrFormatDropsAModel(t *testing.T) {
 	}
 }
 
-// The saved key goes only to the saved address: listing models at any other address sends a typed key or none.
+// A key goes only where a saved provider already sends it: the picked key_ref is never sent to an address the
+// request names, nor a host variable no provider uses (security review of #179).
 func TestProviderModelsKeepsTheKeyToItsAddress(t *testing.T) {
 	var auths []string
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -156,7 +157,10 @@ func TestProviderModelsKeepsTheKeyToItsAddress(t *testing.T) {
 	t.Setenv("PP_TEST_PICKED_KEY", "typed")
 	p := New(Options{Store: st, Exe: "pengupool"}) // (it drops online providers at start, so save after)
 	cfg := st.Config()
-	cfg.Decision.Providers = map[string]store.ProviderConfig{"other": {Type: "other", Format: "openai-chat", Address: srv.URL + "/v1", Model: "m", KeyRef: "env:PP_TEST_SAVED_KEY"}}
+	cfg.Decision.Providers = map[string]store.ProviderConfig{
+		"other": {Type: "other", Format: "openai-chat", Address: srv.URL + "/v1", Model: "m", KeyRef: "env:PP_TEST_SAVED_KEY"},
+		"jev":   {Type: "jev", Format: "systemone", Address: srv.URL + "/v3", Model: "m", KeyRef: "env:PP_TEST_PICKED_KEY"},
+	}
 	if err := st.SaveConfig(cfg); err != nil {
 		t.Fatal(err)
 	}
@@ -165,13 +169,16 @@ func TestProviderModelsKeepsTheKeyToItsAddress(t *testing.T) {
 		{Type: "other"}, // the saved address
 		{Type: "other", Address: srv.URL + "/v1/"},                                  // the same, with a slash
 		{Type: "other", Address: srv.URL + "/v2"},                                   // another address
-		{Type: "other", Address: srv.URL + "/v2", KeyRef: "env:PP_TEST_PICKED_KEY"}, // the key picked in the form
+		{Type: "other", Address: srv.URL + "/v2", KeyRef: "env:PP_TEST_PICKED_KEY"}, // a picked key to an address the request names
+		{Type: "other", KeyRef: "env:HOME"},                                         // a host variable no provider uses
+		{Type: "other", Address: srv.URL + "/v3", KeyRef: "env:PP_TEST_PICKED_KEY"}, // where jev already sends it
+		{Type: "other", KeyRef: "env:PP_TEST_PICKED_KEY"},                           // jev's key to other's address
 	} {
 		if _, err := p.providerModels(ctx, in); err != nil {
 			t.Fatal(err)
 		}
 	}
-	if want := []string{"Bearer saved-key", "Bearer saved-key", "", "Bearer typed"}; !slices.Equal(auths, want) {
+	if want := []string{"Bearer saved-key", "Bearer saved-key", "", "", "", "Bearer typed", ""}; !slices.Equal(auths, want) {
 		t.Fatalf("auth headers %q, want %q", auths, want)
 	}
 }

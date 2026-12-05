@@ -9,7 +9,6 @@ import (
 	"time"
 
 	"github.com/nduwork/pengupool-ai/internal/protocol"
-	"github.com/nduwork/pengupool-ai/internal/secrets"
 	"github.com/nduwork/pengupool-ai/internal/store"
 )
 
@@ -280,11 +279,6 @@ func TestMain(m *testing.M) {
 	os.Setenv("HOME", home)
 	os.Setenv("CODEX_HOME", filepath.Join(home, ".codex"))
 	tempRoot = filepath.Join(home, "tmp-pengupool") // the sessions' temp folders go under it, and with it
-	// No test reaches the real Keychain: the clean setup's Keychain step runs only in a test that sets
-	// keychainOS to darwin itself and points secrets.SecurityPath at a fake; until then security(1) is
-	// a file that doesn't exist (and secrets refuses anything outside the temp folder under go test).
-	keychainOS = "test"
-	secrets.SecurityPath = filepath.Join(home, "no-security-in-tests")
 	code := m.Run()
 	os.RemoveAll(home)
 	os.Exit(code)

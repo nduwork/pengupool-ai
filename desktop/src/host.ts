@@ -44,19 +44,23 @@ function run(file: string, args: string[], env: NodeJS.ProcessEnv, timeoutMs: nu
 
 let loginEnv: NodeJS.ProcessEnv | undefined;
 
-/** The user's login-shell PATH, so claude, omp, git and ssh resolve as in their terminal. Only PATH comes from the
- * login shell: its other variables (an exported API key, say) are not forwarded, so the host starts with a clean
- * environment and an env: key is for a host the owner starts. SSH_AUTH_SOCK, the ssh-agent socket the app itself
- * has, passes through, so the owner's ssh-agent works for SSH hosts. */
+/** The user's login-shell PATH, so claude, omp, git and ssh resolve as in their terminal. Only PATH and SSH_AUTH_SOCK
+ * come from the login shell: its other variables (an exported API key, say) are not forwarded, so the host starts
+ * with a clean environment and an env: key is for a host the owner starts. The shell's SSH_AUTH_SOCK (1Password's
+ * agent, say) wins over the app's own, so the owner's ssh-agent works for SSH hosts. */
 export async function userEnv(): Promise<NodeJS.ProcessEnv> {
   if (loginEnv !== undefined) return loginEnv;
   const env: NodeJS.ProcessEnv = { ...process.env };
   const shell = env.SHELL ?? "/bin/zsh";
   // A cold first launch (after an update, say) can be slow to run the shell's startup files.
-  const out = await run(shell, ["-l", "-i", "-c", 'printf "__PATH__%s__END__" "$PATH"'], env, 20000);
+  const out = await run(shell, ["-l", "-i", "-c", 'printf "__PATH__%s__END____SOCK__%s__END__" "$PATH" "$SSH_AUTH_SOCK"'], env, 20000);
   const path = out?.match(/.*__PATH__(.*?)__END__/s)?.[1]; // the last marker, as build-app.sh's sed takes; a .zlogout may print after it
   const found = path !== undefined && path !== "";
   if (found) env.PATH = path;
+  // The ssh-agent the terminal uses (a socket path, not a secret), so SSH hosts log in with its keys;
+  // launchd's own is kept when the shell sets none. No other login-shell variable is passed.
+  const sock = out?.match(/.*__SOCK__(.*?)__END__/s)?.[1];
+  if (sock !== undefined && sock !== "") env.SSH_AUTH_SOCK = sock;
   // Never leak Electron's own variables into agents.
   delete env.ELECTRON_RUN_AS_NODE;
   delete env.ELECTRON_NO_ATTACH_CONSOLE;

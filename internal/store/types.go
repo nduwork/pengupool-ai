@@ -167,9 +167,9 @@ type Config struct {
 	// SecretsSetup is 1 once secrets v1's clean setup finished (pool.secretsSetup): the earlier
 	// versions' keys and saved passwords are cleared and their Keychain items deleted.
 	SecretsSetup int `json:"secrets_setup,omitempty"`
-	// SecretsCleared names what the clean setup cleared, for Settings' one-time notice ("Re-enter: …");
+	// SecretsNotice names what the clean setup cleared, for Settings' one-time notice ("Re-enter: …");
 	// emptied when the owner dismisses it.
-	SecretsCleared []string `json:"secrets_cleared,omitempty"`
+	SecretsNotice []string `json:"secrets_notice,omitempty"`
 	// KeychainPending are the earlier versions' Keychain items the clean setup has still to delete, by
 	// exact service and account: tried again at each start until gone (doctor lists them).
 	KeychainPending []KeychainItem `json:"keychain_pending,omitempty"`

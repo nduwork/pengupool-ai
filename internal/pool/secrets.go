@@ -8,6 +8,7 @@ import (
 	"runtime"
 	"slices"
 	"strings"
+	"testing"
 
 	"github.com/nduwork/pengupool-ai/internal/protocol"
 	"github.com/nduwork/pengupool-ai/internal/secrets"
@@ -91,14 +92,14 @@ func (p *Pool) secretsSet(ctx context.Context, in secretsSetIn) (any, error) {
 	p.keySaveMu.Lock()
 	defer p.keySaveMu.Unlock()
 	if err := secrets.Write(p.keyDir(), in.Kind, in.Name, in.Value); err != nil {
-		return nil, protocol.Errorf(protocol.CodeUnavailable, "%v", err)
+		return nil, protocol.Errorf(protocol.CodeUnavailable, "%s", secrets.Scrub(err.Error(), in.Value))
 	}
 	p.logf("secrets: saved %s/%s", in.Kind, in.Name)
 	active := p.st.Config().Decision.Active
 	for _, t := range p.usedBy(in.Name) {
 		p.providerChanged(ctx, t, t == active)
 	}
-	return map[string]string{"name": in.Name}, nil
+	return map[string]string{"kind": in.Kind, "name": in.Name}, nil
 }
 
 // secretsDelete deletes an API key, refused while a model uses it.
@@ -144,74 +145,96 @@ func (p *Pool) childEnv() []string {
 	return out
 }
 
-// The Keychain items earlier versions kept: decision keys under keychainService, account
-// provider-<type>, for every provider type there ever was; saved SSH passwords under sshKeychainService,
-// account the node's id.
+// The Keychain services earlier versions used: decision keys under keychainService (account: what the
+// provider's keychain: key named); saved SSH passwords under sshKeychainService (account: the node's id).
 const (
 	keychainService    = "PenguPool"
 	sshKeychainService = "PenguPool SSH"
 )
 
-var keychainProviderTypes = []string{"ollama", "jev", "meta"}
-
-// keychainOS is the OS whose Keychain the clean setup clears: macOS only. Tests set it.
+// keychainOS is the OS whose Keychain the clean setup clears: macOS only. In a test binary it starts as
+// "test", so no test collects Keychain pairs unless it sets darwin itself (with a fake security).
 var keychainOS = runtime.GOOS
+
+func init() {
+	if testing.Testing() {
+		keychainOS = "test"
+	}
+}
 
 // secretsSetup is secrets v1's clean setup, once per store (config's secrets_setup marks it done).
 // Nothing is copied: the owner enters each secret again. Every provider and SSH host is kept; only
 // its secret is cleared, and each cleared one is logged and named in Settings' one-time notice.
 //
 //  1. (dropRetiredProviders, before this, retires a model only by its kind or format.)
-//  2. keychain: and keyfile: provider keys are cleared, in one config write that also records what was
-//     cleared and, on macOS, the Keychain items to delete; a working env: key stays. Each SSH host's
-//     saved password is cleared (saved_password false), in one state write.
+//  2. One config write clears keychain: and keyfile: provider keys (a working env: key stays) and
+//     records the whole notice, SSH hosts included, and on macOS the Keychain items to delete. Then one
+//     state write clears each SSH host's saved password (saved_password false).
 //  3. <store>/keys (the earlier anonymous key files) is removed; nothing else in the store is touched.
-//  4. On macOS, for a store an earlier version used (a key file, a keychain: or keyfile: key, or a saved
-//     password), its Keychain items are deleted by exact (service, account) pairs: never by search,
-//     never by service alone, never another service. One that fails stays in keychain_pending, is
+//     If it can't be, the setup stops here and runs again at the next start: the marker is never
+//     written over plaintext key files left behind.
+//  4. On macOS, the Keychain items this store's own records name are deleted, by exact (service,
+//     account) pairs: the account of each provider's keychain: key, and the id of each SSH host with a
+//     saved password. No guessed names (other stores share these services), never a search, never a
+//     service alone, never another service; an item no record names stays in the Keychain. One that fails stays in keychain_pending, is
 //     logged, and is tried again at the next start (only the deletion: config is already clean); it
-//     never stops the host.
+//     never stops the host. The first timeout (a locked keychain waiting on a prompt) ends this start's
+//     deletes, so a start waits at most one SecurityTimeout.
 //  5. The marker is written last, once nothing is pending. A crash before it runs 2-4 again, which
 //     then change nothing.
+//
+// Steps 2-3 run in New; step 4's deletes run in the background, so no start waits on the Keychain.
+// p.setupDone is closed once the setup is over (tests wait on it).
 func (p *Pool) secretsSetup() {
-	if p.keysDir != "" { // an evaluation's throwaway store: the owner's store is not its to change
+	p.setupDone = make(chan struct{})
+	if p.keysDir != "" || !p.secretsClear() { // keysDir: an evaluation's throwaway store, not its to change
+		close(p.setupDone)
 		return
 	}
+	go func() {
+		defer close(p.setupDone)
+		p.keychainCleanup(p.st.Config().KeychainPending)
+	}()
+}
+
+// secretsClear is the setup's steps 2-3. It says whether the Keychain step and the marker come next.
+func (p *Pool) secretsClear() bool {
 	defer secrets.Sweep(p.keyDir())
 	if p.st.Config().SecretsSetup >= 1 {
-		return
+		return false
 	}
 	keysDir := filepath.Join(p.st.Dir(), "keys")
-	_, statErr := os.Stat(keysDir)
-	var accounts, nodes []string
-	saved := false
-	for _, pc := range p.st.Config().Decision.Providers {
-		if acct, ok := strings.CutPrefix(pc.KeyRef, "keychain:"); ok && acct != "" {
-			accounts = append(accounts, acct)
-		}
-	}
+	// The SSH hosts whose password an earlier version saved, read before it is cleared. A password
+	// saved since (a secrets/ssh file) is this version's: a run again (a delete left pending) keeps it.
+	var nodes, sshCleared []string
 	for _, n := range p.st.State().Nodes {
-		if n.Kind == "ssh" {
+		if n.SavedPassword && !secrets.Exists(p.keyDir(), secrets.KindSSH, n.ID) {
 			nodes = append(nodes, n.ID)
+			sshCleared = append(sshCleared, "the SSH password for "+firstNonEmpty(n.Name, n.Address))
 		}
-		saved = saved || n.SavedPassword
 	}
 	var cleared []string
 	err := p.st.UpdateConfig(func(c *store.Config) error {
 		cleared = nil
-		legacyRef := false
+		var accounts []string
 		for t, pc := range c.Decision.Providers {
 			if strings.HasPrefix(pc.KeyRef, "keychain:") || strings.HasPrefix(pc.KeyRef, "keyfile:") {
-				legacyRef = true
+				if acct, ok := strings.CutPrefix(pc.KeyRef, "keychain:"); ok && acct != "" {
+					accounts = append(accounts, acct)
+				}
 				pc.KeyRef = ""
 				c.Decision.Providers[t] = pc
-				cleared = append(cleared, "the "+t+" decision model's API key")
+				cleared = append(cleared, "the "+modelLabel(t)+" decision model's API key")
 			}
 		}
 		slices.Sort(cleared)
-		c.SecretsCleared = append(c.SecretsCleared, cleared...)
-		if keychainOS == "darwin" && (statErr == nil || legacyRef || saved) {
-			for _, pair := range keychainPairs(*c, accounts, nodes) {
+		for _, n := range append(slices.Clone(cleared), sshCleared...) {
+			if !slices.Contains(c.SecretsNotice, n) { // a run again after a crash adds nothing twice
+				c.SecretsNotice = append(c.SecretsNotice, n)
+			}
+		}
+		if keychainOS == "darwin" {
+			for _, pair := range keychainPairs(accounts, nodes) {
 				if !slices.Contains(c.KeychainPending, pair) {
 					c.KeychainPending = append(c.KeychainPending, pair)
 				}
@@ -221,39 +244,47 @@ func (p *Pool) secretsSetup() {
 	})
 	if err != nil {
 		p.logf("secrets: the clean setup could not clear the earlier keys (tried again at the next start): %v", err)
-		return
+		return false
 	}
-	var sshCleared []string
 	err = p.st.Update(func(st *store.State) error {
-		sshCleared = nil
 		for i, n := range st.Nodes {
-			if n.SavedPassword {
+			if slices.Contains(nodes, n.ID) {
 				st.Nodes[i].SavedPassword = false
-				sshCleared = append(sshCleared, "the password of SSH host "+firstNonEmpty(n.Name, n.Address))
 			}
 		}
 		return nil
 	})
 	if err != nil {
 		p.logf("secrets: the clean setup could not clear the saved SSH passwords (tried again at the next start): %v", err)
-		return
+		return false
 	}
-	if len(sshCleared) > 0 {
-		if err := p.st.UpdateConfig(func(c *store.Config) error { c.SecretsCleared = append(c.SecretsCleared, sshCleared...); return nil }); err != nil {
-			p.logf("secrets: the notice of what to re-enter was not saved: %v", err)
-		}
+	for _, c := range cleared {
+		p.logf("secrets: cleared %s: re-enter it under Settings › Environment", c)
 	}
-	for _, c := range append(cleared, sshCleared...) {
-		p.logf("secrets: cleared %s: re-enter it under Settings › Environment (an SSH password at the host's next connect)", c)
+	for _, c := range sshCleared {
+		p.logf("secrets: cleared %s: save it again when you next unlock the host", c)
 	}
 	if err := os.RemoveAll(keysDir); err != nil {
-		p.logf("secrets: the earlier key files in %s were not removed: %v", keysDir, err)
+		p.logf("secrets: the earlier key files in %s were not removed (the clean setup runs again at the next start): %v", keysDir, err)
+		return false
 	}
+	return true
+}
+
+// keychainCleanup is the setup's step 4 and 5: it deletes the pending Keychain items, stopping at the
+// first timeout, keeps what is left for the next start, and writes the marker once nothing is.
+func (p *Pool) keychainCleanup(pending []store.KeychainItem) {
 	var left []store.KeychainItem
-	for _, it := range p.st.Config().KeychainPending {
-		if err := secrets.DeleteKeychainItem(it.Service, it.Account); err != nil {
-			p.logf("secrets: the Keychain item %s / %s was not deleted (tried again at the next start): %v", it.Service, it.Account, err)
-			left = append(left, it)
+	for i, it := range pending {
+		err := secrets.DeleteKeychainItem(it.Service, it.Account)
+		if err == nil {
+			continue
+		}
+		p.logf("secrets: the Keychain item %s / %s was not deleted (tried again at the next start): %v", it.Service, it.Account, err)
+		left = append(left, it)
+		if errors.Is(err, secrets.ErrTimeout) {
+			left = append(left, pending[i+1:]...)
+			break
 		}
 	}
 	if err := p.st.UpdateConfig(func(c *store.Config) error {
@@ -267,32 +298,29 @@ func (p *Pool) secretsSetup() {
 	}
 }
 
-// keychainPairs is every (service, account) the clean setup deletes: provider-<type> for every
-// provider type there ever was and every type in config, any account a keychain: key named, and each
-// SSH host's id. Fixed names and this store's config only: nothing is found by searching the Keychain.
-func keychainPairs(c store.Config, accounts, nodes []string) []store.KeychainItem {
+// modelLabel is a decision model kind as Settings names it.
+func modelLabel(t string) string {
+	switch t {
+	case "ollama":
+		return "Local hosted"
+	case "jev":
+		return "Online / cloud"
+	}
+	return t
+}
+
+// keychainPairs is the (service, account) pairs this store's records name: each keychain: key's account
+// and each SSH host's id that had a saved password, sorted, each once. Nothing is guessed or searched.
+func keychainPairs(accounts, nodes []string) []store.KeychainItem {
 	var out []store.KeychainItem
-	seen := map[store.KeychainItem]bool{}
-	add := func(service, account string) {
-		k := store.KeychainItem{Service: service, Account: account}
-		if account != "" && !seen[k] {
-			seen[k] = true
-			out = append(out, k)
-		}
-	}
-	types := slices.Clone(keychainProviderTypes)
-	for t := range c.Decision.Providers {
-		types = append(types, t)
-	}
-	slices.Sort(types)
-	for _, t := range types {
-		add(keychainService, "provider-"+t)
-	}
 	for _, a := range accounts {
-		add(keychainService, a)
+		out = append(out, store.KeychainItem{Service: keychainService, Account: a})
 	}
 	for _, id := range nodes {
-		add(sshKeychainService, id)
+		out = append(out, store.KeychainItem{Service: sshKeychainService, Account: id})
 	}
-	return out
+	slices.SortFunc(out, func(x, y store.KeychainItem) int {
+		return strings.Compare(x.Service+"\x00"+x.Account, y.Service+"\x00"+y.Account)
+	})
+	return slices.Compact(out)
 }

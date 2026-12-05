@@ -30,6 +30,10 @@ func TestWriteHostVersion(t *testing.T) {
 	}
 }
 
+// noSecurity builds a daemon these tests run (a real binary, outside go test's guard) with security(1)
+// at a path that doesn't exist, so it can never reach the real Keychain, whatever its store holds.
+const noSecurity = "-X github.com/nduwork/pengupool-ai/internal/secrets.SecurityPath=/nonexistent/pengupool-no-security-in-tests"
+
 // The desktop app keeps a running host only when run/host.version is the line its bundled binary
 // prints for `version` (desktop/src/host.ts). A real daemon must write exactly that line, or every
 // update leaves the old host running.
@@ -39,7 +43,7 @@ func TestDaemonWritesItsVersion(t *testing.T) {
 	}
 	dir := t.TempDir()
 	bin := filepath.Join(dir, "pengupool")
-	if out, err := exec.Command("go", "build", "-o", bin, ".").CombinedOutput(); err != nil {
+	if out, err := exec.Command("go", "build", "-ldflags", noSecurity, "-o", bin, ".").CombinedOutput(); err != nil {
 		t.Fatalf("go build: %v\n%s", err, out)
 	}
 	want, err := exec.Command(bin, "version").Output()
@@ -82,7 +86,7 @@ func TestHostOffersLostSessionsForRestore(t *testing.T) {
 		_ = exec.Command("pkill", "-f", bin).Run()
 		_ = os.RemoveAll(dir)
 	})
-	if out, err := exec.Command("go", "build", "-o", bin, ".").CombinedOutput(); err != nil {
+	if out, err := exec.Command("go", "build", "-ldflags", noSecurity, "-o", bin, ".").CombinedOutput(); err != nil {
 		t.Fatalf("go build: %v\n%s", err, out)
 	}
 	env := append(os.Environ(), "PENGUPOOL_HOME="+filepath.Join(dir, "h"), "PENGUPOOL_SESSION_ID=", "PENGUPOOL_APP=test")

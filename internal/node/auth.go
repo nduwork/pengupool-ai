@@ -118,16 +118,13 @@ func (m *Manager) openMaster(ctx context.Context, n store.Node, password string,
 	args := append([]string{"-f", "-N", "-T", "-oControlMaster=yes", "-oControlPersist=yes", "-oControlPath=" + m.controlPath(n.ID),
 		"-oConnectTimeout=10", "-oServerAliveInterval=15", hostKey}, login...)
 	cmd := exec.CommandContext(ctx, "ssh", append(args, "--", n.Address)...)
-	cmd.Env = append(os.Environ(), env...)
+	cmd.Env = append(sshEnv(os.Environ()), env...)
 	cmd.Stdin, cmd.Stdout, cmd.Stderr = nil, out, out
 	// No controlling terminal: an older ssh without SSH_ASKPASS_REQUIRE would read /dev/tty.
 	cmd.SysProcAttr = &syscall.SysProcAttr{Setsid: true}
 	if err := cmd.Run(); err != nil {
 		b, _ := os.ReadFile(out.Name())
-		msg := firstLine(string(b), err)
-		if password != "" { // an ssh or askpass that echoes what it was given never shows the password
-			msg = strings.ReplaceAll(msg, password, "[password]")
-		}
+		msg := secrets.Scrub(firstLine(string(b), err), password) // ssh never echoes it; this keeps it so
 		switch {
 		case strings.Contains(msg, "Permission denied"):
 			return fmt.Errorf("%w: %s", errRejected, msg)
@@ -417,7 +414,7 @@ func Askpass(fifo string, prompt []string) int {
 // carry it.
 func (m *Manager) savePassword(id, password string) error {
 	if err := secrets.Write(secrets.Dir(m.st.Dir()), secrets.KindSSH, id, password); err != nil {
-		return errors.New("the password could not be saved: " + strings.TrimPrefix(err.Error(), "cannot write the secret "))
+		return errors.New(secrets.Scrub(fmt.Sprintf("the password couldn't be saved: %v", err), password))
 	}
 	return nil
 }
@@ -435,4 +432,20 @@ func (m *Manager) deletePassword(id string) error {
 		return err
 	}
 	return nil
+}
+
+// sshEnv is what ssh gets of the host's environment: what it needs to find its config, keys and agent,
+// and the locale it may send. Nothing else, so a decision key the host holds in a variable never sits in
+// a long-lived ssh master.
+func sshEnv(host []string) []string {
+	var out []string
+	for _, e := range host {
+		k, _, _ := strings.Cut(e, "=")
+		switch {
+		case k == "HOME", k == "USER", k == "LOGNAME", k == "PATH", k == "SHELL", k == "TMPDIR", k == "SSH_AUTH_SOCK",
+			k == "LANG", strings.HasPrefix(k, "LC_"):
+			out = append(out, e)
+		}
+	}
+	return out
 }
