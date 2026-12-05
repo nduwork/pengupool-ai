@@ -28,6 +28,42 @@ func TestWriteHostVersion(t *testing.T) {
 	if string(b) != "pengupool 0.8.0+abc (protocol v1)\n" {
 		t.Fatalf("host.version = %q", b)
 	}
+	if fi, err := os.Stat(filepath.Join(dir, "run", "host.version")); err != nil || fi.Mode().Perm() != 0o600 {
+		t.Fatalf("host.version mode: %v %v", fi.Mode(), err)
+	}
+}
+
+// A reader (the desktop app) never sees host.version empty or half written while the daemon rewrites it.
+func TestHostVersionIsNeverReadHalfWritten(t *testing.T) {
+	dir := t.TempDir()
+	line := "pengupool 0.13.0 (protocol v1)"
+	if err := writeHostVersion(dir, line); err != nil {
+		t.Fatal(err)
+	}
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		for range 500 {
+			if err := writeHostVersion(dir, line); err != nil {
+				t.Error(err)
+				return
+			}
+		}
+	}()
+	file := filepath.Join(dir, "run", "host.version")
+	for reading := true; reading; {
+		select {
+		case <-done:
+			reading = false
+		default:
+		}
+		if b, err := os.ReadFile(file); err != nil || string(b) != line+"\n" {
+			t.Fatalf("read %q, %v", b, err)
+		}
+	}
+	if left, _ := filepath.Glob(filepath.Join(dir, "run", ".host.version-*")); len(left) != 0 {
+		t.Fatalf("temp files left: %v", left)
+	}
 }
 
 // noSecurity builds a daemon these tests run (a real binary, outside go test's guard) with security(1)
