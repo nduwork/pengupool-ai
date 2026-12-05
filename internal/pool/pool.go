@@ -192,6 +192,7 @@ func New(o Options) *Pool {
 	if logf == nil {
 		logf = func(string, ...any) {}
 	}
+	decision.HoldEnv(decision.EnvKeyNames(o.Store.Config().Decision.Providers)...) // before env is read
 	env := o.Env
 	if env == nil {
 		env = withUserPath(agentEnv(os.Environ()), os.Getenv("HOME"))

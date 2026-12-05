@@ -156,6 +156,7 @@ func (p *Pool) providerSave(ctx context.Context, in providerSaveIn) (any, error)
 	}); err != nil {
 		return nil, err
 	}
+	decision.HoldEnv(decision.EnvKeyNames(cfg.Decision.Providers)...) // a new env: key leaves the host's environment
 	p.providerChanged(ctx, pc.Type, cfg.Decision.Active == pc.Type)
 	return pc, nil
 }

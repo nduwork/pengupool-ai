@@ -16,6 +16,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"strconv"
 	"strings"
 	"time"
@@ -331,11 +332,7 @@ func spec(kind string, p Params) ([]string, []string, error) {
 		}
 		return cmd, append(env, "GEMINI_CLI_HOME="+home), nil
 	case Shell, "":
-		sh := EnvValue(p.Env, "SHELL")
-		if sh == "" {
-			sh = "/bin/zsh"
-		}
-		return []string{sh, "-l"}, env, nil
+		return []string{LoginShell(EnvValue(p.Env, "SHELL")), "-l"}, env, nil
 	case Custom:
 		if len(p.Command) == 0 {
 			return nil, nil, fmt.Errorf("a custom session needs a command")
@@ -657,4 +654,21 @@ func Subagents(name string) (kinds, models, efforts []string) {
 		return []string{"default"}, nil, []string{"low", "medium", "high"}
 	}
 	return nil, nil, nil
+}
+
+// LoginShell is the owner's login shell: shell ($SHELL) when set, else the account's own from the
+// user database (getent passwd, Linux), else the system's default (/bin/zsh on macOS, /bin/sh).
+func LoginShell(shell string) string {
+	if shell != "" {
+		return shell
+	}
+	if out, err := exec.Command("getent", "passwd", strconv.Itoa(os.Getuid())).Output(); err == nil {
+		if f := strings.Split(strings.TrimSpace(string(out)), ":"); len(f) >= 7 && strings.HasPrefix(f[6], "/") {
+			return f[6]
+		}
+	}
+	if runtime.GOOS == "darwin" {
+		return "/bin/zsh"
+	}
+	return "/bin/sh"
 }

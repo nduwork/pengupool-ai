@@ -231,3 +231,17 @@ func TestLoginShellPath(t *testing.T) {
 		t.Fatalf("a shell without the marker gave %q", got)
 	}
 }
+
+// The real shells a Linux or Mac account may log in with all give their PATH (bash's "no job
+// control" note goes to stderr, which is not read).
+func TestLoginShellPathWithRealShells(t *testing.T) {
+	t.Setenv("HOME", t.TempDir()) // no startup files of the machine's owner
+	for _, sh := range []string{"/bin/bash", "/bin/zsh", "/bin/dash", "/bin/sh"} {
+		if _, err := os.Stat(sh); err != nil {
+			continue
+		}
+		if got := loginShellPath(sh); got == "" || !strings.Contains(got, "/") {
+			t.Errorf("%s: PATH %q", sh, got)
+		}
+	}
+}

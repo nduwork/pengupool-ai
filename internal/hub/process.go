@@ -7,7 +7,6 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
-	"strconv"
 	"strings"
 	"syscall"
 	"time"
@@ -96,22 +95,6 @@ func waitForExit(ctx context.Context, pid int, d time.Duration) bool {
 		}
 		time.Sleep(pollInterval)
 	}
-}
-
-// psField runs ps for one pid and field, wide enough that a long command line is not truncated. It
-// returns an error whenever ps said nothing usable: callers must treat that as "unknown", never as
-// "the process is not ours".
-func psField(pid int, field string) (string, error) {
-	if pid <= 0 {
-		return "", errProcessGone
-	}
-	cmd := exec.Command("ps", "-p", strconv.Itoa(pid), "-ww", "-o", field+"=")
-	cmd.Env = append(os.Environ(), "COLUMNS=4096")
-	out, err := cmd.Output()
-	if err != nil {
-		return "", fmt.Errorf("ps -p %d -o %s: %w", pid, field, err)
-	}
-	return strings.TrimSpace(string(out)), nil
 }
 
 // procCommandLine reads a pid's whole command line, arguments joined the way ps prints them. A

@@ -17,7 +17,9 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/nduwork/pengupool-ai/internal/decision"
 	"github.com/nduwork/pengupool-ai/internal/gateway"
+	"github.com/nduwork/pengupool-ai/internal/harness"
 	"github.com/nduwork/pengupool-ai/internal/hub"
 	"github.com/nduwork/pengupool-ai/internal/node"
 	"github.com/nduwork/pengupool-ai/internal/pool"
@@ -99,9 +101,7 @@ var loginShellTimeout = 20 * time.Second // a test shortens it
 // loginShellPath is the PATH the owner's login shell sets up (-l -i, as the app reads it), or "" when
 // the shell can't say within loginShellTimeout.
 func loginShellPath(shell string) string {
-	if shell == "" {
-		shell = "/bin/zsh"
-	}
+	shell = harness.LoginShell(shell)
 	ctx, cancel := context.WithTimeout(context.Background(), loginShellTimeout)
 	defer cancel()
 	cmd := exec.CommandContext(ctx, shell, "-l", "-i", "-c", `printf "__PATH__%s__END__" "$PATH"`)
@@ -163,6 +163,9 @@ func cmdDaemon(args []string) error {
 	defer lock.Release()
 	// A host started from a terminal (not by the app, which passes its login-shell environment and
 	// PENGUPOOL_APP) takes the PATH the owner's login shell sets up, so agents resolve as in the app.
+	// The env: key variables leave the host's environment first: the login shell (and anything else
+	// started without an explicit environment) never inherits a decision key.
+	decision.HoldEnv(decision.EnvKeyNames(st.Config().Decision.Providers)...)
 	if os.Getenv("PENGUPOOL_APP") == "" {
 		if path := loginShellPath(os.Getenv("SHELL")); path != "" {
 			os.Setenv("PATH", path)

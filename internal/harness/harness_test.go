@@ -4,7 +4,9 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"slices"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -296,5 +298,25 @@ func TestProbeTimesOut(t *testing.T) {
 	}
 	if d := time.Since(start); d > 5*time.Second {
 		t.Fatalf("the probe took %v", d)
+	}
+}
+
+// With $SHELL unset (a systemd unit, a bare container), the login shell is the account's own from
+// getent, else the system's default; $SHELL wins when set.
+func TestLoginShell(t *testing.T) {
+	if got := LoginShell("/usr/bin/fish"); got != "/usr/bin/fish" {
+		t.Fatalf("$SHELL set: %q", got)
+	}
+	got := LoginShell("")
+	if !strings.HasPrefix(got, "/") {
+		t.Fatalf("no shell: %q", got)
+	}
+	if out, err := exec.Command("getent", "passwd", strconv.Itoa(os.Getuid())).Output(); err == nil {
+		f := strings.Split(strings.TrimSpace(string(out)), ":")
+		if len(f) >= 7 && got != f[6] {
+			t.Fatalf("got %q, the account's shell is %q", got, f[6])
+		}
+	} else if want := map[bool]string{true: "/bin/zsh", false: "/bin/sh"}[runtime.GOOS == "darwin"]; got != want {
+		t.Fatalf("without getent: %q, want %q", got, want)
 	}
 }

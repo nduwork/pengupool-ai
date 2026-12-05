@@ -156,13 +156,13 @@ func TestAMissingKeyIsAKeyError(t *testing.T) {
 // unchanged.
 func TestASessionNeverInheritsADecisionKey(t *testing.T) {
 	p := testPool(t)
-	p.env = agentEnv([]string{"PATH=/usr/bin", "JEV_TEST_KEY=sk-in-host-env", "HTTPS_PROXY=http://proxy:3128", "CLAUDE_CODE_MESSAGING_TOKEN=tok", "CLAUDE_CODE_MESSAGING_SOCKET=/s"})
+	p.env = agentEnv([]string{"PATH=/usr/bin", "JEV_TEST_KEY=sk-in-host-env", "HTTPS_PROXY=http://proxy:3128", "CLAUDE_CODE_MESSAGING_TOKEN=tok", "CLAUDE_CODE_MESSAGING_SOCKET=/s", "GH_TOKEN=gho_host", "GITHUB_TOKEN=ghp_host"})
 	cfg := p.st.Config()
 	cfg.Decision.Providers = map[string]store.ProviderConfig{"jev": {Type: "jev", Format: "systemone", Address: "https://jev.example/v1", KeyRef: "env:JEV_TEST_KEY"}}
 	_ = p.st.SaveConfig(cfg)
 	before := os.Environ()
 	env := strings.Join(p.childEnv(), "\n")
-	if strings.Contains(env, "JEV_TEST_KEY") || strings.Contains(env, "CLAUDE_CODE_MESSAGING") || !strings.Contains(env, "HTTPS_PROXY=http://proxy:3128") {
+	if strings.Contains(env, "JEV_TEST_KEY") || strings.Contains(env, "CLAUDE_CODE_MESSAGING") || strings.Contains(env, "GH_TOKEN") || strings.Contains(env, "GITHUB_TOKEN") || !strings.Contains(env, "HTTPS_PROXY=http://proxy:3128") {
 		t.Fatalf("child env:\n%s", env)
 	}
 	if !slices.Contains(p.env, "JEV_TEST_KEY=sk-in-host-env") || !slices.Equal(before, os.Environ()) {
@@ -617,5 +617,33 @@ func TestAGitHookNeverSeesADecisionKey(t *testing.T) {
 	}
 	if b, err := os.ReadFile(refSeen); err != nil || strings.Contains(string(b), "sk-hook-canary") || strings.Contains(string(b), "JEV_HOOK_KEY") {
 		t.Fatalf("the reference-transaction hook: ran %v, saw the key %v", err == nil, strings.Contains(string(b), "JEV_HOOK_KEY"))
+	}
+}
+
+// The host takes a provider's env: key variable out of its own environment at start and when a
+// provider is saved, so a program it starts without an explicit environment can't inherit it.
+func TestTheHostHoldsEnvKeysOutOfItsEnvironment(t *testing.T) {
+	st, err := store.Open(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("PGP_TEST_START_KEY", "sk-start-canary")
+	cfg := st.Config()
+	cfg.Decision.Providers = map[string]store.ProviderConfig{"jev": {Type: "jev", Format: "systemone", Address: "https://jev.example/v1", Model: "m", KeyRef: "env:PGP_TEST_START_KEY"}}
+	_ = st.SaveConfig(cfg)
+	p := setupPool(t, st)
+	if _, ok := os.LookupEnv("PGP_TEST_START_KEY"); ok {
+		t.Fatal("held at start: still in the host's environment")
+	}
+	if strings.Contains(strings.Join(p.env, "\n"), "sk-start-canary") {
+		t.Fatal("the pool's base environment has the key")
+	}
+	t.Setenv("PGP_TEST_SAVED_KEY", "sk-save-canary")
+	mustCall(t, p, "provider.save", map[string]any{"provider": store.ProviderConfig{Type: "jev", Format: "systemone", Address: "https://jev.example/v1", Model: "m", KeyRef: "env:PGP_TEST_SAVED_KEY"}})
+	if _, ok := os.LookupEnv("PGP_TEST_SAVED_KEY"); ok {
+		t.Fatal("held on save: still in the host's environment")
+	}
+	if v, _ := decision.ResolveKey(p.keyDir(), "env:PGP_TEST_SAVED_KEY"); v != "sk-save-canary" {
+		t.Fatalf("the held key: %q", v)
 	}
 }
