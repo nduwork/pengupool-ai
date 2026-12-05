@@ -4,8 +4,6 @@ import (
 	"bufio"
 	"bytes"
 	"context"
-	"crypto/rand"
-	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"net/http"
@@ -23,13 +21,14 @@ import (
 	"github.com/nduwork/pengupool-ai/internal/gateway"
 	"github.com/nduwork/pengupool-ai/internal/harness"
 	"github.com/nduwork/pengupool-ai/internal/protocol"
+	"github.com/nduwork/pengupool-ai/internal/secrets"
 	"github.com/nduwork/pengupool-ai/internal/store"
 )
 
 // Decision model settings: two kinds of decision model, each saved separately; saving one does not
-// activate it. Online is Jev (System One); local is a model Ollama serves on this machine. A pasted key
-// lives in a file only this account can read (keys/<type>, 0600) or behind an env: reference;
-// config.json keeps only the reference.
+// activate it. Online is Jev (System One); local is a model Ollama serves on this machine. A model's key
+// is an API key in the secrets store (secret:model/<name>, Settings › Environment) or a variable of
+// the host's own environment (env:<VAR>); config.json keeps only that reference.
 
 var providerTypes = map[string]bool{"ollama": true, "jev": true}
 
@@ -38,7 +37,8 @@ var errNothingRetired = errors.New("no retired decision models")
 
 // dropRetiredProviders removes saved decision models of a kind or API format PenguPool no longer
 // speaks (online chat services, the formats an earlier version had), so triage never fails on them
-// call after call; the active one goes to "no model" and the log says so.
+// call after call; the active one goes to "no model" and the log says so. Only the kind and the
+// format retire a model: one whose key is missing or whose address was edited is kept, and shows why.
 func (p *Pool) dropRetiredProviders() {
 	if p.st.Config().Decision.RulesFallback { // removed: the triage model is required, there is no rules mode
 		if err := p.st.UpdateConfig(func(c *store.Config) error { c.Decision.RulesFallback = false; return nil }); err == nil {
@@ -49,7 +49,7 @@ func (p *Pool) dropRetiredProviders() {
 	err := p.st.UpdateConfig(func(cfg *store.Config) error {
 		gone = nil
 		for k, pc := range cfg.Decision.Providers {
-			if !providerTypes[pc.Type] || decision.Validate(pc) != nil {
+			if !providerTypes[pc.Type] || !slices.Contains(decision.Formats, pc.Format) {
 				gone = append(gone, k)
 				delete(cfg.Decision.Providers, k)
 				// The note says triage no longer speaks the format. Saving that type clears it, and for a kind no
@@ -96,16 +96,39 @@ func (p *Pool) providers(_ context.Context, _ struct{}) (any, error) {
 		}
 	}
 	p.mu.Unlock()
+	var providers map[string]providerView
+	if c.Providers != nil {
+		providers = map[string]providerView{}
+		for t, pc := range c.Providers {
+			v := providerView{ProviderConfig: pc}
+			if err := decision.KeyError(pc, p.keyDir()); err != nil {
+				v.KeyError = err.Error()
+			}
+			providers[t] = v
+		}
+	}
+	keys := []string{}
+	for _, e := range secrets.List(p.keyDir(), secrets.KindModel) {
+		keys = append(keys, e.Name)
+	}
 	return map[string]any{
-		"active": c.Active, "providers": c.Providers, "checked": checked, "removed": c.Removed,
+		"active": c.Active, "providers": providers, "checked": checked, "removed": c.Removed,
 		"formats": decision.Formats, "thresholds": decision.Thresholds,
-		"defaults": defaults, "key_dir": tildePath(p.keyDir()),
+		"defaults": defaults, "keys": keys,
 	}, nil
 }
 
+// providerView is a saved model as Settings shows it, with key_error when its key can't be used now
+// (none set, an API key deleted, an env: variable the host lacks).
+type providerView struct {
+	store.ProviderConfig
+	KeyError string `json:"key_error,omitempty"`
+}
+
 type providerSaveIn struct {
+	// Provider's key_ref picks the key: secret:model/<name> (an API key saved under Settings ›
+	// Environment) or env:<VAR>. The key itself never comes with a provider save.
 	Provider store.ProviderConfig `json:"provider"`
-	Key      string               `json:"key,omitempty"` // new key; stored in the vault, never in config
 }
 
 func (p *Pool) providerSave(ctx context.Context, in providerSaveIn) (any, error) {
@@ -113,69 +136,46 @@ func (p *Pool) providerSave(ctx context.Context, in providerSaveIn) (any, error)
 	if !providerTypes[pc.Type] {
 		return nil, invalid("unknown provider type %q", pc.Type)
 	}
-	p.keySaveMu.Lock()
-	defer p.keySaveMu.Unlock()
-	// Each pasted key gets a file of its own, written before the settings that name it: the address
-	// and its key change together in one config write, so a decision call never pairs a new address
-	// with the old key, and a refused save never touches the key in use.
-	var newFile string
-	if in.Key != "" {
-		if strings.ContainsAny(in.Key, "\r\n") {
-			return nil, invalid("the key must be one line")
-		}
-		newFile = keyFileName(pc.Type)
-		pc.KeyRef = "keyfile:" + newFile
-	}
 	if err := decision.Validate(pc); err != nil {
 		return nil, invalid("%v", err)
 	}
-	if newFile != "" {
-		if _, err := decision.StoreKeyFile(p.keyDir(), newFile, in.Key); err != nil {
-			return nil, protocol.Errorf(protocol.CodeUnavailable, "%v", err)
-		}
+	p.keySaveMu.Lock() // a key deleted meanwhile is either refused here or refused its delete
+	defer p.keySaveMu.Unlock()
+	if r, err := secrets.ParseRef(pc.KeyRef); err == nil && r.Env == "" && !secrets.Exists(p.keyDir(), r.Kind, r.Name) {
+		return nil, invalid("there is no API key named %s: add it under Settings › Environment", r.Name)
 	}
-	var old string
 	var cfg store.Config
 	if err := p.st.UpdateConfig(func(c *store.Config) error {
 		if c.Decision.Providers == nil {
 			c.Decision.Providers = map[string]store.ProviderConfig{}
-		}
-		cur := c.Decision.Providers[pc.Type]
-		old = cur.KeyRef
-		if newFile == "" && strings.HasPrefix(pc.KeyRef, "keyfile:") && pc.KeyRef != old {
-			// No key pasted, from a tab opened before another save replaced the key. The key saved now
-			// belongs to the address saved with it: keep it only when this save keeps that address, and
-			// never pair it with the old address this tab still shows.
-			if strings.TrimRight(pc.Address, "/") != strings.TrimRight(cur.Address, "/") {
-				return conflict("the %s model was saved from another window with a different address and key: reload Settings and save again", pc.Type)
-			}
-			pc.KeyRef = old
 		}
 		c.Decision.Providers[pc.Type] = pc
 		c.Decision.Removed = slices.DeleteFunc(c.Decision.Removed, func(r store.RemovedProvider) bool { return r.Type == pc.Type || !providerTypes[r.Type] })
 		cfg = *c
 		return nil
 	}); err != nil {
-		p.removeKeyFile("keyfile:" + newFile)
 		return nil, err
 	}
-	if old != pc.KeyRef && strings.HasPrefix(old, "keyfile:") { // the earlier pasted key is no longer used
-		p.sweepKeyFilesSoon()
-	}
+	p.providerChanged(ctx, pc.Type, cfg.Decision.Active == pc.Type)
+	return pc, nil
+}
+
+// providerChanged forgets a provider's passed check after its settings or its key changed: it is
+// checked again before it can be made active, and the active one is checked again before it is trusted.
+func (p *Pool) providerChanged(ctx context.Context, t string, active bool) {
 	p.mu.Lock()
-	delete(p.passed, pc.Type) // saved again (maybe a new key under the same reference): check it again
+	delete(p.passed, t)
 	if p.saves == nil {
 		p.saves = map[string]int{}
 	}
-	p.saves[pc.Type]++
-	p.mu.Unlock()
-	if cfg.Decision.Active == pc.Type { // the active model changed: check it again before trusting it
-		p.mu.Lock()
+	p.saves[t]++
+	if active {
 		p.triageErr = triageUnchecked
-		p.mu.Unlock()
+	}
+	p.mu.Unlock()
+	if active {
 		go p.checkTriage(context.WithoutCancel(ctx))
 	}
-	return pc, nil
 }
 
 type providerTypeIn struct {
@@ -283,7 +283,8 @@ func (p *Pool) settingsGet(_ context.Context, _ struct{}) (any, error) {
 	out["github"] = p.githubStatus()
 	out["agent_permissions"] = p.agentPermissionsView()
 	out["sync"] = p.syncView()
-	out["backup"] = out["sync"] // the old name, kept one release
+	out["backup"] = out["sync"]                 // the old name, kept one release
+	out["secrets_cleared"] = cfg.SecretsCleared // the clean setup's one-time notice; null once dismissed
 	return out, nil
 }
 
@@ -293,6 +294,8 @@ type settingsIn struct {
 	// own config: from the app only (agents' CLI calls never reach settings.save).
 	AgentPermissions string `json:"agent_permissions,omitempty"`
 	EnableServe      bool   `json:"enable_serve,omitempty"`
+	// SecretsNoticeSeen dismisses the clean setup's notice of what to re-enter.
+	SecretsNoticeSeen bool `json:"secrets_notice_seen,omitempty"`
 	// EnableServeHTTP serves plain HTTP on :80, whatever the tailnet's certificates (the Settings
 	// "Serve over HTTP" button). Its results come back under the serve_http keys.
 	EnableServeHTTP bool `json:"enable_serve_http,omitempty"`
@@ -308,6 +311,9 @@ func (p *Pool) settingsSave(ctx context.Context, in settingsIn) (any, error) {
 		oldTailscale = cfg.Network.Tailscale
 		if in.Tailscale != nil {
 			cfg.Network.Tailscale = strings.TrimRight(strings.TrimSpace(*in.Tailscale), "/")
+		}
+		if in.SecretsNoticeSeen {
+			cfg.SecretsCleared = nil
 		}
 		return nil
 	})
@@ -1333,8 +1339,8 @@ func (p *Pool) Run(ctx context.Context) {
 }
 
 type providerModelsIn struct {
-	Type string `json:"type"`
-	Key  string `json:"key,omitempty"` // a key typed but not saved yet
+	Type   string `json:"type"`
+	KeyRef string `json:"key_ref,omitempty"` // the key picked in the form, maybe not saved with the provider yet
 	// Address is the form's, which may not be saved yet; else the saved provider's.
 	Address string `json:"address,omitempty"`
 	// Capability keeps only the Ollama models that declare it: decision, completion or tools.
@@ -1343,7 +1349,7 @@ type providerModelsIn struct {
 
 // providerModels lists the models a provider offers, so the model is picked rather than typed:
 // GET {address}/models (the OpenAI-compatible data[].id shape) or
-// Ollama's /api/tags. Uses the typed key, else the saved one.
+// Ollama's /api/tags. Uses the key picked in the form, else the saved one.
 func (p *Pool) providerModels(ctx context.Context, in providerModelsIn) (any, error) {
 	cfg := p.st.Config()
 	pc := cfg.Decision.Providers[in.Type]
@@ -1355,8 +1361,10 @@ func (p *Pool) providerModels(ctx context.Context, in providerModelsIn) (any, er
 	if pc.Address == "" {
 		return []string{}, nil
 	}
-	key := in.Key
-	if key == "" && savedKey && pc.KeyRef != "" {
+	var key string
+	if in.KeyRef != "" {
+		key, _ = decision.ResolveKey(p.keyDir(), in.KeyRef)
+	} else if savedKey && pc.KeyRef != "" {
 		key, _ = decision.ResolveKey(p.keyDir(), pc.KeyRef)
 	}
 	list, err := listProviderModels(ctx, in.Type, pc, key)
@@ -1464,127 +1472,12 @@ func listProviderModels(ctx context.Context, typ string, pc store.ProviderConfig
 	return out, nil
 }
 
-// keyDir is where pasted provider keys live: one file per provider, only this account can read it.
+// keyDir is the secrets store (secrets.Dir): an evaluation reads the owner's store's instead.
 func (p *Pool) keyDir() string {
 	if p.keysDir != "" {
 		return p.keysDir
 	}
-	return filepath.Join(p.st.Dir(), "keys")
-}
-
-// moveKeychainKeys moves an earlier version's keychain: key to a key file and switches the
-// reference, the first time it is read this run. A key the Keychain will not give stays where it
-// is (saving the key again moves it); the Keychain item itself is left alone. The decider runs it
-// in the background, so no hook waits on a Keychain read.
-func (p *Pool) moveKeychainKeys() {
-	if p.keysDir != "" { // an evaluation reads the owner's keys; it never moves them
-		return
-	}
-	for t, pc := range p.st.Config().Decision.Providers {
-		if !strings.HasPrefix(pc.KeyRef, "keychain:") || !providerTypes[t] {
-			continue
-		}
-		if _, tried := p.keyMoveTried.LoadOrStore(t, true); tried {
-			continue
-		}
-		p.moveKeychainKey(t)
-	}
-}
-
-func (p *Pool) moveKeychainKey(t string) {
-	p.keySaveMu.Lock()
-	defer p.keySaveMu.Unlock()
-	pc := p.st.Config().Decision.Providers[t] // read again under the lock: a save may have come first
-	if !strings.HasPrefix(pc.KeyRef, "keychain:") {
-		return
-	}
-	key, err := decision.ResolveKey("", pc.KeyRef)
-	if err != nil || key == "" {
-		p.logf("decision: the %s key stays in the Keychain: it could not be read", t)
-		return
-	}
-	ref, err := decision.StoreKeyFile(p.keyDir(), keyFileName(t), key)
-	if err != nil {
-		p.logf("decision: the %s key stays in the Keychain: %v", t, err)
-		return
-	}
-	old, switched := pc.KeyRef, false
-	err = p.st.UpdateConfig(func(c *store.Config) error {
-		if cur, ok := c.Decision.Providers[t]; ok && cur.KeyRef == old { // not saved again meanwhile
-			cur.KeyRef = ref
-			c.Decision.Providers[t] = cur
-			switched = true
-		}
-		return nil
-	})
-	if err != nil || !switched {
-		p.removeKeyFile(ref)
-	}
-	if err != nil {
-		p.logf("decision: the %s key stays in the Keychain: the setting was not switched: %v", t, err)
-	}
-}
-
-// keyFileName is a new key file's name: the provider type and a random suffix, so each saved key has
-// its own file and the setting that names it is the one switch from one key to the next.
-func keyFileName(t string) string {
-	b := make([]byte, 6)
-	_, _ = rand.Read(b)
-	return t + "-" + hex.EncodeToString(b)
-}
-
-// keySweepDelay is how long an unused key file is kept, so a decision that read its settings before
-// a save still finds its key. ponytail: a fixed grace period; a decision held up longer than this
-// fails once and is asked again.
-const keySweepDelay = time.Minute
-
-// sweepKeyFilesSoon removes the key files no saved model names, after keySweepDelay.
-// Each retirement schedules its own sweep, and a sweep runs only once keySweepDelay has passed since
-// the latest one: a key retired just before an earlier save's timer fires still gets its full minute.
-func (p *Pool) sweepKeyFilesSoon() {
-	p.keyRetired.Store(time.Now().UnixNano())
-	time.AfterFunc(p.keySweepDelay, func() { p.sweepKeys(true) })
-}
-
-// sweepKeyFiles sweeps now: at startup, before any save can retire a key.
-func (p *Pool) sweepKeyFiles() { p.sweepKeys(false) }
-
-// sweepKeyFiles removes every file in the keys folder that no saved model's keyfile: reference names
-// (a replaced key, a reference switched to env:, one left by a save that stopped half-way). Under
-// keySaveMu: a save writes its file and the setting that names it under the same lock. A timed sweep
-// skips while the latest retired key is younger than keySweepDelay; that key's own timer sweeps later.
-func (p *Pool) sweepKeys(timed bool) {
-	if p.keysDir != "" { // an evaluation reads the owner's keys; it never removes them
-		return
-	}
-	p.keySaveMu.Lock()
-	defer p.keySaveMu.Unlock()
-	if timed && time.Since(time.Unix(0, p.keyRetired.Load())) < p.keySweepDelay {
-		return
-	}
-	used := map[string]bool{}
-	for _, pc := range p.st.Config().Decision.Providers {
-		if name, ok := strings.CutPrefix(pc.KeyRef, "keyfile:"); ok {
-			used[name] = true
-		}
-	}
-	es, _ := os.ReadDir(p.keyDir())
-	for _, e := range es {
-		if !used[e.Name()] && e.Type().IsRegular() {
-			p.removeKeyFile("keyfile:" + e.Name())
-		}
-	}
-}
-
-// removeKeyFile removes the key file a keyfile: reference names; any other reference is left alone.
-func (p *Pool) removeKeyFile(ref string) {
-	name, ok := strings.CutPrefix(ref, "keyfile:")
-	if !ok || name == "" || name == "." || name == ".." || strings.ContainsAny(name, `/\`) {
-		return
-	}
-	if err := os.Remove(filepath.Join(p.keyDir(), name)); err != nil && !os.IsNotExist(err) {
-		p.logf("decision: an unused key file was not removed: %v", err)
-	}
+	return secrets.Dir(p.st.Dir())
 }
 
 // tildePath shows a path under the home folder as ~/…, the way the owner would type it.

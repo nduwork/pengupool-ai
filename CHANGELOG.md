@@ -2,6 +2,13 @@
 
 Every PenguPool AI release, newest first. Each entry describes that release as it shipped; later releases may have changed or removed what it describes. Downloads are on [GitHub Releases](https://github.com/nduwork/pengupool-ai/releases).
 
+## Unreleased
+
+- **Secrets live in Settings › Environment; enter them again once after this upgrade.** A decision model's API key is now saved under Settings › Environment › **API keys**, each in a file of the store's `secrets/model` folder that only your account can read. A key is never shown again: you can replace it, or delete it once no model uses it. A decision model picks a saved key by name, adds one on the spot, or names an environment variable (`env:OPENAI_API_KEY`) read from the host's own environment; the app starts the host with a clean environment, so that is for a host you start yourself. API keys, and any `env:` variable a model names, are never passed to agent sessions or the tools PenguPool runs, and agents can't list, read, add or delete secrets.
+- **Nothing moves from the Keychain or the old key files.** The first start clears every decision model's `keychain:` or `keyfile:` key and every saved SSH password, removes the old `keys/` folder and, on a Mac that used an earlier version, deletes PenguPool's own Keychain items by exact name (never by search). A banner at the top of Settings › Environment lists what to enter again. A key named by environment variable is kept. A Keychain item that couldn't be deleted (from an SSH login, or with the keychain locked) is tried again at the next start, and `pengupool doctor` names it.
+- **Saved SSH passwords no longer use the Keychain.** **Save the password** keeps it in the store's `secrets/ssh` folder, readable only by you, so saving works on Linux too. **Forget password** removes it. A model's key that isn't set now says so (*secret not set*, or *isn't set in the host's environment*) where you pick it, and triage waits instead of failing at each call.
+- **`keyfile:` and `keychain:` references are refused.** Saving a decision model with one says to enter the secret under Settings › Environment. `provider.save` no longer takes a key; `provider.models` takes `key_ref`.
+
 ## 0.12.6
 
 - **Start with a helper reads the Helper hub's tags as an install does.** A team-lead-agent entry whose capabilities or requirements are written in capitals (`Team-Hub`, `Claude`) was refused at Start team ("can't lead a team", or "needs Claude" with Claude installed), though it leads once installed. Its tags are now lowercased first, as installing it does.

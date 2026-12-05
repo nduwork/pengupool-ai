@@ -49,7 +49,9 @@ Then Settings → **Decision model**:
 
 1. Pick **Local hosted** (a System One decision model served by Ollama) or **Online / cloud** (a System
    One endpoint).
-2. Fill in the address and model (and the API key for an online model), then **Save provider**.
+2. Fill in the address and model. An online model needs an API key: pick one saved under
+   Settings → **Environment**, choose **Add a key…** to save one there, or name an environment
+   variable ([Environment and API keys](guide.md#environment-and-api-keys)). Then **Save provider**.
 3. **Check connection.** PenguPool asks the model a yes/no, a pick-one and a score question with
    plain answers, and shows how it did.
 4. When the check passes, **Use for triage**.

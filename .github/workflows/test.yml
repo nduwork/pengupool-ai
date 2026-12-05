@@ -39,6 +39,24 @@ jobs:
       - run: scripts/test-runner-gate_test.sh
       - run: scripts/notarize_test.sh
 
+  secrets-linux:
+    # Secrets v1's store, env: and clean-setup suites on Linux too (the go job runs them on the Mac):
+    # Linux gains saved SSH passwords and makes no Keychain call. A GitHub-hosted runner: no secrets,
+    # read-only token.
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
+        with:
+          go-version-file: go.mod
+          cache: false
+      - run: go vet ./internal/secrets ./internal/decision ./internal/pool ./internal/node
+      - run: go test -count=1 ./internal/secrets ./internal/decision
+      - run: go test -count=1 ./internal/pool -run 'TestAPIKeys|TestAProviderKeyRef|TestAMissingKey|TestASessionNever|TestAgentsCannot|TestTheCleanSetup|TestSecretsCanary|TestOnlyARetired'
+      - run: go test -count=1 ./internal/node -run 'TestASavedPassword|TestAskpass'
+
   web:
     runs-on: [pengupool-test]
     defaults:

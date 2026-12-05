@@ -1088,7 +1088,7 @@ func (p *Pool) repoCheckout(ctx context.Context, in checkoutIn) (any, error) {
 // repoPull fast-forwards a repository; it never merges or rewrites.
 func (p *Pool) repoPull(ctx context.Context, in pathIn) (any, error) {
 	cmd := exec.CommandContext(ctx, "git", "-C", in.Path, "pull", "--ff-only")
-	cmd.Env = append(append([]string(nil), p.env...), "GIT_TERMINAL_PROMPT=0", "GIT_SSH_COMMAND=ssh -oBatchMode=yes")
+	cmd.Env = append(p.childEnv(), "GIT_TERMINAL_PROMPT=0", "GIT_SSH_COMMAND=ssh -oBatchMode=yes")
 	out, err := cmd.CombinedOutput()
 	if err != nil {
 		return nil, protocol.Errorf(protocol.CodeUnavailable, "git pull --ff-only: %s", strings.TrimSpace(string(out)))
@@ -1318,7 +1318,7 @@ func (p *Pool) worktreeSave(ctx context.Context, in saveIn) (any, error) {
 	}
 	git := func(args ...string) (string, error) {
 		cmd := exec.CommandContext(ctx, "git", append([]string{"-C", in.Path}, args...)...)
-		cmd.Env = append(slices.Clone(p.env), "GIT_TERMINAL_PROMPT=0", "GIT_SSH_COMMAND=ssh -oBatchMode=yes")
+		cmd.Env = append(p.childEnv(), "GIT_TERMINAL_PROMPT=0", "GIT_SSH_COMMAND=ssh -oBatchMode=yes")
 		out, err := cmd.CombinedOutput()
 		return strings.TrimSpace(string(out)), err
 	}

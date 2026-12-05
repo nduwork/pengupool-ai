@@ -11,10 +11,12 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"time"
 
 	"github.com/nduwork/pengupool-ai/internal/pool"
+	"github.com/nduwork/pengupool-ai/internal/store"
 )
 
 // cmdDoctor: `doctor` checks the machine PenguPool runs on and says what to fix. It changes nothing
@@ -89,6 +91,9 @@ func cmdDoctor(args []string) error {
 		show([]doctorCheck{{"Claude settings", "no PenguPool v1 entries", false}})
 	}
 	show(doctorChecks(h, os.Getenv))
+	if c, ok := secretsCheck(poolStore(), runtime.GOOS); ok {
+		show([]doctorCheck{c})
+	}
 	if warned && dirty && !*fix {
 		fmt.Println("\nRun `pengupool doctor --fix` to clean Claude's settings (it asks first and keeps what it removes in PenguPool's record).")
 	}
@@ -100,8 +105,8 @@ type doctorCheck struct {
 	Warn         bool
 }
 
-// doctorChecks are the checks that only read: v1 installed, the keychain, the agent CLIs, and what
-// reaches the Compass.
+// doctorChecks are the checks that only read: v1 installed, the agent CLIs, and what reaches the
+// Compass.
 func doctorChecks(home string, getenv func(string) string) []doctorCheck {
 	var cs []doctorCheck
 	if out, err := runShort("uv", "tool", "list"); err == nil {
@@ -110,11 +115,6 @@ func doctorChecks(home string, getenv func(string) string) []doctorCheck {
 				cs = append(cs, doctorCheck{"PenguPool v1", "installed (" + strings.TrimSpace(l) + "); remove it with `uv tool uninstall pengupool`", true})
 			}
 		}
-	}
-	if getenv("SSH_CONNECTION") != "" {
-		cs = append(cs, doctorCheck{"Keychain", "this shell is an SSH login: a daemon started from it cannot read the macOS keychain (security exit 36): saved SSH passwords and an earlier version's decision model key. Start PenguPool from the desktop app", true})
-	} else {
-		cs = append(cs, doctorCheck{"Keychain", "this shell is not an SSH login (the running daemon's own environment is not checked)", false})
 	}
 	for _, c := range []string{"claude", "pi", "omp", "codex", "ollama"} {
 		path, err := exec.LookPath(c)
@@ -445,4 +445,30 @@ func restoreEntries(doc, entries map[string]any, home string) (notes []string) {
 		}
 	}
 	return notes
+}
+
+// secretsCheck says whether secrets v1's clean setup has deleted the earlier versions' Keychain items
+// (macOS only): the host retries at each start until it can, which it can't from an SSH login or with
+// the keychain locked.
+func secretsCheck(dir, goos string) (doctorCheck, bool) {
+	if goos != "darwin" {
+		return doctorCheck{}, false
+	}
+	b, err := os.ReadFile(filepath.Join(dir, store.ConfigFile))
+	if err != nil {
+		return doctorCheck{}, false // no store yet: nothing to clear
+	}
+	var c store.Config
+	if json.Unmarshal(b, &c) == nil && c.SecretsSetup >= 1 {
+		return doctorCheck{"Secrets", "the earlier versions' Keychain items are deleted; secrets live in Settings › Environment", false}, true
+	}
+	left := "not all deleted yet"
+	if len(c.KeychainPending) > 0 {
+		var items []string
+		for _, it := range c.KeychainPending {
+			items = append(items, it.Service+" / "+it.Account)
+		}
+		left = "still to delete: " + strings.Join(items, ", ")
+	}
+	return doctorCheck{"Secrets", "the earlier versions' Keychain items are " + left + "; the host tries again at each start (it can't from an SSH login or with the keychain locked): start PenguPool from the desktop app", true}, true
 }

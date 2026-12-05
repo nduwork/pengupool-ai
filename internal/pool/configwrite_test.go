@@ -15,7 +15,6 @@ import (
 // meanwhile: each writer edits only its own fields of the config as it is when it writes.
 // (pr-review-agent-codex's repro; it failed while syncSet saved its earlier whole snapshot.)
 func TestASyncSaveKeepsAModelSavedMeanwhile(t *testing.T) {
-	noKeychain(t, nil)
 	p := testPool(t)
 	cfg := p.st.Config()
 	cfg.Decision.Active = ""

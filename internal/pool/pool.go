@@ -36,7 +36,7 @@ type Options struct {
 	Nodes NodeManager
 	// Version is the running PenguPool version, for the update check; empty: no check.
 	Version string
-	// KeyDir is the folder of pasted decision model keys; empty: the store's keys folder. An
+	// KeyDir is the secrets store decision model keys are read from; empty: this store's. An
 	// evaluation's throwaway store reads the owner's keys from their own store.
 	KeyDir string
 	// RequireOwnerInput: a prompt is the owner's only if the owner pressed Enter in that session
@@ -160,12 +160,9 @@ type Pool struct {
 	starting        sync.Map                  // *startMark → true, from spawn's first check until the hub records it running
 	startMu         sync.Mutex                // held by spawn from its mark to its folder check, and by a clone's removal from its check of the marks to the end
 	madeMu          sync.Mutex                // counts and makes agent-made cards one at a time (agentworktree.go)
-	keysDir         string                    // Options.KeyDir: empty means the store's keys folder
-	keySweepDelay   time.Duration             // keySweepDelay; tests shorten it
+	keysDir         string                    // Options.KeyDir: empty means the store's secrets folder
 	hubNotes        atomic.Pointer[[]string]  // what the last library sync or helper migration left undone, for the Helper hub
-	keyRetired      atomic.Int64              // when a key file last stopped being used (UnixNano): sweeps wait keySweepDelay after it
-	keySaveMu       sync.Mutex                // one key save or keychain move at a time: a move never writes over a key just saved
-	keyMoveTried    sync.Map                  // provider type → true: its keychain: key was tried this run (moveKeychainKeys)
+	keySaveMu       sync.Mutex                // one API key write, delete or provider save at a time: a delete never races a save that names the key
 
 	reposCache atomic.Pointer[ghRepos] // the GitHub account's repositories
 	// syncFor is the sync repository checked this run (private, writable) and the account's
@@ -198,7 +195,7 @@ func New(o Options) *Pool {
 	if env == nil {
 		env = withUserPath(agentEnv(os.Environ()), os.Getenv("HOME"))
 	}
-	p := &Pool{keySweepDelay: keySweepDelay,
+	p := &Pool{
 		triageErr: triageUnchecked, serveKick: make(chan struct{}, 1),
 		st: o.Store, hub: o.Hub, exe: o.Exe, env: env, logf: logf, nodes: o.Nodes, version: o.Version, shutdown: o.Shutdown, keysDir: o.KeyDir,
 		msgSock: map[string]claudeInbox{}, crossOK: map[sessionPair]time.Time{}, injected: map[string]map[string]string{},
@@ -209,7 +206,7 @@ func New(o Options) *Pool {
 	p.loadInboxes()
 	p.expireStaleApprovals()
 	p.dropRetiredProviders()
-	p.sweepKeyFiles() // key files a save or a move left behind, before any save can retire one
+	p.secretsSetup() // secrets v1's clean setup, once; then any temporary file a secret write left
 	p.refreshAgentPermissions()
 	p.readBranches()
 	if db, err := agentdb.Open(filepath.Join(o.Store.Dir(), "agents.db")); err != nil {
@@ -487,6 +484,9 @@ func (p *Pool) handlers() map[string]handler {
 		"provider.check":        bind(p.providerCheck),
 		"provider.models":       bind(p.providerModels),
 		"provider.activate":     bind(p.providerActivate),
+		"secrets.list":          bind(p.secretsList),
+		"secrets.set":           bind(p.secretsSet),
+		"secrets.delete":        bind(p.secretsDelete),
 		"settings.tailscale":    bind(p.settingsTailscale),
 		"settings.get":          bind(p.settingsGet),
 		"triage.status":         bind(p.triageStatus),
@@ -659,8 +659,11 @@ func (p *Pool) decider() decision.Provider {
 	p.mu.Unlock()
 	prov := td
 	if prov == nil {
-		go p.moveKeychainKeys() // never in a hook's wait: this call reads a keychain: key itself
-		prov = decision.FromConfig(p.st.Config().Decision, p.keyDir(), p.logf)
+		c := p.st.Config().Decision
+		if decision.KeyError(c.Providers[c.Active], p.keyDir()) != nil {
+			return nil // its key isn't set: no model, and triageStatus says why
+		}
+		prov = decision.FromConfig(c, p.keyDir(), p.logf)
 	}
 	if prov == nil {
 		return nil
@@ -726,6 +729,12 @@ func (p *Pool) checkTriage(ctx context.Context) {
 func (p *Pool) triageStatus(_ context.Context, _ struct{}) (any, error) {
 	if p.decider() == nil {
 		out := map[string]any{"status": "missing"}
+		c := p.st.Config().Decision
+		if pc, ok := c.Providers[c.Active]; ok {
+			if err := decision.KeyError(pc, p.keyDir()); err != nil {
+				out["error"] = err.Error() // the active model's key isn't set: the banner says what to do
+			}
+		}
 		for _, r := range p.st.Config().Decision.Removed {
 			if r.Active { // the active model was removed: the app says why triage has none
 				out["removed"] = r

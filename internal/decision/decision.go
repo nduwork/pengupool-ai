@@ -17,14 +17,13 @@ import (
 	"net/http"
 	"net/url"
 	"os"
-	"os/exec"
-	"path/filepath"
 	"regexp"
 	"slices"
 	"sort"
 	"strings"
 	"time"
 
+	"github.com/nduwork/pengupool-ai/internal/secrets"
 	"github.com/nduwork/pengupool-ai/internal/store"
 )
 
@@ -93,7 +92,7 @@ var Thresholds = map[string]float64{"route": 0.80, "model": 0.75, "skill": 0.30,
 var Formats = []string{"systemone", "ollama-systemone"}
 
 // FromConfig returns the active provider, or nil when only rules are configured.
-// keyDir is the store's keys folder, where keyfile: references point.
+// keyDir is the store's secrets folder, where secret: references point.
 func FromConfig(c store.DecisionConfig, keyDir string, logf func(string, ...any)) Provider {
 	if c.Active == "" {
 		return nil
@@ -112,15 +111,34 @@ func FromConfig(c store.DecisionConfig, keyDir string, logf func(string, ...any)
 
 // New builds a provider from saved settings.
 func New(pc store.ProviderConfig, keyDir string) (Provider, error) {
-	if err := Validate(pc); err != nil {
+	if err := ValidateSaved(pc); err != nil {
 		return nil, err
 	}
 	return &httpProvider{cfg: pc, keyDir: keyDir, client: &http.Client{Timeout: 30 * time.Second}}, nil
 }
 
-// Validate checks address syntax and required fields. It says nothing about reachability; that is
-// Check's job.
+// Validate checks settings being saved: address syntax, required fields, and a key reference that is
+// empty, secret:model/<name> or env:<VAR>. A keyfile: or keychain: reference is refused. It says
+// nothing about reachability; that is Check's job.
 func Validate(pc store.ProviderConfig) error {
+	if err := ValidateSaved(pc); err != nil {
+		return err
+	}
+	if pc.KeyRef != "" {
+		if _, err := keyRef(pc.KeyRef); err != nil {
+			return err
+		}
+	}
+	if pc.Type == "jev" && pc.KeyRef == "" {
+		return fmt.Errorf("this provider needs an API key")
+	}
+	return nil
+}
+
+// ValidateSaved checks the settings a saved provider needs to exist: its address, format and model.
+// The key is not checked here: a provider whose key is missing is kept and shows KeyError, so the
+// owner sees what to enter rather than losing the provider.
+func ValidateSaved(pc store.ProviderConfig) error {
 	u, err := url.Parse(pc.Address)
 	if err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Host == "" {
 		return fmt.Errorf("address must be an http(s) URL")
@@ -128,24 +146,12 @@ func Validate(pc store.ProviderConfig) error {
 	if u.User != nil || u.RawQuery != "" {
 		return fmt.Errorf("address must not carry credentials or a query; keys go in the key field")
 	}
-	known := false
-	for _, f := range Formats {
-		known = known || f == pc.Format
-	}
-	if !known {
+	if !slices.Contains(Formats, pc.Format) {
 		return fmt.Errorf("unknown API format %q", pc.Format)
 	}
 	needModel := pc.Format != "systemone" // Laya-style System One may route without a model
 	if needModel && strings.TrimSpace(pc.Model) == "" {
 		return fmt.Errorf("the %s format needs a model string", pc.Format)
-	}
-	if name, ok := strings.CutPrefix(pc.KeyRef, "keyfile:"); ok && !keyName.MatchString(name) {
-		return fmt.Errorf("key file name must be lowercase letters, digits and dashes")
-	} else if !ok && pc.KeyRef != "" && !strings.HasPrefix(pc.KeyRef, "keychain:") && !strings.HasPrefix(pc.KeyRef, "env:") {
-		return fmt.Errorf("key reference must be keyfile:<name>, keychain:<name> or env:<VAR>")
-	}
-	if pc.Type == "jev" && pc.KeyRef == "" {
-		return fmt.Errorf("this provider needs an API key")
 	}
 	return nil
 }
@@ -188,6 +194,9 @@ func redactQuestions(qs []Question) []Question {
 // Decide asks the questions and validates every answer before returning it.
 func (p *httpProvider) Decide(ctx context.Context, req Request) (Response, error) {
 	if err := validQuestions(req.Questions); err != nil {
+		return Response{}, err
+	}
+	if err := KeyError(p.cfg, p.keyDir); err != nil {
 		return Response{}, err
 	}
 	key, err := ResolveKey(p.keyDir, p.cfg.KeyRef)
@@ -481,90 +490,82 @@ func Redact(v any) any {
 	return v
 }
 
-// KeychainService is the macOS Keychain service name earlier versions saved provider keys under.
-// Those keys are still read (and then moved to a key file); none are written there any more.
-const KeychainService = "PenguPool"
+// KeyNotSet is a decision model's key error when no key is saved for it: none picked, an
+// earlier version's key the clean setup cleared, or an API key since deleted.
+const KeyNotSet = "secret not set: enter it under Settings › Environment"
 
-// keyName is what a keyfile: reference may name: a plain file in the keys folder, never a path.
-var keyName = regexp.MustCompile(`^[a-z0-9-]+$`)
+// EnvKeyMissing is the key error of an env: reference whose variable the host's environment lacks.
+func EnvKeyMissing(v string) string {
+	return v + " isn't set in the host's environment (the app starts the host with a clean environment): save the key under Settings › Environment, or start the host yourself."
+}
 
-// ReadKeychain reads an earlier version's key, giving up after 10 s (a locked Keychain can wait on
-// a prompt nobody answers). Tests replace it: they never call security(1).
-var ReadKeychain = func(account string) (string, error) {
-	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
-	defer cancel()
-	out, err := exec.CommandContext(ctx, "security", "find-generic-password", "-s", KeychainService, "-a", account, "-w").Output()
+// keyRef parses a decision model's key reference: secret:model/<name> or env:<VAR>. Any other kind
+// (a session variable's, an SSH password) is refused: decision keys and session secrets never mix.
+func keyRef(ref string) (secrets.Ref, error) {
+	r, err := secrets.ParseRef(ref)
 	if err != nil {
+		return r, err
+	}
+	if r.Env == "" && r.Kind != secrets.KindModel {
+		return r, errors.New("a decision model's key is an API key (secret:model/<name>) or env:<VAR>")
+	}
+	return r, nil
+}
+
+// KeyError says why a provider's key cannot be used now, without reading it: none saved for a
+// provider that needs one, a missing API key, an unset env: variable, or a reference that is no
+// longer supported. nil when the key is there (or the provider needs none).
+func KeyError(pc store.ProviderConfig, root string) error {
+	if pc.KeyRef == "" {
+		if pc.Type == "jev" {
+			return errors.New(KeyNotSet)
+		}
+		return nil
+	}
+	r, err := keyRef(pc.KeyRef)
+	switch {
+	case err == nil && r.Env != "":
+		if os.Getenv(r.Env) == "" {
+			return errors.New(EnvKeyMissing(r.Env))
+		}
+		return nil
+	case err == nil:
+		if !secrets.Exists(root, r.Kind, r.Name) {
+			return errors.New(KeyNotSet)
+		}
+		return nil
+	case strings.HasPrefix(pc.KeyRef, "keyfile:"), strings.HasPrefix(pc.KeyRef, "keychain:"):
+		return errors.New(KeyNotSet) // the clean setup clears these; one left over is simply not set
+	}
+	return err
+}
+
+// ResolveKey reads a key from its reference at the moment of use: secret:model/<name> (the
+// secrets store under root) or env:<VAR> (the host's own environment). It puts the key in no
+// process environment and never caches it. Errors never carry the key.
+func ResolveKey(root, ref string) (string, error) {
+	if ref == "" {
+		return "", nil
+	}
+	r, err := keyRef(ref)
+	if err != nil {
+		if strings.HasPrefix(ref, "keyfile:") || strings.HasPrefix(ref, "keychain:") {
+			return "", errors.New(KeyNotSet)
+		}
 		return "", err
 	}
-	return strings.TrimRight(string(out), "\n"), nil
-}
-
-// ResolveKey reads a key from its reference: keyfile:<name> (a file in keyDir), env:<VAR> (the
-// daemon's own environment) or keychain:<account> (an earlier version's). It reads at call time and
-// puts the key in no process environment. Errors never carry the key.
-func ResolveKey(keyDir, ref string) (string, error) {
-	switch {
-	case ref == "":
-		return "", nil
-	case strings.HasPrefix(ref, "keyfile:"):
-		name := strings.TrimPrefix(ref, "keyfile:")
-		if keyDir == "" || !keyName.MatchString(name) {
-			return "", fmt.Errorf("bad key file reference")
-		}
-		b, err := os.ReadFile(filepath.Join(keyDir, name))
-		if err != nil {
-			return "", fmt.Errorf("the saved key file is missing or unreadable; save the key again")
-		}
-		return strings.TrimRight(string(b), "\r\n"), nil
-	case strings.HasPrefix(ref, "env:"):
-		v := os.Getenv(strings.TrimPrefix(ref, "env:"))
+	if r.Env != "" {
+		v := os.Getenv(r.Env)
 		if v == "" {
-			return "", fmt.Errorf("environment variable %s is not set for the daemon", strings.TrimPrefix(ref, "env:"))
+			return "", errors.New(EnvKeyMissing(r.Env))
 		}
 		return v, nil
-	case strings.HasPrefix(ref, "keychain:"):
-		k, err := ReadKeychain(strings.TrimPrefix(ref, "keychain:"))
-		if err != nil {
-			return "", fmt.Errorf("the key is not in the Keychain (%v); save it again", err)
-		}
-		return k, nil
 	}
-	return "", fmt.Errorf("bad key reference")
-}
-
-// StoreKeyFile saves a key as keyDir/<name>: the folder 0700, the file 0600, written to a temporary
-// file first and renamed over the old one, so a reader sees the old key or the new one, never half.
-// It returns the keyfile: reference to save in config.
-func StoreKeyFile(keyDir, name, key string) (string, error) {
-	if !keyName.MatchString(name) {
-		return "", fmt.Errorf("bad key file name")
+	v, err := secrets.Read(root, r.Kind, r.Name)
+	if errors.Is(err, secrets.ErrNotSet) {
+		return "", errors.New(KeyNotSet)
 	}
-	if strings.ContainsAny(key, "\r\n") {
-		return "", fmt.Errorf("the key must be one line")
-	}
-	if err := os.MkdirAll(keyDir, 0o700); err != nil {
-		return "", fmt.Errorf("cannot make the keys folder: %w", err)
-	}
-	if err := os.Chmod(keyDir, 0o700); err != nil { // MkdirAll leaves an existing folder's mode alone
-		return "", fmt.Errorf("cannot make the keys folder private: %w", err)
-	}
-	f, err := os.CreateTemp(keyDir, "."+name+"-*") // CreateTemp makes it 0600
-	if err != nil {
-		return "", fmt.Errorf("cannot write the key file: %w", err)
-	}
-	_, werr := f.WriteString(key)
-	if cerr := f.Close(); werr == nil {
-		werr = cerr
-	}
-	if werr == nil {
-		werr = os.Rename(f.Name(), filepath.Join(keyDir, name))
-	}
-	if werr != nil {
-		_ = os.Remove(f.Name())
-		return "", fmt.Errorf("cannot write the key file: %w", werr)
-	}
-	return "keyfile:" + name, nil
+	return v, err
 }
 
 func sortedKeys(m map[string]string) []string {

@@ -85,6 +85,13 @@ Settings → General → **About PenguPool** → **Check for updates**.
 3. Your agent sessions keep running through the update, and the new host picks them up again.
    Your store (`~/.pengupool-ai`, or `~/.pengupool-ai/v2` from before 0.12.4) is kept.
 
+**Updating to 0.13.0 or later from an earlier release: enter your secrets again once.** Secrets now
+live in Settings → **Environment**, and nothing is carried over from the Keychain or the old key files.
+The first start clears a decision model's `keychain:` or `keyfile:` key and every saved SSH password,
+deletes PenguPool's own Keychain items and its old `keys/` folder, and lists what to re-enter at the top
+of Settings → **Environment**. A key named by environment variable (`env:`) is kept. See
+[Environment and API keys](guide.md#environment-and-api-keys).
+
 If the update fails, PenguPool puts the installed app back and reopens it, and keeps the download so you
 can try again. What happened is written to `logs/update.log` in your store (`~/.pengupool-ai/logs/update.log`, or
 `~/.pengupool-ai/v2/logs/update.log` for a store from before 0.12.4).

@@ -95,7 +95,13 @@ test("userEnv: takes only the login shell's PATH, not what its startup or logout
     const shell = join(dir, "sh"); // stands in for zsh -l -i -c CMD
     writeFileSync(shell, "#!/bin/sh\necho welcome\nPATH=/opt/agents/bin:/usr/bin\neval \"$4\"\necho goodbye\n", { mode: 0o755 });
     process.env.SHELL = shell;
-    assert.equal((await userEnv()).PATH, "/opt/agents/bin:/usr/bin");
+    const prevSock = process.env.SSH_AUTH_SOCK;
+    process.env.SSH_AUTH_SOCK = "/private/tmp/agent.sock";
+    const env = await userEnv();
+    if (prevSock === undefined) delete process.env.SSH_AUTH_SOCK;
+    else process.env.SSH_AUTH_SOCK = prevSock;
+    assert.equal(env.PATH, "/opt/agents/bin:/usr/bin");
+    assert.equal(env.SSH_AUTH_SOCK, "/private/tmp/agent.sock"); // the owner's ssh-agent works for SSH hosts
   } finally {
     if (prevShell === undefined) delete process.env.SHELL;
     else process.env.SHELL = prevShell;

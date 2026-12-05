@@ -86,7 +86,7 @@ const help = `usage: pengupool <command> [options]
   doctor [--fix [--yes]] [--restore [ID]]
         check this machine: PenguPool v1 left in Claude's settings (--fix removes it, after asking, and
         keeps what it removed in PenguPool's record; --restore lists those and puts one back), the
-        keychain, the agent CLIs, what reaches the Compass. Changes nothing without --fix or --restore.
+        Keychain items left to clear after an upgrade, the agent CLIs, what reaches the Compass. Changes nothing without --fix or --restore.
   rpc TYPE ['JSON']
         send one pool request to the daemon and print the result.
   bridge --stdio [--session ID] | --claim HUB

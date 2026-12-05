@@ -6,12 +6,11 @@ package node
 // and only the master connection ever asks for it: every probe, bridge and attach multiplexes over
 // that master (ControlMaster), which outlives the daemon like the workers do.
 //
-// A saved password lives in the macOS Keychain; an unsaved one is held in memory until the
-// daemon exits. When a master is gone and no password is at hand, the node is locked until the
+// A saved password is a file in the secrets store (secret:ssh/<node id>, 0600, on every OS); an
+// unsaved one is held in memory until the daemon exits. When a master is gone and no password is at hand, the node is locked until the
 // owner unlocks it, never retried.
 
 import (
-	"bytes"
 	"context"
 	"crypto/rand"
 	"crypto/sha256"
@@ -22,12 +21,12 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
-	"runtime"
 	"strings"
 	"syscall"
 	"time"
 
 	"github.com/nduwork/pengupool-ai/internal/protocol"
+	"github.com/nduwork/pengupool-ai/internal/secrets"
 	"github.com/nduwork/pengupool-ai/internal/session"
 	"github.com/nduwork/pengupool-ai/internal/store"
 )
@@ -54,7 +53,7 @@ func (m *Manager) masterUp(ctx context.Context, n store.Node) bool {
 }
 
 // ensureMaster makes sure a password node's master connection is up, logging in with the
-// password from memory or the Keychain.
+// password from memory or the secrets store.
 func (m *Manager) ensureMaster(ctx context.Context, n store.Node) error {
 	if m.masterUp(ctx, n) {
 		return nil
@@ -64,7 +63,7 @@ func (m *Manager) ensureMaster(ctx context.Context, n store.Node) error {
 	m.mu.Unlock()
 	if pw == "" && n.SavedPassword {
 		var err error
-		if pw, err = loadPassword(n.ID); err != nil {
+		if pw, err = m.loadPassword(n.ID); err != nil {
 			return fmt.Errorf("%w: %v", errLocked, err)
 		}
 	}
@@ -126,6 +125,9 @@ func (m *Manager) openMaster(ctx context.Context, n store.Node, password string,
 	if err := cmd.Run(); err != nil {
 		b, _ := os.ReadFile(out.Name())
 		msg := firstLine(string(b), err)
+		if password != "" { // an ssh or askpass that echoes what it was given never shows the password
+			msg = strings.ReplaceAll(msg, password, "[password]")
+		}
 		switch {
 		case strings.Contains(msg, "Permission denied"):
 			return fmt.Errorf("%w: %s", errRejected, msg)
@@ -141,7 +143,7 @@ func (m *Manager) closeMaster(n store.Node) {
 	_ = exec.Command("ssh", "-oControlPath="+m.controlPath(n.ID), "-O", "exit", "--", n.Address).Run()
 }
 
-// forget drops everything a node held for login: master, password in memory and in the Keychain.
+// forget drops everything a node held for login: master, password in memory and the saved one.
 func (m *Manager) forget(n store.Node) {
 	if n.Auth == "password" {
 		m.closeMaster(n)
@@ -150,12 +152,12 @@ func (m *Manager) forget(n store.Node) {
 	delete(m.pw, n.ID)
 	m.mu.Unlock()
 	if n.SavedPassword {
-		_ = deletePassword(n.ID)
+		_ = m.deletePassword(n.ID)
 	}
 }
 
 // Unlock logs a node in with a password, switching a key node to password login. save keeps
-// the password in the Keychain; otherwise any saved one is removed and this one lives in memory.
+// the password in the secrets store; otherwise any saved one is removed and this one lives in memory.
 func (m *Manager) Unlock(ctx context.Context, id, password string, save bool) (protocol.NodeView, error) {
 	n, ok := m.node(id)
 	if !ok || n.Kind != "ssh" {
@@ -170,11 +172,11 @@ func (m *Manager) Unlock(ctx context.Context, id, password string, save bool) (p
 		return view(n, "locked", err.Error(), m.hub), protocol.Errorf(protocol.CodeUnavailable, "%v", err)
 	}
 	if save {
-		if err := savePassword(n.ID, password); err != nil {
+		if err := m.savePassword(n.ID, password); err != nil {
 			return view(n, "down", err.Error(), m.hub), err
 		}
 	} else if n.SavedPassword {
-		_ = deletePassword(n.ID)
+		_ = m.deletePassword(n.ID)
 	}
 	m.mu.Lock()
 	m.pw[n.ID] = password
@@ -192,7 +194,7 @@ func (m *Manager) ForgetPassword(id string) error {
 		return protocol.Errorf(protocol.CodeNotFound, "no ssh node %s", id)
 	}
 	if n.SavedPassword {
-		if err := deletePassword(id); err != nil {
+		if err := m.deletePassword(id); err != nil {
 			return err
 		}
 	}
@@ -329,7 +331,7 @@ func (m *Manager) KeySetup(ctx context.Context, id, key string) ([]protocol.KeyS
 	if err != nil {
 		msg := firstLine(string(out), err)
 		if strings.Contains(msg, "Permission denied") {
-			msg += ". If the key has a passphrase, add it to the agent (ssh-add --apple-use-keychain " + key + ") or let PenguPool create its own key"
+			msg += ". If the key has a passphrase, add the key to your ssh-agent: `ssh-add " + key + "`, or let PenguPool create its own key"
 		}
 		step("Verify", errors.New(msg), "")
 		return steps, nil
@@ -411,38 +413,26 @@ func Askpass(fifo string, prompt []string) int {
 	}
 }
 
-// The Keychain holds a password hex-encoded: security(1) prints a non-ASCII password as hex, so a
-// plain one could not be told apart on the way back.
-const keychainService = "PenguPool SSH"
-
-func savePassword(id, password string) error {
-	if runtime.GOOS != "darwin" {
-		return errors.New("saving a password needs the macOS Keychain; leave Save off")
-	}
-	cmd := exec.Command("security", "-i")
-	cmd.Stdin = strings.NewReader(fmt.Sprintf("add-generic-password -U -s \"%s\" -a %s -w %s\n", keychainService, id, hex.EncodeToString([]byte(password))))
-	if out, err := cmd.CombinedOutput(); err != nil || bytes.Contains(out, []byte("error")) {
-		return fmt.Errorf("the Keychain refused the password: %v %s", err, strings.TrimSpace(string(out)))
+// A saved password is the secret ssh/<node id>: raw text, one line, in a 0600 file. Errors never
+// carry it.
+func (m *Manager) savePassword(id, password string) error {
+	if err := secrets.Write(secrets.Dir(m.st.Dir()), secrets.KindSSH, id, password); err != nil {
+		return errors.New("the password could not be saved: " + strings.TrimPrefix(err.Error(), "cannot write the secret "))
 	}
 	return nil
 }
 
-func loadPassword(id string) (string, error) {
-	out, err := exec.Command("security", "find-generic-password", "-s", keychainService, "-a", id, "-w").Output()
-	if err != nil {
-		return "", errors.New("the saved password is not in the Keychain")
+func (m *Manager) loadPassword(id string) (string, error) {
+	pw, err := secrets.Read(secrets.Dir(m.st.Dir()), secrets.KindSSH, id)
+	if errors.Is(err, secrets.ErrNotSet) {
+		return "", errors.New("the saved password is not set: unlock the host with its password")
 	}
-	b, err := hex.DecodeString(strings.TrimSpace(string(out)))
-	if err != nil {
-		return "", errors.New("the saved password in the Keychain is unreadable")
-	}
-	return string(b), nil
+	return pw, err
 }
 
-func deletePassword(id string) error {
-	if runtime.GOOS != "darwin" {
-		return nil
+func (m *Manager) deletePassword(id string) error {
+	if err := secrets.Delete(secrets.Dir(m.st.Dir()), secrets.KindSSH, id); err != nil && !errors.Is(err, secrets.ErrNotSet) {
+		return err
 	}
-	_ = exec.Command("security", "delete-generic-password", "-s", keychainService, "-a", id).Run()
 	return nil
 }

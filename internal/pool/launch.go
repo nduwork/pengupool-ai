@@ -223,11 +223,11 @@ func (p *Pool) spawn(ctx context.Context, r spawnReq) (store.Session, error) {
 	}
 	cmd, env, err := harness.Spec(r.Harness, harness.Params{
 		SessionID: r.ID, Name: r.Name, Cwd: r.Cwd, Exe: p.exe, StoreDir: p.st.Dir(), Wrap: wrap,
-		Model: r.Model, Effort: r.Effort, Resume: r.Resume, Command: r.Command, Env: p.env,
+		Model: r.Model, Effort: r.Effort, Resume: r.Resume, Command: r.Command, Env: p.childEnv(),
 		SkillRepo: p.skillRepo(r.SkillID), ReadDirs: appendNonEmpty(slices.Clone(r.ReadDirs), tmp), // the temp folder needs no prompt to write
 	})
 	if plain {
-		env = append([]string(nil), p.env...) // a plain shell is no session: none of the session markers
+		env = p.childEnv() // a plain shell is no session: none of the session markers
 	}
 	if err != nil {
 		if strings.HasPrefix(err.Error(), "harness_unavailable") {
@@ -345,7 +345,7 @@ func (p *Pool) clone(ctx context.Context, raw, dest string) (string, error) {
 		args = append([]string{"-c", "credential.https://github.com.helper=", "-c", "credential.https://github.com.helper=!" + gh + " auth git-credential"}, args...)
 	}
 	cmd := exec.CommandContext(ctx, "git", args...)
-	cmd.Env = append(append([]string(nil), p.env...),
+	cmd.Env = append(p.childEnv(),
 		"GIT_TERMINAL_PROMPT=0", "GCM_INTERACTIVE=never", "GIT_ASKPASS=", "SSH_ASKPASS=",
 		"GIT_SSH_COMMAND=ssh -oBatchMode=yes")
 	if out, err := cmd.CombinedOutput(); err != nil {

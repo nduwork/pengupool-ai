@@ -44,7 +44,10 @@ function run(file: string, args: string[], env: NodeJS.ProcessEnv, timeoutMs: nu
 
 let loginEnv: NodeJS.ProcessEnv | undefined;
 
-/** The user's login-shell environment, so claude, omp, git and ssh resolve as in their terminal. */
+/** The user's login-shell PATH, so claude, omp, git and ssh resolve as in their terminal. Only PATH comes from the
+ * login shell: its other variables (an exported API key, say) are not forwarded, so the host starts with a clean
+ * environment and an env: key is for a host the owner starts. SSH_AUTH_SOCK, the ssh-agent socket the app itself
+ * has, passes through, so the owner's ssh-agent works for SSH hosts. */
 export async function userEnv(): Promise<NodeJS.ProcessEnv> {
   if (loginEnv !== undefined) return loginEnv;
   const env: NodeJS.ProcessEnv = { ...process.env };

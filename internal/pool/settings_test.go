@@ -111,22 +111,32 @@ func TestChatTriageModelRemovedWithANote(t *testing.T) {
 	}
 }
 
-// A saved model removed for another fault (a bad address) leaves no note: the note claims an
-// unsupported format.
-func TestRemovedWithoutANote(t *testing.T) {
+// Only a retired kind or format retires a saved model (secrets v1, A7 step 1): one with a fault of its
+// own (a bad address, a key that is empty or no longer valid) is kept, and shows why, rather than
+// vanish; a retired type is still dropped.
+func TestOnlyARetiredKindOrFormatDropsAModel(t *testing.T) {
 	st, err := store.Open(t.TempDir())
 	if err != nil {
 		t.Fatal(err)
 	}
 	cfg := st.Config()
-	cfg.Decision.Active = "ollama"
+	cfg.Decision.Active = "jev"
 	cfg.Decision.Providers = map[string]store.ProviderConfig{
 		"ollama": {Type: "ollama", Format: "ollama-systemone", Address: "ftp://x", Model: "m"},
+		"jev":    {Type: "jev", Format: "systemone", Address: "https://jev.example/v1", KeyRef: "keyfile:../nope"},
+		"meta":   {Type: "meta", Format: "meta-chat", Address: "https://api.meta.ai/v1", Model: "m"},
 	}
 	_ = st.SaveConfig(cfg)
 	New(Options{Store: st, Exe: "pengupool"})
-	if d := st.Config().Decision; len(d.Providers) != 0 || len(d.Removed) != 0 {
-		t.Fatalf("decision = %+v", d)
+	d := st.Config().Decision
+	if _, ok := d.Providers["meta"]; ok {
+		t.Fatal("a retired type was kept")
+	}
+	if _, ok := d.Providers["ollama"]; !ok {
+		t.Fatal("a model with a bad address was dropped")
+	}
+	if jev, ok := d.Providers["jev"]; !ok || jev.KeyRef != "" || d.Active != "jev" {
+		t.Fatalf("the keyless model was not kept with its key cleared: %+v", d)
 	}
 }
 
@@ -143,6 +153,7 @@ func TestProviderModelsKeepsTheKeyToItsAddress(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Setenv("PP_TEST_SAVED_KEY", "saved-key")
+	t.Setenv("PP_TEST_PICKED_KEY", "typed")
 	p := New(Options{Store: st, Exe: "pengupool"}) // (it drops online providers at start, so save after)
 	cfg := st.Config()
 	cfg.Decision.Providers = map[string]store.ProviderConfig{"other": {Type: "other", Format: "openai-chat", Address: srv.URL + "/v1", Model: "m", KeyRef: "env:PP_TEST_SAVED_KEY"}}
@@ -152,9 +163,9 @@ func TestProviderModelsKeepsTheKeyToItsAddress(t *testing.T) {
 	ctx := context.Background()
 	for _, in := range []providerModelsIn{
 		{Type: "other"}, // the saved address
-		{Type: "other", Address: srv.URL + "/v1/"}, // the same, with a slash
-		{Type: "other", Address: srv.URL + "/v2"},  // another address
-		{Type: "other", Address: srv.URL + "/v2", Key: "typed"},
+		{Type: "other", Address: srv.URL + "/v1/"},                                  // the same, with a slash
+		{Type: "other", Address: srv.URL + "/v2"},                                   // another address
+		{Type: "other", Address: srv.URL + "/v2", KeyRef: "env:PP_TEST_PICKED_KEY"}, // the key picked in the form
 	} {
 		if _, err := p.providerModels(ctx, in); err != nil {
 			t.Fatal(err)
