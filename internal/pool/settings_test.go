@@ -205,6 +205,24 @@ func TestActivateNeedsAPassingCheck(t *testing.T) {
 	}
 }
 
+// A failed Ollama check names the Ollama the default model needs (0.40.4), not only System One's 0.35.
+func TestOllamaCheckHintNamesTheDefaultModelsOllama(t *testing.T) {
+	srv := httptest.NewServer(http.NotFoundHandler())
+	srv.Close() // nothing answers
+	p, _ := twoTeams(t)
+	pc := map[string]any{"type": "ollama", "format": "ollama-systemone", "address": srv.URL, "model": defaultOllamaModel}
+	if _, err := call(t, p, true, "provider.save", map[string]any{"provider": pc}); err != nil {
+		t.Fatal(err)
+	}
+	r, err := call(t, p, true, "provider.check", map[string]any{"type": "ollama"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if h, _ := r.(map[string]any)["hint"].(string); !strings.Contains(h, "the default model, tev1:0.8b, needs 0.40.4 or later") {
+		t.Fatalf("hint %q", h)
+	}
+}
+
 // A save while a check runs (a new key under the same key reference looks the same in settings)
 // keeps that check's pass from counting.
 func TestSaveDuringCheckVoidsItsPass(t *testing.T) {

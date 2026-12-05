@@ -81,3 +81,62 @@ test("Host.ensure restarts a host that is not this build, and keeps one that is"
     rmSync(dir, { recursive: true, force: true });
   }
 });
+
+// The login shell's PATH is what sits between the markers: a profile may print before it, and a
+// .zlogout after it (the bug Ribo #61 fixed), neither of which may end up in PATH.
+test("userEnv: takes only the login shell's PATH, not what its startup or logout files print", async () => {
+  const { buildSync } = await import("esbuild");
+  const dir = mkdtempSync(join(tmpdir(), "pp-userenv-"));
+  const prevShell = process.env.SHELL;
+  try {
+    const out = join(dir, "host.mjs");
+    buildSync({ entryPoints: [join(import.meta.dirname, "host.ts")], bundle: true, platform: "node", format: "esm", outfile: out, logLevel: "silent" });
+    const { userEnv } = (await import(out)) as typeof import("./host.ts");
+    const shell = join(dir, "sh"); // stands in for zsh -l -i -c CMD
+    writeFileSync(shell, "#!/bin/sh\necho welcome\nPATH=/opt/agents/bin:/usr/bin\neval \"$4\"\necho goodbye\n", { mode: 0o755 });
+    process.env.SHELL = shell;
+    assert.equal((await userEnv()).PATH, "/opt/agents/bin:/usr/bin");
+  } finally {
+    if (prevShell === undefined) delete process.env.SHELL;
+    else process.env.SHELL = prevShell;
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+// The store, as store.DefaultDir decides: ~/.pengupool-ai on a fresh install, ~/.pengupool-ai/v2 when a
+// store is already there, $PENGUPOOL_HOME/v2 when set. A throwaway HOME (os.homedir reads it).
+test("storeDir: ~/.pengupool-ai for a new install, v2 when a store is there, PENGUPOOL_HOME first", async () => {
+  const { buildSync } = await import("esbuild");
+  const dir = mkdtempSync(join(tmpdir(), "pp-store-"));
+  const prev = { HOME: process.env.HOME, PENGUPOOL_HOME: process.env.PENGUPOOL_HOME };
+  try {
+    const out = join(dir, "host.mjs");
+    buildSync({ entryPoints: [join(import.meta.dirname, "host.ts")], bundle: true, platform: "node", format: "esm", outfile: out, logLevel: "silent" });
+    const { storeDir } = (await import(out)) as typeof import("./host.ts");
+    const home = join(dir, "home");
+    process.env.HOME = home;
+    delete process.env.PENGUPOOL_HOME;
+    const base = join(home, ".pengupool-ai");
+    assert.equal(storeDir(), base);
+    mkdirSync(join(base, "v2", "logs"), { recursive: true });
+    assert.equal(storeDir(), base, "a v2 folder without a store is not one");
+    mkdirSync(join(base, "v2", "state.json"));
+    assert.equal(storeDir(), base, "a state.json folder is not a store");
+    rmSync(join(base, "v2", "state.json"), { recursive: true });
+    writeFileSync(join(base, "v2", "config.json"), "{}");
+    assert.equal(storeDir(), join(base, "v2"), "a v2 with only config.json (state.json moved aside) is still the store");
+    writeFileSync(join(base, "v2", "state.json"), "{}");
+    assert.equal(storeDir(), join(base, "v2"));
+    writeFileSync(join(base, "state.json"), "{}");
+    assert.equal(storeDir(), base, "a store in ~/.pengupool-ai wins over a later v2");
+    rmSync(join(base, "state.json"));
+    process.env.PENGUPOOL_HOME = join(dir, "elsewhere");
+    assert.equal(storeDir(), join(dir, "elsewhere", "v2"));
+  } finally {
+    for (const [k, v] of Object.entries(prev)) {
+      if (v === undefined) delete process.env[k];
+      else process.env[k] = v;
+    }
+    rmSync(dir, { recursive: true, force: true });
+  }
+});

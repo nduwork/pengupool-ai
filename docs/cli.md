@@ -2,8 +2,9 @@
 
 The app includes the `pengupool` command-line tool, at
 `/Applications/PenguPool AI.app/Contents/Resources/bin/pengupool` when you installed from the disk
-image. Building from source with `make install` also links it into `~/.local/bin` as `pengupool-ai`. `pengupool help` lists every command. The store is `~/.pengupool-ai/v2` (override with
-`--store` or `PENGUPOOL_HOME`).
+image. Building from source with `make install` also links it into `~/.local/bin` as `pengupool-ai`. `pengupool help` lists every command. The store is `~/.pengupool-ai` (override with
+`--store`, or `PENGUPOOL_HOME`, which keeps it in `$PENGUPOOL_HOME/v2`). A store made before 0.12.4 lives in
+`~/.pengupool-ai/v2` and stays there: when that folder holds a store, PenguPool keeps using it.
 
 ## Your own terminal
 

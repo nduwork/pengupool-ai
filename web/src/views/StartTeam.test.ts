@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 
 import type { Skill } from "../protocol/domain";
-import { matching, suggested } from "./StartTeam";
+import { leadStartError, matching, suggested } from "./StartTeam";
 
 const sk = (name: string, extra: Partial<Skill> = {}): Skill => ({ id: "id-" + name, name, path: "/p/" + name, source: "git", ...extra }) as Skill;
 
@@ -15,5 +15,9 @@ describe("Start with a helper", () => {
     expect(matching(all, "testflight").map((s) => s.name)).toEqual(["ios-app-agent"]);
     expect(matching(all, "CI-DEBUG").map((s) => s.name)).toEqual(["git-ci-agent"]);
     expect(matching(all, "  ")).toHaveLength(3);
+  });
+  it("says a lead install that outlasted the wait may still start the team; other errors pass through", () => {
+    expect(leadStartError(new Error("team.start timed out"))).toContain("The team may still start");
+    expect(leadStartError(new Error("unavailable: git clone failed"))).toBe("unavailable: git clone failed");
   });
 });

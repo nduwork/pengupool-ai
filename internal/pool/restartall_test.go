@@ -10,6 +10,7 @@ import (
 	"path/filepath"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -266,7 +267,11 @@ func TestRestartAllSpacesFailures(t *testing.T) {
 		at = append(at, time.Now())
 		mu.Unlock()
 	}
-	rp.testSpawn = func(spawnReq) (store.Session, error) { return store.Session{}, errors.New("the agent is broken") }
+	var spawned atomic.Int32
+	rp.testSpawn = func(spawnReq) (store.Session, error) {
+		spawned.Add(1)
+		return store.Session{}, errors.New("the agent is broken")
+	}
 	for _, id := range []string{"aaaaaaaaaaaa", "bbbbbbbbbbbb", "cccccccccccc"} {
 		rp.add(t, store.Session{ID: id, Name: id[:1], Harness: harness.Claude, State: "running", Status: "idle", ConvID: "c", Cwd: t.TempDir()})
 	}
@@ -274,8 +279,8 @@ func TestRestartAllSpacesFailures(t *testing.T) {
 	waitRestartIdle(t, rp.Pool)
 	mu.Lock()
 	defer mu.Unlock()
-	if len(at) != 3 {
-		t.Fatalf("%d attempts", len(at))
+	if len(at) != 3 || spawned.Load() != 3 {
+		t.Fatalf("%d attempts, %d spawns; want 3 of each", len(at), spawned.Load())
 	}
 	for i := 1; i < 3; i++ {
 		if d := at[i].Sub(at[i-1]); d < restoreGap*9/10 {

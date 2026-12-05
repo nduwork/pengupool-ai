@@ -21,7 +21,9 @@ PenguPool is a Mac app for Apple Silicon. Each release on GitHub has one disk im
    internet. Because the app is notarized, there is no unidentified-developer warning.
 
 The app starts its host in the background. Your sessions, settings and record live in
-`~/.pengupool-ai/v2`. Set `PENGUPOOL_HOME` to keep them somewhere else. Next:
+`~/.pengupool-ai`. Set `PENGUPOOL_HOME` to keep them somewhere else (in `$PENGUPOOL_HOME/v2`). If you
+installed before 0.12.4, your store is in `~/.pengupool-ai/v2`, and PenguPool keeps using it there:
+nothing moves. Next:
 [your first session](getting-started.md).
 
 ### Download and check from the terminal (optional)
@@ -81,10 +83,11 @@ Settings → General → **About PenguPool** → **Check for updates**.
 2. PenguPool downloads the new disk image and quits. It replaces the app only if the new one has a
    valid Developer ID signature from the same team. Then it restarts the host and opens the new app.
 3. Your agent sessions keep running through the update, and the new host picks them up again.
-   `~/.pengupool-ai/v2` is kept.
+   Your store (`~/.pengupool-ai`, or `~/.pengupool-ai/v2` from before 0.12.4) is kept.
 
 If the update fails, PenguPool puts the installed app back and reopens it, and keeps the download so you
-can try again. What happened is written to `~/.pengupool-ai/v2/logs/update.log`.
+can try again. What happened is written to `logs/update.log` in your store (`~/.pengupool-ai/logs/update.log`, or
+`~/.pengupool-ai/v2/logs/update.log` for a store from before 0.12.4).
 
 The in-app update reaches GitHub through the GitHub CLI. Without it, PenguPool says *install the GitHub
 CLI (brew install gh), then sign in to GitHub in Settings to check for updates*. Install `gh`, then sign

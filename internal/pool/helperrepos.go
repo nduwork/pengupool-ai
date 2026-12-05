@@ -199,12 +199,28 @@ func (p *Pool) migrateHelperClones(ctx context.Context) []string {
 		}
 	}
 	// A session an earlier pass could not move (its conversation not copied) though its helper moved.
+	// Running, it stays and says so; moved, the files it wrote in the old clone follow it.
 	for _, s := range p.st.State().Sessions {
-		if s.SkillID == "" || s.State == "running" || !within(s.Cwd, old) || slices.ContainsFunc(roots, func(r string) bool { return within(s.Cwd, r) }) {
+		if s.SkillID == "" || !within(s.Cwd, old) || slices.ContainsFunc(roots, func(r string) bool { return within(s.Cwd, r) }) {
 			continue
 		}
+		if s.State == "running" {
+			notes = append(notes, cwdNote(s, errors.New("it is still running")))
+			continue
+		}
+		root, own := p.ownClone(ctx, s.Cwd)
 		if err := p.moveSessionCwd(s); err != nil {
 			notes = append(notes, cwdNote(s, err))
+			continue
+		}
+		// The files go with the session migrateClone chose for them, with the folder it stripped then
+		// (the helper's path may have moved since): another session moving first leaves them alone.
+		if owner, strip, ok := readFilesOwner(root); own && within(root, old) && ok && owner == s.ID {
+			if left := p.moveHelperFiles(ctx, root, p.helperCwd(s.ID), strip); left != "" {
+				notes = append(notes, left)
+			} else {
+				_ = os.Remove(filesOwnerPath(root))
+			}
 		}
 	}
 	return notes
@@ -267,15 +283,24 @@ func (p *Pool) migrateClone(ctx context.Context, root string, skills []protocol.
 	if len(skills) == 1 { // what a helper wrote from its folder lands at the same place in its own folder
 		strip = strings.TrimPrefix(subdirKey(ctx, skills[0].Path), "/")
 	}
-	left := p.moveHelperFiles(ctx, root, dest, strip)
-	if _, err := os.Stat(dest); err == nil {
-		_ = os.Chtimes(dest, time.Now(), time.Now()) // kept helperTempKeep from the migration, however long ago its session ended
-	}
+	// The sessions move first: when the one the files go to can't, they stay with it in the old clone,
+	// where a resume finds them, and follow it when a later pass moves it.
 	var notes []string
-	for _, s := range moved {
+	stay := false
+	for i, s := range moved {
 		if err := p.moveSessionCwd(s); err != nil {
 			notes = append(notes, cwdNote(s, err))
+			stay = stay || i == 0
 		}
+	}
+	left := ""
+	if !stay {
+		left = p.moveHelperFiles(ctx, root, dest, strip)
+	} else if err := os.WriteFile(filesOwnerPath(root), []byte(moved[0].ID+"\n"+strip+"\n"), 0o600); err != nil {
+		p.logf("pool: helper migration: %s: %v", root, err)
+	}
+	if _, err := os.Stat(dest); err == nil {
+		_ = os.Chtimes(dest, time.Now(), time.Now()) // kept helperTempKeep from the migration, however long ago its session ended
 	}
 	if len(notes) > 0 {
 		left = strings.Join(append(notes, left), "\n")
@@ -286,6 +311,11 @@ func (p *Pool) migrateClone(ctx context.Context, root string, skills []protocol.
 	}
 	if p.ownersWork(ctx, root) {
 		return "" // kept: the clean-up names it on every scan (dropOrphans, keptNote)
+	}
+	for _, s := range p.st.State().Sessions { // now, not the snapshot above: one may have started since
+		if within(s.Cwd, root) {
+			return "" // kept: a session (a plain one, or one started meanwhile) still works there; dropOrphans keeps it too
+		}
 	}
 	if err := os.RemoveAll(root); err != nil {
 		return fmt.Sprintf("left %s: %v", root, err)
@@ -335,6 +365,19 @@ func (p *Pool) moveHelperFiles(ctx context.Context, root, dest, strip string) st
 	return ""
 }
 
+// filesOwnerPath records, in an old clone's .git (never a file of the clone), which session the helper's
+// files wait for and the folder to strip from them, when migrateClone could not move that session.
+func filesOwnerPath(root string) string { return filepath.Join(root, ".git", "pengupool-files-owner") }
+
+func readFilesOwner(root string) (owner, strip string, ok bool) {
+	b, err := os.ReadFile(filesOwnerPath(root))
+	if err != nil {
+		return "", "", false
+	}
+	owner, strip, _ = strings.Cut(strings.TrimSuffix(string(b), "\n"), "\n")
+	return owner, strip, owner != ""
+}
+
 // cwdNote is the Helper hub's line for a session moveSessionCwd could not move.
 func cwdNote(s store.Session, err error) string {
 	return fmt.Sprintf("PenguPool did not move %s to its own folder: %v. It tries again at the next Refresh.", s.Name, err)
@@ -359,6 +402,11 @@ func (p *Pool) moveSessionCwd(s store.Session) error {
 	}
 	return p.update(func(st *store.State) error {
 		if i := sessionIndex(st, s.ID); i >= 0 && st.Sessions[i].Cwd == s.Cwd {
+			// Now, not the caller's snapshot: a Restore or resume during the clone may have started it in
+			// the old clone, and a running agent's folder never moves (nor does the clone go under it).
+			if st.Sessions[i].State == "running" {
+				return errors.New("it is still running")
+			}
 			st.Sessions[i].Cwd, st.Sessions[i].Branch = cwd, ""
 		}
 		return nil

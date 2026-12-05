@@ -1,17 +1,19 @@
 #!/bin/sh
 # Removes PenguPool AI.app and the `pengupool-ai` link: everything `make install`
 # or the prebuilt app put on this Mac. The agents' memory, logs, Compass and team records
-# in ~/.pengupool-ai/v2 stay unless --purge.
+# in the store (~/.pengupool-ai, or ~/.pengupool-ai/v2 for a store made before 0.12.4) stay unless --purge.
 #   scripts/uninstall.sh            remove the app and the links, keep the data
-#   scripts/uninstall.sh --purge    also delete this version's data, ~/.pengupool-ai/v2 (memory,
-#                                   Compass, logs: gone for good); nothing else in the folder
+#   scripts/uninstall.sh --purge    also delete the store in use (memory, Compass, logs: gone for good);
+#                                   with PENGUPOOL_HOME, only its v2, nothing else in the folder
 # PENGUPOOL_HOME moves the data folder as for the app; PENGUPOOL_APP_DIR names the app to remove.
 set -eu
+PATH="$PATH:/usr/sbin:/usr/bin:/bin" # lsof, ps and pgrep, whatever PATH it was started with
 APP="${PENGUPOOL_APP_DIR:-$HOME/Applications/PenguPool AI.app}"
 [ -n "${PENGUPOOL_APP_DIR:-}" ] || [ -d "$APP" ] || APP="/Applications/PenguPool AI.app"
 LINK="$HOME/.local/bin/pengupool-ai"
 PENGU_LINK="$HOME/.local/bin/pengu" # left by v0.2–v0.3, which shipped the pengu CLI
-DATA="${PENGUPOOL_HOME:-$HOME/.pengupool-ai}/v2"
+. "$(dirname "$0")/lib/store-dir.sh"
+DATA=$(store_dir) # the store in use, as the app and the CLI decide
 CLI="$APP/Contents/Resources/bin/pengupool"
 
 # Running sessions are the owner's work: stop them in the app first.
@@ -22,7 +24,34 @@ if [ -x "$CLI" ] && "$CLI" ls --json 2>/dev/null | grep -q '"state": "running"';
   exit 1
 fi
 
-osascript -e 'tell application id "com.nduwork.pengupool-ai" to quit' >/dev/null 2>&1 || true
+# A session's worker outlives its host, and ls needs a running host. A worker counts when its session is
+# this store's (its id is in the store's state.json, or its handshake file is in the store's run folder,
+# for a worker the host never recorded): another store's PenguPool, or a developer's build, is left alone.
+# A check that cannot run stops too. A store path too long for a socket keeps its run folder in
+# $TMPDIR/pengupool-<sha256 of the path, 8 hex>, as session.RunDir does.
+rc=0
+workers=$(pgrep -l -f "pengupool worker --session-id" 2>/dev/null) || rc=$?
+if [ "$rc" -gt 1 ]; then
+  echo "Could not check for running PenguPool AI sessions (pgrep failed)." >&2
+  echo "Stop them in the app, then run this again." >&2
+  exit 1
+fi
+tmp=${TMPDIR:-/tmp}
+fb="${tmp%/}/pengupool-$(printf '%s' "$DATA" | shasum -a 256 | cut -c1-8)"
+for id in $(printf '%s\n' "$workers" | sed -n 's/.*--session-id \([^ ]*\).*/\1/p'); do
+  if [ -f "$DATA/run/$id.json" ] || [ -f "$fb/$id.json" ] ||
+    { [ -f "$DATA/state.json" ] && grep -qF "\"$id\"" "$DATA/state.json"; }; then
+    echo "PenguPool AI still has running sessions (pengupool worker processes)." >&2
+    echo "Stop them in the app, then run this again." >&2
+    exit 1
+  fi
+done
+
+# This app, only if it is the copy running (by its path), not any PenguPool AI.
+app_re="^$(printf '%s' "$APP" | sed 's/[][\\.^$*+?(){}|/]/\\&/g')/Contents/MacOS/"
+if pgrep -f "$app_re" >/dev/null 2>&1; then
+  osascript -e "tell application \"$APP\" to quit" >/dev/null 2>&1 || true
+fi
 # Only this store's host; another store's keeps running.
 . "$(dirname "$0")/lib/stop-host.sh"
 stop_store_host "$DATA" || kill -KILL "$HOST_PID" 2>/dev/null || true
@@ -34,9 +63,11 @@ case "$(readlink "$PENGU_LINK" 2>/dev/null || true)" in
 *PenguPool*) rm "$PENGU_LINK" && echo "removed $PENGU_LINK" ;;
 esac
 if [ "${1:-}" = "--purge" ]; then
-  # Only this version's data folder: PENGUPOOL_HOME may be a folder that holds other things.
+  # Only the store: PENGUPOOL_HOME may be a folder that holds other things.
   if [ -d "$DATA" ]; then rm -rf "$DATA" && echo "removed $DATA"; fi
-  rmdir "$(dirname "$DATA")" 2>/dev/null || true # the parent too, only when nothing else is in it
+  case "$DATA" in
+  */v2) rmdir "$(dirname "$DATA")" 2>/dev/null || true ;; # the parent too, only when nothing else is in it
+  esac
 else
   echo "kept $DATA (agents' memory, Compass, logs); --purge deletes it"
 fi

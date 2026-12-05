@@ -35,6 +35,13 @@ interface StartResult {
   members: { skill_id: string; name: string; ok: boolean; session_id?: string; error?: string }[];
 }
 
+/** The dialog's line for a start that installs the lead and failed: a wait that ran out says nothing
+ * about the host, which may still be installing and start the team after all. */
+export function leadStartError(e: Error): string {
+  if (!e.message.endsWith("timed out")) return e.message;
+  return `Still installing ${LEAD} after 10 minutes. The team may still start: look on the map before you start again.`;
+}
+
 /** Start with a helper: a new team led by team-lead-agent, with the helpers the owner ticks as members. */
 export function StartTeamSheet({ onClose, onStarted }: { onClose: () => void; onStarted?: () => void }): ReactElement {
   const app = useApp();
@@ -80,7 +87,7 @@ export function StartTeamSheet({ onClose, onStarted }: { onClose: () => void; on
     const r =
       lead !== undefined
         ? await app.call<StartResult>("team.start", params)
-        : await app.conn.request<StartResult>("team.start", params, 10 * 60_000).catch((e: Error) => void toast.error(e.message));
+        : await app.conn.request<StartResult>("team.start", params, 10 * 60_000).catch((e: Error) => void toast.error(leadStartError(e)));
     setBusy(false);
     if (r === undefined) return; // the host's reason is shown; a refused start creates no team
     if (r.members.every((m) => m.ok)) {
@@ -218,7 +225,7 @@ export function StartTeamSheet({ onClose, onStarted }: { onClose: () => void; on
             </Button>
           ) : null}
         </div>
-        {lead === undefined ? <p className="text-caption text-muted-foreground">{LEAD} isn&apos;t installed yet: Start team installs it from the Helper hub first.</p> : null}
+        {lead === undefined ? <p className="text-caption text-muted-foreground">{LEAD} isn&apos;t installed yet: Start team installs it from the Helper hub first, which can take a few minutes.</p> : null}
         {picked.length > 0 ? <p className="text-caption">Picked: {names.join(", ")}</p> : null}
         {needFolder ? (
           <Label

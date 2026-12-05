@@ -14,10 +14,11 @@ import (
 
 	"github.com/nduwork/pengupool-ai/internal/harness"
 	"github.com/nduwork/pengupool-ai/internal/node"
+	"github.com/nduwork/pengupool-ai/internal/store"
 )
 
 // Version of the prototype. It is not the protocol version; that is protocol.Version.
-const Version = "0.12.3"
+const Version = "0.12.4"
 
 const help = `usage: pengupool <command> [options]
 
@@ -96,8 +97,8 @@ const help = `usage: pengupool <command> [options]
         internal: one PTY worker; the launch spec arrives on file descriptor 3.
   version | help
 
-Store directory: $PENGUPOOL_HOME/v2, default ~/.pengupool-ai/v2 (override with --store or
-PENGUPOOL_HOME).`
+Store directory: ~/.pengupool-ai (~/.pengupool-ai/v2 when a store is already there), or
+$PENGUPOOL_HOME/v2 (override with --store or PENGUPOOL_HOME).`
 
 // Build identifies the exact build (scripts/build-app.sh sets it from the Git commit), so an SSH
 // host running another build of the same version is updated when the app switches to it.
@@ -181,19 +182,12 @@ func main() {
 	}
 }
 
-// storeDir resolves the v2 store directory: --store wins, then $PENGUPOOL_HOME, then the default.
+// storeDir resolves the store directory: --store wins, then store.DefaultDir.
 func storeDir(override string) string {
 	if override != "" {
 		return override
 	}
-	if home := os.Getenv("PENGUPOOL_HOME"); home != "" {
-		return filepath.Join(home, "v2")
-	}
-	home, err := os.UserHomeDir()
-	if err != nil {
-		return filepath.Join(".", ".pengupool-ai", "v2")
-	}
-	return filepath.Join(home, ".pengupool-ai", "v2")
+	return store.DefaultDir()
 }
 
 // hubSocket is the daemon's unix socket, derived from the store directory.

@@ -10,6 +10,7 @@
 set -euo pipefail
 # The throwaway daemon's owner is this script, even when it runs inside an agent session.
 unset PENGUPOOL_SESSION_ID
+export PENGUPOOL_APP=smoke # the daemon keeps this PATH rather than read the owner's login shell
 
 keep=0
 [[ "${1:-}" == "--keep" ]] && keep=1

@@ -27,6 +27,16 @@ mkdir -p "$T/app/PenguPool AI.app" "$T/home/.pengupool-ai/v2" && touch "$T/home/
 run --purge
 [ -e "$T/home/.pengupool-ai" ] && fail "the empty ~/.pengupool-ai was kept"
 
+# A store made from 0.12.4 on is ~/.pengupool-ai itself: --purge removes it; a v2 folder that holds no
+# store (no state.json) does not make it the store.
+mkdir -p "$T/app/PenguPool AI.app" "$T/home/.pengupool-ai/logs" && touch "$T/home/.pengupool-ai/state.json"
+run
+[ -f "$T/home/.pengupool-ai/state.json" ] || fail "the ~/.pengupool-ai store was removed without --purge"
+mkdir -p "$T/app/PenguPool AI.app"
+run --purge
+[ -e "$T/home/.pengupool-ai" ] && fail "--purge kept the ~/.pengupool-ai store"
+[ -d "$T/home" ] || fail "--purge went above the store"
+
 # Without --purge the data stays.
 mkdir -p "$T/app/PenguPool AI.app" "$T/home/.pengupool-ai/v2"
 run
@@ -50,5 +60,37 @@ mkdir -p "$T/app/PenguPool AI.app"
 for _ in $(seq 1 20); do kill -0 "$ONE" 2>/dev/null || break; sleep 0.1; done
 kill -0 "$ONE" 2>/dev/null && fail "this store's host is still running"
 kill -0 "$TWO" 2>/dev/null || fail "another store's host was stopped"
-grep -q pgrep uninstall.sh && fail "uninstall.sh still finds hosts with pgrep"
+grep -q 'pgrep.*daemon' uninstall.sh && fail "uninstall.sh still finds hosts with pgrep"
+
+# A worker of this store stops the uninstall, whether the host recorded it (state.json) or not (its
+# handshake file in the store's run folder); another store's worker does not. Stand-in workers are
+# named as the real ones are, so pgrep sees "pengupool worker --session-id ID".
+mkdir -p "$T/wbin" && printf '#!/bin/sh\nwhile :; do sleep 1; done\n' >"$T/wbin/pengupool" && chmod +x "$T/wbin/pengupool"
+worker() { "$T/wbin/pengupool" worker --session-id "$1" & echo $! >>"$T/hosts"; sleep 0.3; }
+W="$T/home/w"
+mkdir -p "$W/v2/run" "$T/app/PenguPool AI.app"
+worker sess-recorded-1
+echo '{"sessions":[{"id":"sess-recorded-1"}]}' >"$W/v2/state.json"
+(PENGUPOOL_HOME="$W" run 2>/dev/null) && fail "a recorded worker of this store did not stop the uninstall"
+[ -d "$T/app/PenguPool AI.app" ] || fail "the app was removed while this store's worker runs"
+echo '{"sessions":[]}' >"$W/v2/state.json"
+worker sess-unrecorded-1
+touch "$W/v2/run/sess-unrecorded-1.json"
+(PENGUPOOL_HOME="$W" run 2>/dev/null) && fail "an unrecorded worker (handshake only) did not stop the uninstall"
+rm "$W/v2/run/sess-unrecorded-1.json"
+(PENGUPOOL_HOME="$W" run) || fail "another store's workers stopped the uninstall"
+[ -e "$T/app/PenguPool AI.app" ] && fail "the app was not removed"
+
+# The app is asked to quit by its own path, and only when that copy runs: never by bundle id.
+grep -q 'application id' uninstall.sh && fail "uninstall.sh quits by bundle id"
+printf '#!/bin/sh\necho "$@" >>"%s/osascript.log"\n' "$T" >"$T/bin/osascript"
+# A process whose command line starts with the app's executable path, as the real app's does.
+bash -c 'exec -a "$1" sleep 60' _ "$T/app/PenguPool AI.app/Contents/MacOS/PenguPool AI" & APPPID=$!; echo $APPPID >>"$T/hosts"; sleep 0.3
+run
+grep -qF "tell application \"$T/app/PenguPool AI.app\" to quit" "$T/osascript.log" 2>/dev/null || fail "the running app was not asked to quit by its path"
+rm -f "$T/osascript.log"
+kill "$APPPID"; wait "$APPPID" 2>/dev/null || true # the stub osascript quits nothing
+mkdir -p "$T/app/PenguPool AI.app"
+run
+[ -e "$T/osascript.log" ] && fail "an app that is not running was asked to quit"
 echo "uninstall_test: ok"

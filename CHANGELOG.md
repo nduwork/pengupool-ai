@@ -2,6 +2,19 @@
 
 Every PenguPool AI release, newest first. Each entry describes that release as it shipped; later releases may have changed or removed what it describes. Downloads are on [GitHub Releases](https://github.com/nduwork/pengupool-ai/releases).
 
+## 0.12.4
+
+- **A new install keeps its data in `~/.pengupool-ai`.** The store used to be `~/.pengupool-ai/v2`. If you already have a store there, PenguPool keeps using it and nothing moves; only a Mac with no store yet starts in `~/.pengupool-ai`. `--store` and `PENGUPOOL_HOME` (which keeps the store in `$PENGUPOOL_HOME/v2`) still win. The app, the command line, `make install`, `scripts/uninstall.sh` and remote hosts all decide the same way, and `scripts/uninstall.sh --purge` removes whichever store is in use.
+- **The app reads your login shell's `PATH` exactly.** If a shell file printed something when the shell exits (a `.zlogout` saying goodbye), that text used to end up in the `PATH` the app gave its host and agents, so agents could go missing. The app and `make install` now read only the `PATH` itself.
+- **A host started from a terminal finds agents as the app's does.** `pengupool daemon` run by hand takes your login shell's `PATH`, not the terminal's, so an agent your shell profile puts on `PATH` is found.
+- **`scripts/uninstall.sh` leaves other copies alone and waits for this store's sessions.** It asks the app to quit only when that copy (by its path) is running, not any PenguPool AI. A running session of its own store stops it even when no host is running, including one the host never recorded; another store's sessions don't.
+- **A signal while `pengupool attach` connects ends it cleanly.** Ctrl-C (or another signal) before the session answered used to end with `context canceled`; it now ends as one after does.
+- **Moving helpers to their own folders waits for the session the files belong to.** When the latest helper session of an old clone could not move yet (its conversation file couldn't be copied), the files helpers wrote there (such as `tmp-backup/`) already moved to its new folder. They now stay with it in the old clone and follow it, and only it, when a later Refresh moves it. A session that hasn't moved and is running keeps its Helper hub note ("PenguPool did not move … it is still running") instead of losing it at the next Refresh. An old clone is no longer removed while any session, a helper's or not, still works in it.
+- **Start with a helper checks the hub's team-lead-agent before installing it.** On a fresh install, a start is checked first on this Mac (helpers, folder, agent), then against the Helper hub's entry for team-lead-agent: the agent it runs on, what it requires, and that it can lead. A start that would be refused installs nothing. Before, an entry that couldn't lead was installed and then refused.
+- **A slow first start says what happened.** If installing team-lead-agent takes longer than the dialog's 10-minute wait, the dialog says the team may still start, so look on the map before starting again. The note in the dialog says the install can take a few minutes.
+- **Warning notes are easier to read in the light theme.** Warning text is darker, so it reads at 5.2:1 or more on its tinted note (it was about 4:1). The Approvals bell's count is white on the darker amber in light mode. The Helper hub's notices drop their amber left border to match the other warning notes.
+- **Check connection names the Ollama the default model needs.** The hint after a failed Ollama check says the default model, tev1:0.8b, needs Ollama 0.40.4 or later (its model record says so), not only System One's 0.35. Getting started and Troubleshooting say 0.40.4 too.
+
 ## 0.12.3
 
 - **Start with a helper works on a fresh install.** With no helpers installed yet, *Start team* installs team-lead-agent from the Helper hub and starts the team with it, instead of sending you to Helpers first.

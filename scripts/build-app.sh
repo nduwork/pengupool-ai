@@ -76,7 +76,8 @@ echo "==> install"
 DEST="$HOME/Applications/PenguPool AI.app"
 [ -d "/Applications/PenguPool AI.app" ] && DEST="/Applications/PenguPool AI.app"
 mkdir -p "$(dirname "$DEST")" "$HOME/.local/bin"
-STORE="${PENGUPOOL_HOME:-$HOME/.pengupool-ai}/v2"
+. scripts/lib/store-dir.sh
+STORE=$(store_dir) # the store in use, as the app and the CLI decide
 CLI="$DEST/Contents/Resources/bin/pengupool"
 
 APP_WAS_OPEN=
@@ -107,7 +108,7 @@ echo "cli: $HOME/.local/bin/pengupool-ai (host)"
 mkdir -p "$STORE/logs"
 SH="${SHELL:-/bin/zsh}"
 BASE="HOME=$HOME USER=$USER LOGNAME=${LOGNAME:-$USER} SHELL=$SH TERM=${TERM:-xterm-256color}"
-USERPATH=$(env -i $BASE "$SH" -l -i -c 'printf "__PATH__%s" "$PATH"' </dev/null 2>/dev/null | sed -n 's/.*__PATH__//p')
+USERPATH=$(env -i $BASE "$SH" -l -i -c 'printf "__PATH__%s__END__" "$PATH"' </dev/null 2>/dev/null | tr -d '\n' | sed -n 's/.*__PATH__\(.*\)__END__.*/\1/p')
 [ -n "$USERPATH" ] || USERPATH="$PATH"
 env -i $BASE PATH="$USERPATH" nohup "$CLI" daemon --store "$STORE" >>"$STORE/logs/daemon.log" 2>&1 </dev/null &
 NEW=

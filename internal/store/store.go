@@ -28,18 +28,45 @@ func (e *ErrCorrupt) Error() string {
 
 func (e *ErrCorrupt) Unwrap() error { return e.Err }
 
+// DefaultDir is the store directory when no --store is given. $PENGUPOOL_HOME/v2 when PENGUPOOL_HOME
+// is set. Otherwise ~/.pengupool-ai when a store is there (from 0.12.4 on); else ~/.pengupool-ai/v2
+// when a store is there (installs before 0.12.4 keep theirs); else ~/.pengupool-ai. A folder holds a
+// store when any of state.json, its .bak or config.json is in it, so the choice sticks: a state.json
+// moved aside, or a v2 an older build makes later, never switches stores. scripts/lib/store-dir.sh,
+// desktop/src/host.ts (storeDir) and internal/node's scripts decide the same way.
+func DefaultDir() string {
+	if h := os.Getenv("PENGUPOOL_HOME"); h != "" {
+		return filepath.Join(h, "v2")
+	}
+	home, err := os.UserHomeDir()
+	if err != nil {
+		home = "."
+	}
+	base := filepath.Join(home, ".pengupool-ai")
+	if v2 := filepath.Join(base, "v2"); !holdsStore(base) && holdsStore(v2) {
+		return v2
+	}
+	return base
+}
+
+// holdsStore: a store's files are in dir.
+func holdsStore(dir string) bool {
+	for _, f := range []string{StateFile, BackupFile, ConfigFile} {
+		if fi, err := os.Stat(filepath.Join(dir, f)); err == nil && !fi.IsDir() {
+			return true
+		}
+	}
+	return false
+}
+
 // IsHomeDefault reports whether dir is the owner's real store: PENGUPOOL_HOME must be unset and dir
-// must resolve to ~/.pengupool-ai/v2. Work that reaches outside the store (Tailscale Serve)
+// must resolve to DefaultDir. Work that reaches outside the store (Tailscale Serve)
 // runs only then, so a throwaway daemon never touches the owner's machine setup.
 func IsHomeDefault(dir string) bool {
 	if os.Getenv("PENGUPOOL_HOME") != "" {
 		return false
 	}
-	home, err := os.UserHomeDir()
-	if err != nil {
-		return false
-	}
-	want := filepath.Join(home, ".pengupool-ai", "v2")
+	want := DefaultDir()
 	cdir, cerr := filepath.EvalSymlinks(filepath.Clean(dir))
 	cwant, werr := filepath.EvalSymlinks(filepath.Clean(want))
 	if cerr != nil || werr != nil {
@@ -181,7 +208,7 @@ func validateState(s State) error {
 	}
 }
 
-// Dir is the store directory, i.e. $PENGUPOOL_HOME/v2.
+// Dir is the store directory (DefaultDir unless --store named another).
 func (s *Store) Dir() string { return s.dir }
 
 // Path resolves a store-relative path.

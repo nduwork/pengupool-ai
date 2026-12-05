@@ -4,7 +4,7 @@
 // the bundled binary with the user's login-shell PATH. The host is never tied to the app's
 // lifetime: quitting the app leaves it, and every session, running.
 import { execFile, spawn } from "node:child_process";
-import { chmodSync, existsSync, mkdirSync, openSync, readFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, openSync, readFileSync, statSync } from "node:fs";
 import { homedir } from "node:os";
 import { join } from "node:path";
 
@@ -25,9 +25,15 @@ export interface Environment {
   reason?: string;
 }
 
+/** The store, decided as store.DefaultDir does (internal/store/store.go): $PENGUPOOL_HOME/v2 when set;
+ * else ~/.pengupool-ai when a store is there; else ~/.pengupool-ai/v2 when a store is there; else
+ * ~/.pengupool-ai. A store: any of state.json, state.json.bak or config.json, as files. */
 export function storeDir(): string {
   const home = process.env.PENGUPOOL_HOME;
-  return home !== undefined && home !== "" ? join(home, "v2") : join(homedir(), ".pengupool-ai", "v2");
+  if (home !== undefined && home !== "") return join(home, "v2");
+  const base = join(homedir(), ".pengupool-ai");
+  const holds = (d: string): boolean => ["state.json", "state.json.bak", "config.json"].some((f) => statSync(join(d, f), { throwIfNoEntry: false })?.isFile() === true);
+  return !holds(base) && holds(join(base, "v2")) ? join(base, "v2") : base;
 }
 
 function run(file: string, args: string[], env: NodeJS.ProcessEnv, timeoutMs: number): Promise<string | null> {
@@ -44,8 +50,8 @@ export async function userEnv(): Promise<NodeJS.ProcessEnv> {
   const env: NodeJS.ProcessEnv = { ...process.env };
   const shell = env.SHELL ?? "/bin/zsh";
   // A cold first launch (after an update, say) can be slow to run the shell's startup files.
-  const out = await run(shell, ["-l", "-i", "-c", 'printf "__PATH__%s" "$PATH"'], env, 20000);
-  const path = out?.split("__PATH__").pop();
+  const out = await run(shell, ["-l", "-i", "-c", 'printf "__PATH__%s__END__" "$PATH"'], env, 20000);
+  const path = out?.match(/.*__PATH__(.*?)__END__/s)?.[1]; // the last marker, as build-app.sh's sed takes; a .zlogout may print after it
   const found = path !== undefined && path !== "";
   if (found) env.PATH = path;
   // Never leak Electron's own variables into agents.

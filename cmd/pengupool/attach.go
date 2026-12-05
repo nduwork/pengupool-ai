@@ -105,6 +105,9 @@ func cmdAttach(args []string) error {
 	for attached == nil {
 		f, err := c.Next(ctx)
 		if err != nil {
+			if ctx.Err() != nil { // a signal before the outcome stops it as one after does: not an error
+				return nil
+			}
 			return err
 		}
 		if f.Header.Type != protocol.FrameControl {

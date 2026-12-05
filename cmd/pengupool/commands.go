@@ -9,6 +9,7 @@ import (
 	"io/fs"
 	"net"
 	"os"
+	"os/exec"
 	"os/signal"
 	"path/filepath"
 	"strings"
@@ -93,6 +94,36 @@ func readConfig(dir string) (store.Config, error) {
 }
 
 // cmdDaemon runs the host: state ownership, worker supervision and the browser app.
+var loginShellTimeout = 20 * time.Second // a test shortens it
+
+// loginShellPath is the PATH the owner's login shell sets up (-l -i, as the app reads it), or "" when
+// the shell can't say within loginShellTimeout.
+func loginShellPath(shell string) string {
+	if shell == "" {
+		shell = "/bin/zsh"
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), loginShellTimeout)
+	defer cancel()
+	cmd := exec.CommandContext(ctx, shell, "-l", "-i", "-c", `printf "__PATH__%s__END__" "$PATH"`)
+	cmd.Stdin = nil // no terminal: an interactive shell's startup files must not wait on input
+	// A startup file's child that keeps the output pipe open must not hold the host past the timeout.
+	cmd.WaitDelay = 2 * time.Second
+	out, err := cmd.Output()
+	if err != nil && !errors.Is(err, exec.ErrWaitDelay) { // a left-over child kept the pipe: what came is used
+		return ""
+	}
+	// Both ends marked: a startup file may print before it, and a logout file (.zlogout) after it. The
+	// last start marker, as the app and build-app.sh take it.
+	i := strings.LastIndex(string(out), "__PATH__")
+	if i < 0 {
+		return ""
+	}
+	if path, _, found := strings.Cut(string(out)[i+len("__PATH__"):], "__END__"); found {
+		return path
+	}
+	return ""
+}
+
 func cmdDaemon(args []string) error {
 	fs := flag.NewFlagSet("daemon", flag.ContinueOnError)
 	storeFlag := fs.String("store", "", "store directory")
@@ -130,6 +161,13 @@ func cmdDaemon(args []string) error {
 		return err
 	}
 	defer lock.Release()
+	// A host started from a terminal (not by the app, which passes its login-shell environment and
+	// PENGUPOOL_APP) takes the PATH the owner's login shell sets up, so agents resolve as in the app.
+	if os.Getenv("PENGUPOOL_APP") == "" {
+		if path := loginShellPath(os.Getenv("SHELL")); path != "" {
+			os.Setenv("PATH", path)
+		}
+	}
 	// The desktop app restarts a host that is not its own build: after an update installed by
 	// hand the old daemon still runs, and the new renderer asks it for requests it does not
 	// know. The version line the app compares against lives here, next to the address and the
