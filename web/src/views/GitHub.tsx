@@ -122,6 +122,13 @@ export function GitHubAccount(): ReactElement {
                   Cancel
                 </Button>
               </div>
+              <p className="text-caption text-muted-foreground">
+                Or open{" "}
+                <a href={s.verification_uri ?? "https://github.com/login/device"} target="_blank" rel="noreferrer" className="font-mono text-foreground underline">
+                  {s.verification_uri ?? "https://github.com/login/device"}
+                </a>{" "}
+                on any device, and enter the code there.
+              </p>
             </>
           ) : (
             <p className="text-muted-foreground">Starting sign-in…</p>

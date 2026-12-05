@@ -82,9 +82,16 @@ export function UpdateSheet({ u, onClose }: { u: Update; onClose: () => void }):
       }
     >
       {u.notes !== undefined && u.notes !== "" ? <pre className="mb-3 whitespace-pre-wrap font-sans text-label">{u.notes}</pre> : null}
-      <p className="text-label text-muted-foreground">
-        {localDesktop !== undefined ? "Running agent sessions keep running; PenguPool restarts in a few seconds." : "Download the disk image from the release page, open it and drag PenguPool AI.app onto Applications."}
-      </p>
+      {u.install !== undefined && u.install !== "" ? (
+        <>
+          <p className="mb-2 text-label text-muted-foreground">On the server, run the install command again; it replaces the binary and restarts the host. Running agent sessions keep running.</p>
+          <pre className="overflow-x-auto rounded-md border border-border bg-background p-2 font-mono text-caption">{u.install}</pre>
+        </>
+      ) : (
+        <p className="text-label text-muted-foreground">
+          {localDesktop !== undefined ? "Running agent sessions keep running; PenguPool restarts in a few seconds." : "Download the disk image from the release page, open it and drag PenguPool AI.app onto Applications."}
+        </p>
+      )}
     </Sheet>
   );
 }

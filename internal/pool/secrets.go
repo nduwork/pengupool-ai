@@ -160,6 +160,10 @@ const (
 	sshKeychainService = "PenguPool SSH"
 )
 
+// hostOS is the host's OS (runtime.GOOS): Open in Terminal, Move to Trash and opening the GitHub
+// sign-in page are macOS-only. Tests set it.
+var hostOS = runtime.GOOS
+
 // keychainOS is the OS whose Keychain the clean setup clears: macOS only. In a test binary it starts as
 // "test", so no test collects Keychain pairs unless it sets darwin itself (with a fake security).
 var keychainOS = runtime.GOOS
@@ -167,6 +171,7 @@ var keychainOS = runtime.GOOS
 func init() {
 	if testing.Testing() {
 		keychainOS = "test"
+		hostOS = "darwin" // the same behaviour on every test runner; a Linux test sets "linux" itself
 	}
 }
 

@@ -284,6 +284,7 @@ func (p *Pool) settingsGet(_ context.Context, _ struct{}) (any, error) {
 	out["agent_permissions"] = p.agentPermissionsView()
 	out["sync"] = p.syncView()
 	out["backup"] = out["sync"]                 // the old name, kept one release
+	out["os"] = hostOS                          // darwin or linux: the page hides what only macOS can do
 	out["secrets_cleared"] = cfg.SecretsCleared // the clean setup's one-time notice; null once dismissed
 	return out, nil
 }

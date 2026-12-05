@@ -600,6 +600,9 @@ func (p *Pool) openTerminal(_ context.Context, in sessionIn) (any, error) {
 	if !ok {
 		return nil, notFound("no session %s", in.SessionID)
 	}
+	if hostOS != "darwin" { // no Terminal app to open on a Linux server
+		return nil, invalid("Open in Terminal is macOS-only: run `pengupool-ai attach %s` in a terminal", s.ID)
+	}
 	script := filepath.Join(p.st.Dir(), "run", "open-"+idTail(s.ID)+".command")
 	body := fmt.Sprintf("#!/bin/sh\nexec %s attach --store %s %s\n", shq(p.exe), shq(p.st.Dir()), s.ID)
 	if err := os.WriteFile(script, []byte(body), 0o700); err != nil {

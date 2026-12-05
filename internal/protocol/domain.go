@@ -28,8 +28,9 @@ type Update struct {
 	Tag     string `json:"tag,omitempty"`
 	Newer   bool   `json:"newer"`
 	URL     string `json:"url,omitempty"`
-	Notes   string `json:"notes,omitempty"` // the release notes, at most 2 KB
-	Asset   string `json:"asset,omitempty"` // the disk image's file name
+	Notes   string `json:"notes,omitempty"`   // the release notes, at most 2 KB
+	Asset   string `json:"asset,omitempty"`   // the disk image's file name (a Linux host: its tarball's)
+	Install string `json:"install,omitempty"` // a Linux host: the command that installs it (no self-update)
 	Error   string `json:"error,omitempty"`
 }
 

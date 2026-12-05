@@ -188,7 +188,7 @@ func (p *Pool) githubLogin(_ context.Context, _ struct{}) (any, error) {
 	gh.mu.Lock()
 	uri := gh.uri
 	gh.mu.Unlock()
-	if uri != "" {
+	if uri != "" && hostOS == "darwin" { // a Linux server has no browser: the page shows the link
 		_ = exec.Command("open", uri).Start()
 	}
 	return p.githubStatus(), nil

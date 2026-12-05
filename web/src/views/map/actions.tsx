@@ -5,6 +5,7 @@ import { toast } from "sonner";
 
 import { AGENTS, ago, harnessLabel, isAgent, teamOf, useApp } from "../../app/ctx";
 import { localDesktop, onSSHHost } from "../../app/desktop";
+import { macActions, useHostOS } from "../../app/hostOS";
 import { Button } from "../../components/ui/button";
 import { ConfirmButton } from "../../components/ui/confirm";
 import { Badge, Input, Label, Textarea } from "../../components/ui/controls";
@@ -90,6 +91,7 @@ function RestartSessionSheet({ s }: { s: SessionView }): ReactElement {
 
 export function SessionMenu({ s, folded, canFold, onFold }: { s: SessionView; folded: boolean; canFold: boolean; onFold: (v: boolean) => void }): ReactElement {
   const app = useApp();
+  const hostOS = useHostOS();
   const agent = isAgent(s);
   const running = s.state === "running";
   const team = teamOf(app.domain, s.id);
@@ -136,7 +138,7 @@ export function SessionMenu({ s, folded, canFold, onFold }: { s: SessionView; fo
       >
         New terminal in this folder
       </Item>
-      <Item icon={<ExternalLink />} onSelect={() => void app.call("session.open_terminal", { session_id: s.id })} disabled={!running || onSSHHost}>
+      <Item icon={<ExternalLink />} onSelect={() => void app.call("session.open_terminal", { session_id: s.id })} disabled={!running || onSSHHost || !macActions(hostOS)}>
         Open in Terminal app
       </Item>
       <Sep />
