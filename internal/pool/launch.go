@@ -86,7 +86,7 @@ func (p *Pool) launch(ctx context.Context, in launchIn) (any, error) {
 		// nothing of its own (safe -d: a branch from a From that HEAD does not contain stays). Any
 		// pretrust entry for the folder stays in the agent's list: harmless, as the folder is gone.
 		if trust != "" {
-			_ = removeWorktree(repo.Path, cwd, map[bool]string{true: in.Source.Branch}[in.Source.NewBranch], true)
+			_ = removeWorktree(p.childEnv(), repo.Path, cwd, map[bool]string{true: in.Source.Branch}[in.Source.NewBranch], true)
 		}
 		return nil, err
 	}

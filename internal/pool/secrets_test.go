@@ -596,7 +596,8 @@ func TestAGitHookNeverSeesADecisionKey(t *testing.T) {
 	if err := os.WriteFile(hook, []byte("#!/bin/sh\nenv > "+seen+"\n"), 0o755); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := p.addWorktree(context.Background(), protocol.Repo{Path: repo, Git: true}, sourceIn{Branch: "side", NewBranch: true}, "hook", "id-hook"); err != nil {
+	wt, err := p.addWorktree(context.Background(), protocol.Repo{Path: repo, Git: true}, sourceIn{Branch: "side", NewBranch: true}, "hook", "id-hook")
+	if err != nil {
 		t.Fatal(err)
 	}
 	b, err := os.ReadFile(seen)
@@ -605,5 +606,16 @@ func TestAGitHookNeverSeesADecisionKey(t *testing.T) {
 	}
 	if strings.Contains(string(b), "sk-hook-canary") || strings.Contains(string(b), "JEV_HOOK_KEY") {
 		t.Fatal("the post-checkout hook saw the decision key")
+	}
+	// A failed launch's rollback deletes the new branch: git runs the reference-transaction hook.
+	refSeen := filepath.Join(t.TempDir(), "ref-env")
+	if err := os.WriteFile(filepath.Join(repo, ".git", "hooks", "reference-transaction"), []byte("#!/bin/sh\nenv >> "+refSeen+"\n"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := removeWorktree(p.childEnv(), repo, wt, "side", true); err != nil {
+		t.Fatal(err)
+	}
+	if b, err := os.ReadFile(refSeen); err != nil || strings.Contains(string(b), "sk-hook-canary") || strings.Contains(string(b), "JEV_HOOK_KEY") {
+		t.Fatalf("the reference-transaction hook: ran %v, saw the key %v", err == nil, strings.Contains(string(b), "JEV_HOOK_KEY"))
 	}
 }

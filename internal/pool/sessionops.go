@@ -1383,7 +1383,7 @@ func (p *Pool) worktreeSave(ctx context.Context, in saveIn) (any, error) {
 			return nil, conflict("pushed %s to %s, but the worktree stays: %s is running in it", v.Branch, v.Target, s.Name)
 		}
 	}
-	if err := removeWorktree(in.Repo, in.Path, "", false); err != nil {
+	if err := removeWorktree(p.childEnv(), in.Repo, in.Path, "", false); err != nil {
 		return nil, conflict("pushed %s to %s, but the worktree stays: %v", v.Branch, v.Target, err)
 	}
 	return map[string]string{"removed": in.Path, "pushed_to": v.Target}, nil
@@ -1408,7 +1408,7 @@ func (p *Pool) worktreeRemove(_ context.Context, in worktreeRmIn) (any, error) {
 	defer p.saving.Delete(key)
 	removed := map[string]string{"removed": in.Path}
 	if _, err := os.Stat(in.Path); errors.Is(err, os.ErrNotExist) {
-		return removed, removeWorktree(in.Repo, in.Path, "", false) // prunes git's record of it
+		return removed, removeWorktree(p.childEnv(), in.Repo, in.Path, "", false) // prunes git's record of it
 	}
 	if exec.Command("git", "-C", in.Path, "symbolic-ref", "-q", "HEAD").Run() != nil {
 		head, _ := exec.Command("git", "-C", in.Path, "rev-parse", "HEAD").Output()
@@ -1451,5 +1451,5 @@ func (p *Pool) worktreeRemove(_ context.Context, in worktreeRmIn) (any, error) {
 		}
 		return removed, nil
 	}
-	return removed, removeWorktree(in.Repo, in.Path, "", false)
+	return removed, removeWorktree(p.childEnv(), in.Repo, in.Path, "", false)
 }
