@@ -209,13 +209,19 @@ func (p *Pool) migrateHelperClones(ctx context.Context) []string {
 			continue
 		}
 		root, own := p.ownClone(ctx, s.Cwd)
+		// The files go with the session migrateClone chose for them, with the folder it stripped then
+		// (the helper's path may have moved since): another session moving first leaves them alone, and
+		// their session stays with them while another session there still runs.
+		owner, strip, busy := p.filesOwner(ctx, root, s)
+		if own && within(root, old) && owner == s.ID && busy != "" {
+			notes = append(notes, cwdNote(s, fmt.Errorf("its files wait for %s, still running there", busy)))
+			continue
+		}
 		if err := p.moveSessionCwd(s); err != nil {
 			notes = append(notes, cwdNote(s, err))
 			continue
 		}
-		// The files go with the session migrateClone chose for them, with the folder it stripped then
-		// (the helper's path may have moved since): another session moving first leaves them alone.
-		if owner, strip, ok := readFilesOwner(root); own && within(root, old) && ok && owner == s.ID {
+		if own && within(root, old) && owner == s.ID {
 			if left := p.moveHelperFiles(ctx, root, p.helperCwd(s.ID), strip); left != "" {
 				notes = append(notes, left)
 			} else {
@@ -317,6 +323,9 @@ func (p *Pool) migrateClone(ctx context.Context, root string, skills []protocol.
 			return "" // kept: a session (a plain one, or one started meanwhile) still works there; dropOrphans keeps it too
 		}
 	}
+	if p.startingIn(root) {
+		return "" // kept: a session is starting there, not yet recorded running
+	}
 	if err := os.RemoveAll(root); err != nil {
 		return fmt.Sprintf("left %s: %v", root, err)
 	}
@@ -369,6 +378,33 @@ func (p *Pool) moveHelperFiles(ctx context.Context, root, dest, strip string) st
 // files wait for and the folder to strip from them, when migrateClone could not move that session.
 func filesOwnerPath(root string) string { return filepath.Join(root, ".git", "pengupool-files-owner") }
 
+// filesOwner is the session the files in an old clone wait for, and the folder to strip: the record
+// migrateClone left, or, without one (it could not be written), the latest session still in the clone
+// with its helper's current folder. busy names another session still running there: it works with the
+// files, so they (and their owner) wait for it.
+func (p *Pool) filesOwner(ctx context.Context, root string, s store.Session) (owner, strip, busy string) {
+	var latest store.Session
+	for _, o := range p.st.State().Sessions {
+		if o.SkillID == "" || !within(o.Cwd, root) {
+			continue
+		}
+		if o.ID != s.ID && o.State == "running" {
+			busy = o.Name
+		}
+		if latest.ID == "" || o.StartedAt.After(latest.StartedAt) {
+			latest = o
+		}
+	}
+	if owner, strip, ok := readFilesOwner(root); ok {
+		return owner, strip, busy
+	}
+	d := p.st.State().Domain
+	if sk := findSkill(&d, latest.SkillID); sk != nil {
+		strip = strings.TrimPrefix(subdirKey(ctx, sk.Path), "/")
+	}
+	return latest.ID, strip, busy
+}
+
 func readFilesOwner(root string) (owner, strip string, ok bool) {
 	b, err := os.ReadFile(filesOwnerPath(root))
 	if err != nil {
@@ -394,7 +430,7 @@ func (p *Pool) moveSessionCwd(s store.Session) error {
 	if s.Harness == harness.Claude && s.ConvID != "" && filepath.IsLocal(s.ConvID+".jsonl") {
 		if home, err := os.UserHomeDir(); err == nil {
 			name := s.ConvID + ".jsonl"
-			if err := copyNew(filepath.Join(harness.ClaudeProjectDir(home, s.Cwd), name), filepath.Join(harness.ClaudeProjectDir(home, cwd), name)); err != nil {
+			if err := copyOver(filepath.Join(harness.ClaudeProjectDir(home, s.Cwd), name), filepath.Join(harness.ClaudeProjectDir(home, cwd), name)); err != nil {
 				p.logf("pool: helper migration: %s: transcript: %v", s.Name, err)
 				return errors.New("it can't copy its conversation file") // it stays where it is; the next pass tries again
 			}
@@ -404,7 +440,7 @@ func (p *Pool) moveSessionCwd(s store.Session) error {
 		if i := sessionIndex(st, s.ID); i >= 0 && st.Sessions[i].Cwd == s.Cwd {
 			// Now, not the caller's snapshot: a Restore or resume during the clone may have started it in
 			// the old clone, and a running agent's folder never moves (nor does the clone go under it).
-			if st.Sessions[i].State == "running" {
+			if _, starting := p.starting.Load(s.ID); starting || st.Sessions[i].State == "running" {
 				return errors.New("it is still running")
 			}
 			st.Sessions[i].Cwd, st.Sessions[i].Branch = cwd, ""
@@ -413,8 +449,20 @@ func (p *Pool) moveSessionCwd(s store.Session) error {
 	})
 }
 
-// copyNew copies src to dst, a file that must not exist yet; a missing src is no error.
-func copyNew(src, dst string) error {
+// startingIn reports whether a session is starting (see Pool.starting) in root or below it.
+func (p *Pool) startingIn(root string) bool {
+	in := false
+	p.starting.Range(func(_, cwd any) bool {
+		in = within(cwd.(string), root)
+		return !in
+	})
+	return in
+}
+
+// copyOver copies src to dst, replacing whatever dst holds in one rename; a missing src is no error. The
+// session still works from src: a copy an earlier, unfinished move left at dst (refused as the session
+// was running, say) misses what it has written since, so every move copies afresh.
+func copyOver(src, dst string) error {
 	in, err := os.Open(src)
 	if os.IsNotExist(err) {
 		return nil
@@ -426,19 +474,24 @@ func copyNew(src, dst string) error {
 	if err := os.MkdirAll(filepath.Dir(dst), 0o700); err != nil {
 		return err
 	}
-	out, err := os.OpenFile(dst, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o600)
-	if os.IsExist(err) {
-		return nil
-	}
+	out, err := os.CreateTemp(filepath.Dir(dst), filepath.Base(dst)+".tmp-*")
 	if err != nil {
 		return err
 	}
 	if _, err := io.Copy(out, in); err != nil {
 		out.Close()
-		os.Remove(dst)
+		os.Remove(out.Name())
 		return err
 	}
-	return out.Close()
+	if err := out.Close(); err != nil {
+		os.Remove(out.Name())
+		return err
+	}
+	if err := os.Rename(out.Name(), dst); err != nil {
+		os.Remove(out.Name())
+		return err
+	}
+	return nil
 }
 
 // keptNote is the Helper hub's line for a clone the clean-up kept because it holds the owner's work

@@ -2,6 +2,12 @@
 
 Every PenguPool AI release, newest first. Each entry describes that release as it shipped; later releases may have changed or removed what it describes. Downloads are on [GitHub Releases](https://github.com/nduwork/pengupool-ai/releases).
 
+## 0.12.5
+
+- **A helper session moved after a refused move resumes its whole conversation.** When a move to a helper's own folder was refused (the session was running), the copy of its conversation file stayed in the new folder. The session went on writing to the original, and the next move kept the old copy, so a resume lost every turn since. Every move now copies the conversation afresh.
+- **A helper's files wait for every session in the old clone.** On a later Refresh, the session the files belong to no longer moves while another session still runs in the old clone; the Helper hub says so ("its files wait for …, still running there"), and both move, files and all, once that one stops. If the record of which session the files belong to couldn't be written, the latest session in the clone gets them.
+- **A helper session that is still starting keeps its folder.** A session counts as running only once its agent has started. A helper resumed in an old clone during that time could have its folder moved, and the clone removed, under it. The move and the clean-up now wait for it.
+
 ## 0.12.4
 
 - **A new install keeps its data in `~/.pengupool-ai`.** The store used to be `~/.pengupool-ai/v2`. If you already have a store there, PenguPool keeps using it and nothing moves; only a Mac with no store yet starts in `~/.pengupool-ai`. `--store` and `PENGUPOOL_HOME` (which keeps the store in `$PENGUPOOL_HOME/v2`) still win. The app, the command line, `make install`, `scripts/uninstall.sh` and remote hosts all decide the same way, and `scripts/uninstall.sh --purge` removes whichever store is in use.

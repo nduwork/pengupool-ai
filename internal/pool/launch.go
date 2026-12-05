@@ -149,6 +149,10 @@ func (p *Pool) spawn(ctx context.Context, r spawnReq) (store.Session, error) {
 	if r.Cols <= 0 || r.Rows <= 0 {
 		r.Cols, r.Rows = 120, 32
 	}
+	// The hub records a session running only once its worker checks in: until then the helper migration
+	// sees it as starting, and moves neither its folder nor the old clone it starts in (moveSessionCwd).
+	p.starting.Store(r.ID, r.Cwd)
+	defer p.starting.Delete(r.ID)
 	if r.Cwd == p.helperCwd(r.ID) { // a helper's own folder: made again for a resume after the cleanup removed it
 		if _, err := p.ensureHelperCwd(r.ID); err != nil {
 			return store.Session{}, err
