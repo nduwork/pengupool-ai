@@ -349,7 +349,7 @@ func bannerText(headline, addr, token string, overSSH bool, user, host string) s
 	var b strings.Builder
 	fmt.Fprintf(&b, "\n%s.\n\n", headline)
 	if token == "" {
-		fmt.Fprintf(&b, "    http://%s/\n\nRun pengupool web in your own terminal for a signed-in link.\n\n", addr)
+		fmt.Fprintf(&b, "    http://%s/\n\nRun %s web in your own terminal for a signed-in link.\n\n", addr, cli)
 		return b.String()
 	}
 	fmt.Fprintf(&b, "Open this link in a browser:\n\n    http://%s/#token=%s\n\n", addr, token)
@@ -364,8 +364,8 @@ func bannerText(headline, addr, token string, overSSH bool, user, host string) s
 		}
 		fmt.Fprintf(&b, "From your own machine, forward the port first, then open the link there:\n\n    ssh -N -L %s:%s %s@%s\n\n", port, addr, user, host)
 	}
-	b.WriteString("Print the link again: pengupool web\n")
-	b.WriteString("List running hosts: pengupool server list. Stop this one: Ctrl-C, or pengupool server stop " + stopTarget(addr) + "\n\n")
+	b.WriteString("Print the link again: " + cli + " web\n")
+	b.WriteString("List running hosts: " + cli + " server list. Stop this one: Ctrl-C, or " + cli + " server stop " + stopTarget(addr) + "\n\n")
 	return b.String()
 }
 

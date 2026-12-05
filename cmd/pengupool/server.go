@@ -31,6 +31,15 @@ type serverInfo struct {
 	StartedAt time.Time `json:"started_at"`
 }
 
+// cli is the name the owner ran this command by, for the commands a message suggests: pengupool-ai
+// through the installed link (Linux, ~/.local/bin), else pengupool.
+var cli = func() string {
+	if filepath.Base(os.Args[0]) == "pengupool-ai" {
+		return "pengupool-ai"
+	}
+	return "pengupool"
+}()
+
 // serversDir holds one <pid>.json per running host, in the owner's own ~/.pengupool-ai (or
 // $PENGUPOOL_HOME) whatever store the
 // host runs on, so one list covers every store.
@@ -166,7 +175,7 @@ func serverList(args []string, w io.Writer) error {
 		return enc.Encode(servers)
 	}
 	if len(servers) == 0 {
-		fmt.Fprintln(w, "No PenguPool host is running. Start one with: pengupool serve")
+		fmt.Fprintln(w, "No PenguPool host is running. Start one with: "+cli+" serve")
 		return nil
 	}
 	tw := tabwriter.NewWriter(w, 0, 0, 2, ' ', 0)
@@ -179,7 +188,7 @@ func serverList(args []string, w io.Writer) error {
 		fmt.Fprintf(tw, "http://%s/\t%d\t%s\t%s\t%s\t%s\n", s.Addr, s.PID, s.Store, strings.TrimPrefix(s.Version, "pengupool "), time.Since(s.StartedAt).Round(time.Second), state)
 	}
 	tw.Flush()
-	fmt.Fprintln(w, "\nA signed-in link: pengupool web [--store DIR]")
+	fmt.Fprintln(w, "\nA signed-in link: "+cli+" web [--store DIR]")
 	return nil
 }
 
@@ -256,7 +265,7 @@ func pickServer(servers []listed, target, store string) (serverInfo, error) {
 	}
 	switch {
 	case len(found) == 0:
-		return serverInfo{}, fmt.Errorf("no PenguPool host is running %s (pengupool server list shows the ones that are)", what)
+		return serverInfo{}, fmt.Errorf("no PenguPool host is running %s (%s server list shows the ones that are)", what, cli)
 	case len(found) > 1:
 		addrs := make([]string, len(found))
 		for i, s := range found {

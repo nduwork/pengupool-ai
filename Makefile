@@ -6,8 +6,9 @@
 # Only a plain version (1.2.3, 1.2.3-rc.1) is read; anything else leaves VERSION empty and dist/publish refuse.
 VERSION          := $(shell sed -nE 's/^const Version = "([0-9]+\.[0-9]+\.[0-9]+([-.][0-9A-Za-z.]+)?)"$$/\1/p' cmd/pengupool/main.go)
 DIST             := build/PenguPool-AI-$(VERSION)-mac-arm64.dmg
+LINUX            := build/PenguPool-AI-$(VERSION)-linux-amd64.tar.gz build/PenguPool-AI-$(VERSION)-linux-arm64.tar.gz
 
-.PHONY: install install-app uninstall dist release publish app web build test test-scripts smoke clean
+.PHONY: install install-app uninstall dist linux release publish app web build test test-scripts smoke clean
 
 install: install-app
 
@@ -34,6 +35,12 @@ dist:
 	find build -maxdepth 1 -name 'PenguPool-AI-*-mac-arm64.dmg' ! -name '$(notdir $(DIST))' -delete # the new one replaces older images
 	@echo "built $(DIST)"
 
+# The Linux server host: build/PenguPool-AI-$(VERSION)-linux-{amd64,arm64}.tar.gz with their .sha256, and
+# build/install.sh, the installer the release serves (scripts/install.sh).
+linux:
+	@test -n "$(VERSION)" || { echo "no valid Version in cmd/pengupool/main.go" >&2; exit 1; }
+	scripts/package-linux.sh build
+
 # Releases are made from the latest main only (HEAD is origin/main after a fetch).
 ON_MAIN          = git fetch -q origin main && [ "$$(git rev-parse HEAD)" = "$$(git rev-parse origin/main)" ]
 
@@ -42,6 +49,7 @@ ON_MAIN          = git fetch -q origin main && [ "$$(git rev-parse HEAD)" = "$$(
 release:
 	$(ON_MAIN) && [ -z "$$(git status --porcelain)" ] || { echo "make release runs on a clean, up-to-date main" >&2; exit 1; }
 	$(MAKE) dist
+	$(MAKE) linux
 	$(MAKE) publish
 
 # Attach the built disk image to release v$(VERSION), made at this commit when it does not exist yet. The release's
@@ -50,15 +58,17 @@ release:
 publish:
 	@test -n "$(VERSION)" || { echo "no valid Version in cmd/pengupool/main.go" >&2; exit 1; }
 	test -f $(DIST) || { echo "no $(DIST): run make dist first" >&2; exit 1; }
+	for f in $(LINUX); do test -f $$f && test -f $$f.sha256 || { echo "no $$f: run make linux first" >&2; exit 1; }; done
+	test -f build/install.sh || { echo "no build/install.sh: run make linux first" >&2; exit 1; }
 	$(ON_MAIN) || { echo "make publish runs on the latest main" >&2; exit 1; }
-	gh release view v$(VERSION) >/dev/null 2>&1 || gh release create v$(VERSION) --target $$(git rev-parse HEAD) --title "PenguPool AI $(VERSION)" --notes "Open the disk image, drag PenguPool AI.app onto Applications, open it. See the README's Install section."
+	gh release view v$(VERSION) >/dev/null 2>&1 || gh release create v$(VERSION) --target $$(git rev-parse HEAD) --title "PenguPool AI $(VERSION)" --notes "Mac: open the disk image, drag PenguPool AI.app onto Applications, open it. Linux server: curl -fsSL https://github.com/nduwork/pengupool-ai/releases/latest/download/install.sh | sh. See the README's Install section."
 	[ "$$(gh api 'repos/{owner}/{repo}/commits/refs/tags/v$(VERSION)' --jq .sha)" = "$$(git rev-parse HEAD)" ] || { echo "tag v$(VERSION) is not at HEAD (or gh could not say): no image attached" >&2; exit 1; }
-	gh release upload v$(VERSION) $(DIST) --clobber
-	# Older releases keep their notes and tags; their disk images go, so the repository stores one. Only when this
+	gh release upload v$(VERSION) $(DIST) $(LINUX) $(addsuffix .sha256,$(LINUX)) build/install.sh --clobber
+	# Older releases keep their notes and tags; their disk images and Linux tarballs go, so the repository stores one. Only when this
 	# release is the latest (never a prerelease or a backport), and only when gh can say so: otherwise none go.
 	latest=$$(gh release view --json tagName -q .tagName) && [ "$$latest" = v$(VERSION) ] || { echo "v$(VERSION) is not the latest release: older disk images kept"; exit 0; }; \
 	gh release list --limit 200 --json tagName -q '.[].tagName | select(. != "v$(VERSION)")' | while read -r t; do \
-		gh release view "$$t" --json assets -q '.assets[].name' | grep '\.dmg$$' | while read -r a; do gh release delete-asset "$$t" "$$a" --yes; done; \
+		gh release view "$$t" --json assets -q '.assets[].name' | grep -E '\.dmg$$|-linux-(amd64|arm64)\.tar\.gz(\.sha256)?$$' | while read -r a; do gh release delete-asset "$$t" "$$a" --yes; done; \
 	done
 
 # Build PenguPool AI.app into desktop/dist/mac-arm64 without installing it.
