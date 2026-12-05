@@ -72,7 +72,9 @@ fi
 . "$(dirname "$0")/lib/stop-host.sh"
 stop_store_host "$DATA" || kill -KILL "$HOST_PID" 2>/dev/null || true
 
-APP_REAL=$(cd "$APP" 2>/dev/null && pwd -P || printf '%s' "$APP") # a link names the app by its real path
+# A link names the app by its real path. Only the folder is resolved: an app that is itself a symbolic link loses
+# just that link (rm -rf), so a link into the real app it points at stays.
+APP_REAL="$(cd "$(dirname "$APP")" 2>/dev/null && pwd -P || dirname "$APP")/PenguPool AI.app"
 if [ -d "$APP" ]; then
   # A copy it may not delete (a root-owned /Applications one, say) stops here: the link and the data stay with it.
   rm -rf "$APP" || { echo "could not remove $APP; the link and the data are kept. Remove it in Finder, then run this again." >&2; exit 1; }

@@ -130,4 +130,13 @@ ln -s "$T/home/Apps" "$T/home/AppsLink"
 [ -e "$T/home/Apps/PenguPool AI.app" ] && fail "the app named through a linked folder was not removed"
 [ -L "$T/home/.local/bin/pengupool-ai" ] && fail "the link into an app named another way was kept"
 rm -f "$T/home/AppsLink"
+# A default ~/Applications copy that is itself a symbolic link to an app elsewhere: only that link goes, and
+# the CLI link into the real app stays.
+mkdir -p "$T/real/PenguPool AI.app/Contents/Resources/bin" && touch "$T/real/PenguPool AI.app/Contents/Resources/bin/pengupool"
+ln -s "$T/real/PenguPool AI.app" "$T/home/Applications/PenguPool AI.app"
+ln -s "$T/real/PenguPool AI.app/Contents/Resources/bin/pengupool" "$T/home/.local/bin/pengupool-ai"
+(HOME="$T/home" PATH="$T/bin:$PATH" PENGUPOOL_SYSTEM_APPS="$T/sys" sh ./uninstall.sh >/dev/null)
+[ -d "$T/real/PenguPool AI.app" ] || fail "the real app behind a linked ~/Applications copy was removed"
+[ -L "$T/home/.local/bin/pengupool-ai" ] || fail "the link into the real app behind a linked copy was removed"
+rm -f "$T/home/.local/bin/pengupool-ai"
 echo "uninstall_test: ok"
