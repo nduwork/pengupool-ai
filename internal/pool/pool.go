@@ -119,6 +119,8 @@ type Pool struct {
 	saves       map[string]int                  // provider type → how often it was saved: a check started before a save does not count (guarded by mu)
 	// testSpawn stands in for starting a worker in tests.
 	testSpawn func(spawnReq) (store.Session, error)
+	// testAfterStartingCheck runs in migrateClone between its starting check and the moves, in tests.
+	testAfterStartingCheck func()
 	// testKill stands in for stopping a worker in tests (killWorker).
 	testKill func(id string) error
 	// testBeforeStop runs in restartOne after the claim, before the last check; testBeforeFlush in

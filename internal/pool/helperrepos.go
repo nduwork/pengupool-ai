@@ -226,7 +226,37 @@ func (p *Pool) migrateHelperClones(ctx context.Context) []string {
 				notes = append(notes, left)
 			} else {
 				_ = os.Remove(filesOwnerPath(root))
+				keepHelperTemp(p.helperCwd(s.ID))
 			}
+		}
+	}
+	return append(notes, p.retryFilesMoves(ctx, old, roots)...)
+}
+
+// retryFilesMoves moves the files of an old clone whose recorded owner has already left it (the move
+// of its files failed after the session moved): the session no longer leads a pass there, the record does.
+// The clones done this pass (done) wait for the next.
+func (p *Pool) retryFilesMoves(ctx context.Context, old string, done []string) (notes []string) {
+	recs, _ := filepath.Glob(filepath.Join(old, "*", ".git", "pengupool-files-owner"))
+	deeper, _ := filepath.Glob(filepath.Join(old, "*", "*", ".git", "pengupool-files-owner"))
+	for _, rec := range append(recs, deeper...) {
+		root := filepath.Dir(filepath.Dir(rec))
+		owner, strip, ok := readFilesOwner(root)
+		if !ok || slices.Contains(done, root) {
+			continue
+		}
+		s, found := p.session(owner)
+		if !found || s.Cwd == "" || within(s.Cwd, root) || s.State == "running" || p.isStarting(s.ID) {
+			continue // still there (the passes above), gone, or at work: a later Refresh
+		}
+		if _, _, busy := p.filesOwner(ctx, root, s); busy != "" {
+			continue
+		}
+		if left := p.moveHelperFiles(ctx, root, p.helperCwd(s.ID), strip); left != "" {
+			notes = append(notes, left)
+		} else {
+			_ = os.Remove(rec)
+			keepHelperTemp(p.helperCwd(s.ID))
 		}
 	}
 	return notes
@@ -293,16 +323,25 @@ func (p *Pool) migrateClone(ctx context.Context, root string, skills []protocol.
 	// where a resume finds them, and follow it when a later pass moves it.
 	var notes []string
 	// A session starting there works with the files, as a running one would: they stay, and so does the
-	// session they go to, or they would be left behind with no session to follow.
-	starting := p.startingOf(root, "")
-	stay := starting != ""
+	// session they go to, or they would be left behind with no session to follow. Any session starting
+	// there but the latest keeps the latest back; the latest's own start is moveSessionCwd's to judge, so
+	// a start that fails meanwhile lets it move, and the files go with it.
+	starting := ""
+	if len(moved) > 0 {
+		starting = p.startingOf(root, moved[0].ID)
+	}
+	stay := len(moved) == 0 && p.startingOf(root, "") != ""
+	if p.testAfterStartingCheck != nil {
+		p.testAfterStartingCheck()
+	}
 	for i, s := range moved {
-		if i == 0 && starting != "" && starting != s.ID {
+		if i == 0 && starting != "" {
 			name := starting
 			if j := slices.IndexFunc(moved, func(o store.Session) bool { return o.ID == starting }); j >= 0 {
 				name = moved[j].Name
 			}
 			notes = append(notes, cwdNote(s, fmt.Errorf("its files wait for %s, still running there", name)))
+			stay = true
 			continue
 		}
 		if err := p.moveSessionCwd(s); err != nil {
@@ -312,15 +351,18 @@ func (p *Pool) migrateClone(ctx context.Context, root string, skills []protocol.
 	}
 	left := ""
 	if !stay {
-		left = p.moveHelperFiles(ctx, root, dest, strip)
+		// Recorded first: if the move fails, the session has left the old clone and only the record
+		// leads a later pass (retryFilesMoves) to the files.
+		recorded := len(moved) > 0 && os.WriteFile(filesOwnerPath(root), []byte(moved[0].ID+"\n"+strip+"\n"), 0o600) == nil
+		if left = p.moveHelperFiles(ctx, root, dest, strip); left == "" && recorded {
+			_ = os.Remove(filesOwnerPath(root))
+		}
 	} else if len(moved) == 0 {
 		// only a new session starting there: the files stay, and follow the latest session at a later pass
 	} else if err := os.WriteFile(filesOwnerPath(root), []byte(moved[0].ID+"\n"+strip+"\n"), 0o600); err != nil {
 		p.logf("pool: helper migration: %s: %v", root, err)
 	}
-	if _, err := os.Stat(dest); err == nil {
-		_ = os.Chtimes(dest, time.Now(), time.Now()) // kept helperTempKeep from the migration, however long ago its session ended
-	}
+	keepHelperTemp(dest)
 	if len(notes) > 0 {
 		left = strings.Join(append(notes, left), "\n")
 		left = strings.TrimSuffix(left, "\n")
@@ -400,11 +442,14 @@ func filesOwnerPath(root string) string { return filepath.Join(root, ".git", "pe
 func (p *Pool) filesOwner(ctx context.Context, root string, s store.Session) (owner, strip, busy string) {
 	var latest store.Session
 	for _, o := range p.st.State().Sessions {
-		if o.SkillID == "" || !within(o.Cwd, root) {
+		if !within(o.Cwd, root) {
 			continue
 		}
 		if o.ID != s.ID && (o.State == "running" || p.isStarting(o.ID)) {
-			busy = o.Name
+			busy = o.Name // a plain session too: it works with the files there
+		}
+		if o.SkillID == "" {
+			continue
 		}
 		if latest.ID == "" || o.StartedAt.After(latest.StartedAt) {
 			latest = o
@@ -465,6 +510,14 @@ func (p *Pool) moveSessionCwd(s store.Session) error {
 		}
 		return nil
 	})
+}
+
+// keepHelperTemp dates dest now, so the files just moved into it are kept helperTempKeep from the
+// migration, however long ago its session ended.
+func keepHelperTemp(dest string) {
+	if _, err := os.Stat(dest); err == nil {
+		_ = os.Chtimes(dest, time.Now(), time.Now())
+	}
 }
 
 // startMark is one spawn's entry in Pool.starting: the session and the folder it starts in.
