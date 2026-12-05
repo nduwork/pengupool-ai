@@ -533,9 +533,9 @@ func (p *Pool) dropOrphans(ctx context.Context) (notes []string) {
 	p.cloneMu.Lock()
 	defer p.cloneMu.Unlock()
 	st := p.st.State()
-	used := func(dir string) bool { // by a helper, or as the folder of a session not yet moved off an old clone, or of one starting
+	used := func(dir string) bool { // by a helper, or as the folder of a session not yet moved off an old clone
 		return slices.ContainsFunc(st.Domain.Skills, func(s protocol.Skill) bool { return within(s.Path, dir) }) ||
-			slices.ContainsFunc(st.Sessions, func(s store.Session) bool { return s.Cwd != "" && within(s.Cwd, dir) }) || p.startingIn(dir)
+			slices.ContainsFunc(st.Sessions, func(s store.Session) bool { return s.Cwd != "" && within(s.Cwd, dir) })
 	}
 	var visit func(dir string, top bool)
 	visit = func(dir string, top bool) {
@@ -564,9 +564,12 @@ func (p *Pool) dropOrphans(ctx context.Context) (notes []string) {
 				notes = append(notes, keptNote(sub, found))
 				continue
 			}
-			if os.RemoveAll(sub) == nil {
+			// Checked last, under startMu to the end of the removal: a session starting there keeps it.
+			p.startMu.Lock()
+			if p.startingOf(sub, "") == "" && os.RemoveAll(sub) == nil {
 				p.logf("pool: library sync: removed %s, a clone no helper uses", sub)
 			}
+			p.startMu.Unlock()
 		}
 	}
 	visit(filepath.Join(p.st.Dir(), "skills"), true)

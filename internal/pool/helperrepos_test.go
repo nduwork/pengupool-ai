@@ -486,7 +486,8 @@ func TestASessionStartingInTheOldCloneKeepsIt(t *testing.T) {
 	clone, sk := oldClone(t, c, "x")
 	s := store.Session{ID: "start0000001", Name: "x", Harness: "claude", State: "exited", SkillID: sk.ID, Cwd: clone, StartedAt: time.Now()}
 	_ = c.p.st.Update(func(st *store.State) error { st.Sessions = append(st.Sessions, s); return nil })
-	c.p.starting.Store(s.ID, clone) // spawn has begun; the record still says exited
+	mark := &startMark{id: s.ID, cwd: clone}
+	c.p.starting.Store(mark, true) // spawn has begun; the record still says exited
 	if x := c.sync("x"); !c.p.inRepoClones(x.Path) {
 		t.Fatalf("the helper did not move: %+v", x)
 	}
@@ -496,7 +497,7 @@ func TestASessionStartingInTheOldCloneKeepsIt(t *testing.T) {
 	if _, err := os.Stat(clone); err != nil {
 		t.Fatalf("the old clone went under a starting session: %v", err)
 	}
-	c.p.starting.Delete(s.ID) // it failed to start: the next pass moves it
+	c.p.starting.Delete(mark) // it failed to start: the next pass moves it
 	c.sync("x")
 	if got, _ := c.p.session(s.ID); got.Cwd != c.p.helperCwd(s.ID) {
 		t.Fatalf("the session did not move once it was no longer starting: %s", got.Cwd)
@@ -506,12 +507,55 @@ func TestASessionStartingInTheOldCloneKeepsIt(t *testing.T) {
 	c2 := newTestCatalog(t)
 	c2.publish(map[string]string{"agents/y": ""})
 	clone2, _ := oldClone(t, c2, "y")
-	c2.p.starting.Store("fresh0000001", clone2)
+	fresh := &startMark{id: "fresh0000001", cwd: clone2}
+	c2.p.starting.Store(fresh, true)
 	c2.sync("y")
 	if _, err := os.Stat(clone2); err != nil {
 		t.Fatalf("the old clone went while a session started in it: %v", err)
 	}
-	c2.p.starting.Delete("fresh0000001")
+	c2.p.starting.Delete(fresh)
+
+	// pr-review-agent-4 on #174: an older session starting there keeps the files the latest one would
+	// take; they follow the latest once it is no longer starting.
+	c3 := newTestCatalog(t)
+	c3.publish(map[string]string{"agents/z": ""})
+	clone3, sk3 := oldClone(t, c3, "z")
+	for i, id := range []string{"older0000001", "latest000001"} {
+		_ = c3.p.st.Update(func(st *store.State) error {
+			st.Sessions = append(st.Sessions, store.Session{ID: id, Name: id, Harness: "claude", State: "exited", SkillID: sk3.ID, Cwd: clone3, StartedAt: time.Now().Add(time.Duration(i) * time.Minute)})
+			return nil
+		})
+	}
+	file := filepath.Join(clone3, "tmp-backup", "notes.md")
+	os.MkdirAll(filepath.Dir(file), 0o700)
+	os.WriteFile(file, []byte("mine\n"), 0o600)
+	older := &startMark{id: "older0000001", cwd: clone3}
+	c3.p.starting.Store(older, true)
+	c3.sync("z")
+	if _, err := os.Stat(file); err != nil {
+		t.Fatalf("the files left a clone a session is starting in: %v", err)
+	}
+	if got, _ := c3.p.session("latest000001"); got.Cwd != clone3 {
+		t.Fatalf("the files' owner moved without them while another session started there: %s", got.Cwd)
+	}
+	c3.p.starting.Delete(older)
+	c3.sync("z")
+	if b, err := os.ReadFile(filepath.Join(c3.p.helperCwd("latest000001"), "tmp-backup", "notes.md")); err != nil || string(b) != "mine\n" {
+		t.Fatalf("the files did not follow their owner: %q %v", b, err)
+	}
+}
+
+// pr-review-agent-4 on #174: two spawns of one session at once each hold their own mark, so the first to
+// end leaves the second one's.
+func TestTwoSpawnsOfOneSessionKeepTheirMarks(t *testing.T) {
+	p := &Pool{}
+	a, b := &startMark{id: "s1", cwd: "/x"}, &startMark{id: "s1", cwd: "/x"}
+	p.starting.Store(a, true)
+	p.starting.Store(b, true)
+	p.starting.Delete(a)
+	if !p.isStarting("s1") || p.startingOf("/x", "") != "s1" {
+		t.Fatal("the second spawn lost its mark when the first ended")
+	}
 }
 
 // Ribo #64 (Greptile): a move refused because the session was running left its conversation copied; the

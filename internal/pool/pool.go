@@ -155,7 +155,8 @@ type Pool struct {
 	db              *agentdb.DB               // agents.db: the Compass and logs; nil if it could not open
 	formMu          sync.Mutex                // formation changes apply one at a time
 	saving          sync.Map                  // worktree (real path) → a Commit, push and remove running there: one at a time
-	starting        sync.Map                  // session id → its cwd, from spawn's first check until the hub records it running
+	starting        sync.Map                  // *startMark → true, from spawn's first check until the hub records it running
+	startMu         sync.Mutex                // held by spawn from its mark to its folder check, and by a clone's removal from its check of the marks to the end
 	madeMu          sync.Mutex                // counts and makes agent-made cards one at a time (agentworktree.go)
 	keysDir         string                    // Options.KeyDir: empty means the store's keys folder
 	keySweepDelay   time.Duration             // keySweepDelay; tests shorten it

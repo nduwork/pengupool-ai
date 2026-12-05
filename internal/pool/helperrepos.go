@@ -292,8 +292,19 @@ func (p *Pool) migrateClone(ctx context.Context, root string, skills []protocol.
 	// The sessions move first: when the one the files go to can't, they stay with it in the old clone,
 	// where a resume finds them, and follow it when a later pass moves it.
 	var notes []string
-	stay := false
+	// A session starting there works with the files, as a running one would: they stay, and so does the
+	// session they go to, or they would be left behind with no session to follow.
+	starting := p.startingOf(root, "")
+	stay := starting != ""
 	for i, s := range moved {
+		if i == 0 && starting != "" && starting != s.ID {
+			name := starting
+			if j := slices.IndexFunc(moved, func(o store.Session) bool { return o.ID == starting }); j >= 0 {
+				name = moved[j].Name
+			}
+			notes = append(notes, cwdNote(s, fmt.Errorf("its files wait for %s, still running there", name)))
+			continue
+		}
 		if err := p.moveSessionCwd(s); err != nil {
 			notes = append(notes, cwdNote(s, err))
 			stay = stay || i == 0
@@ -302,6 +313,8 @@ func (p *Pool) migrateClone(ctx context.Context, root string, skills []protocol.
 	left := ""
 	if !stay {
 		left = p.moveHelperFiles(ctx, root, dest, strip)
+	} else if len(moved) == 0 {
+		// only a new session starting there: the files stay, and follow the latest session at a later pass
 	} else if err := os.WriteFile(filesOwnerPath(root), []byte(moved[0].ID+"\n"+strip+"\n"), 0o600); err != nil {
 		p.logf("pool: helper migration: %s: %v", root, err)
 	}
@@ -323,7 +336,9 @@ func (p *Pool) migrateClone(ctx context.Context, root string, skills []protocol.
 			return "" // kept: a session (a plain one, or one started meanwhile) still works there; dropOrphans keeps it too
 		}
 	}
-	if p.startingIn(root) {
+	p.startMu.Lock()
+	defer p.startMu.Unlock()
+	if p.startingOf(root, "") != "" {
 		return "" // kept: a session is starting there, not yet recorded running
 	}
 	if err := os.RemoveAll(root); err != nil {
@@ -388,12 +403,15 @@ func (p *Pool) filesOwner(ctx context.Context, root string, s store.Session) (ow
 		if o.SkillID == "" || !within(o.Cwd, root) {
 			continue
 		}
-		if o.ID != s.ID && o.State == "running" {
+		if o.ID != s.ID && (o.State == "running" || p.isStarting(o.ID)) {
 			busy = o.Name
 		}
 		if latest.ID == "" || o.StartedAt.After(latest.StartedAt) {
 			latest = o
 		}
+	}
+	if busy == "" {
+		busy = p.startingOf(root, s.ID) // a new session no record names yet
 	}
 	if owner, strip, ok := readFilesOwner(root); ok {
 		return owner, strip, busy
@@ -440,7 +458,7 @@ func (p *Pool) moveSessionCwd(s store.Session) error {
 		if i := sessionIndex(st, s.ID); i >= 0 && st.Sessions[i].Cwd == s.Cwd {
 			// Now, not the caller's snapshot: a Restore or resume during the clone may have started it in
 			// the old clone, and a running agent's folder never moves (nor does the clone go under it).
-			if _, starting := p.starting.Load(s.ID); starting || st.Sessions[i].State == "running" {
+			if p.isStarting(s.ID) || st.Sessions[i].State == "running" {
 				return errors.New("it is still running")
 			}
 			st.Sessions[i].Cwd, st.Sessions[i].Branch = cwd, ""
@@ -449,14 +467,29 @@ func (p *Pool) moveSessionCwd(s store.Session) error {
 	})
 }
 
-// startingIn reports whether a session is starting (see Pool.starting) in root or below it.
-func (p *Pool) startingIn(root string) bool {
-	in := false
-	p.starting.Range(func(_, cwd any) bool {
-		in = within(cwd.(string), root)
-		return !in
+// startMark is one spawn's entry in Pool.starting: the session and the folder it starts in.
+type startMark struct{ id, cwd string }
+
+// startingOf names a session other than except starting (see Pool.starting) in root or below it, or "".
+func (p *Pool) startingOf(root, except string) string {
+	found := ""
+	p.starting.Range(func(k, _ any) bool {
+		if m := k.(*startMark); m.id != except && within(m.cwd, root) {
+			found = m.id
+		}
+		return found == ""
 	})
-	return in
+	return found
+}
+
+// isStarting reports whether a spawn of session id is under way.
+func (p *Pool) isStarting(id string) bool {
+	found := false
+	p.starting.Range(func(k, _ any) bool {
+		found = k.(*startMark).id == id
+		return !found
+	})
+	return found
 }
 
 // copyOver copies src to dst, replacing whatever dst holds in one rename; a missing src is no error. The
