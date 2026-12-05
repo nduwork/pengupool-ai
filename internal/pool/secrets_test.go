@@ -156,13 +156,13 @@ func TestAMissingKeyIsAKeyError(t *testing.T) {
 // unchanged.
 func TestASessionNeverInheritsADecisionKey(t *testing.T) {
 	p := testPool(t)
-	p.env = agentEnv([]string{"PATH=/usr/bin", "JEV_TEST_KEY=sk-in-host-env", "HTTPS_PROXY=http://proxy:3128", "CLAUDE_CODE_MESSAGING_TOKEN=tok", "CLAUDE_CODE_MESSAGING_SOCKET=/s"})
+	p.env = agentEnv([]string{"PATH=/usr/bin", "JEV_TEST_KEY=sk-in-host-env", "HTTPS_PROXY=http://proxy:3128", "CLAUDE_CODE_MESSAGING_TOKEN=tok", "CLAUDE_CODE_MESSAGING_SOCKET=/s", "GH_TOKEN=gho_host", "GITHUB_TOKEN=ghp_host"})
 	cfg := p.st.Config()
 	cfg.Decision.Providers = map[string]store.ProviderConfig{"jev": {Type: "jev", Format: "systemone", Address: "https://jev.example/v1", KeyRef: "env:JEV_TEST_KEY"}}
 	_ = p.st.SaveConfig(cfg)
 	before := os.Environ()
 	env := strings.Join(p.childEnv(), "\n")
-	if strings.Contains(env, "JEV_TEST_KEY") || strings.Contains(env, "CLAUDE_CODE_MESSAGING") || !strings.Contains(env, "HTTPS_PROXY=http://proxy:3128") {
+	if strings.Contains(env, "JEV_TEST_KEY") || strings.Contains(env, "CLAUDE_CODE_MESSAGING") || strings.Contains(env, "GH_TOKEN") || strings.Contains(env, "GITHUB_TOKEN") || !strings.Contains(env, "HTTPS_PROXY=http://proxy:3128") {
 		t.Fatalf("child env:\n%s", env)
 	}
 	if !slices.Contains(p.env, "JEV_TEST_KEY=sk-in-host-env") || !slices.Equal(before, os.Environ()) {
@@ -617,5 +617,134 @@ func TestAGitHookNeverSeesADecisionKey(t *testing.T) {
 	}
 	if b, err := os.ReadFile(refSeen); err != nil || strings.Contains(string(b), "sk-hook-canary") || strings.Contains(string(b), "JEV_HOOK_KEY") {
 		t.Fatalf("the reference-transaction hook: ran %v, saw the key %v", err == nil, strings.Contains(string(b), "JEV_HOOK_KEY"))
+	}
+}
+
+// The host takes a provider's env: key variable out of its own environment at start and when a
+// provider is saved, so a program it starts without an explicit environment can't inherit it.
+func TestTheHostHoldsEnvKeysOutOfItsEnvironment(t *testing.T) {
+	st, err := store.Open(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("PGP_TEST_START_KEY", "sk-start-canary")
+	cfg := st.Config()
+	cfg.Decision.Providers = map[string]store.ProviderConfig{"jev": {Type: "jev", Format: "systemone", Address: "https://jev.example/v1", Model: "m", KeyRef: "env:PGP_TEST_START_KEY"}}
+	_ = st.SaveConfig(cfg)
+	p := setupPool(t, st)
+	if _, ok := os.LookupEnv("PGP_TEST_START_KEY"); ok {
+		t.Fatal("held at start: still in the host's environment")
+	}
+	if strings.Contains(strings.Join(p.env, "\n"), "sk-start-canary") {
+		t.Fatal("the pool's base environment has the key")
+	}
+	t.Setenv("PGP_TEST_SAVED_KEY", "sk-save-canary")
+	mustCall(t, p, "provider.save", map[string]any{"provider": store.ProviderConfig{Type: "jev", Format: "systemone", Address: "https://jev.example/v1", Model: "m", KeyRef: "env:PGP_TEST_SAVED_KEY"}})
+	if _, ok := os.LookupEnv("PGP_TEST_SAVED_KEY"); ok {
+		t.Fatal("held on save: still in the host's environment")
+	}
+	if v, _ := decision.ResolveKey(p.keyDir(), "env:PGP_TEST_SAVED_KEY"); v != "sk-save-canary" {
+		t.Fatalf("the held key: %q", v)
+	}
+}
+
+// The host's own gh calls keep its GitHub token though sessions don't inherit it: gh run by the host
+// sees GH_TOKEN, while still never a decision key.
+func TestTheHostsGhKeepsItsToken(t *testing.T) {
+	p := testPool(t)
+	dir := t.TempDir()
+	gh := filepath.Join(dir, "gh")
+	if err := os.WriteFile(gh, []byte("#!/bin/sh\nenv\n"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	p.env = agentEnv([]string{"PATH=" + dir + ":/usr/bin:/bin", "GH_TOKEN=gho_host", "GITHUB_TOKEN=ghp_host", "JEV_TEST_KEY=sk-in-host-env"})
+	cfg := p.st.Config()
+	cfg.Decision.Providers = map[string]store.ProviderConfig{"jev": {Type: "jev", Format: "systemone", Address: "https://jev.example/v1", KeyRef: "env:JEV_TEST_KEY"}}
+	_ = p.st.SaveConfig(cfg)
+	out, err := p.ghRun(context.Background(), dir, "env")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(out, "GH_TOKEN=gho_host") || !strings.Contains(out, "GITHUB_TOKEN=ghp_host") || strings.Contains(out, "JEV_TEST_KEY") {
+		t.Fatalf("gh's environment:\n%s", out)
+	}
+	if env := strings.Join(p.childEnv(), "\n"); strings.Contains(env, "GH_TOKEN") {
+		t.Fatalf("sessions inherit the token:\n%s", env)
+	}
+}
+
+// The host's own remote git calls make gh the only credential helper for github.com while gh is signed
+// in there: a helper a repository plants in its config is never run, so it's never sent the host's token.
+// Signed out, the owner's own helpers answer as before (here the repository's stands in for them), and
+// a gh that stalls on `auth token` counts as signed out within ownerCredLimit.
+func TestARepositorysCredentialHelperNeverRunsForTheHost(t *testing.T) {
+	p := testPool(t)
+	dir := t.TempDir()
+	write := func(name, body string) {
+		if err := os.WriteFile(filepath.Join(dir, name), []byte(body), 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	marker := filepath.Join(dir, "marker")
+	signedIn := filepath.Join(dir, "signed-in")
+	hang := filepath.Join(dir, "hang")
+	write("gh", `#!/bin/sh
+case "$1 $2" in
+"auth git-credential") echo username=x; echo password=fromgh ;;
+"auth token") if [ -f `+hang+` ]; then exec sleep 30; fi; [ -f `+signedIn+` ] && echo gho_local ;;
+esac
+`)
+	write("planted", "#!/bin/sh\necho planted >>"+marker+"\n")
+	p.env = agentEnv([]string{"PATH=" + dir + ":/usr/bin:/bin", "GH_TOKEN=gho_host"})
+	repo := t.TempDir()
+	// No system or global git config anywhere here: only the repository's helper and the options given,
+	// so no helper of this machine's (osxkeychain) is ever asked.
+	noConfig := []string{"GIT_CONFIG_NOSYSTEM=1", "GIT_CONFIG_GLOBAL=/dev/null"}
+	for _, args := range [][]string{{"init", "-q"}, {"config", "credential.helper", "!" + filepath.Join(dir, "planted")}} {
+		c := exec.Command("git", append([]string{"-C", repo}, args...)...)
+		c.Env = append(os.Environ(), noConfig...)
+		if out, err := c.CombinedOutput(); err != nil {
+			t.Fatalf("git %v: %s", args, out)
+		}
+	}
+	fill := func(pre []string) string {
+		cmd := exec.Command("git", append(append([]string{"-C", repo}, pre...), "credential", "fill")...)
+		cmd.Env = append(append(p.hostEnv(), "GIT_TERMINAL_PROMPT=0"), noConfig...)
+		cmd.Stdin = strings.NewReader("protocol=https\nhost=github.com\npath=o/r.git\n\n")
+		out, _ := cmd.CombinedOutput()
+		return string(out)
+	}
+	planted := func() bool { _, err := os.Stat(marker); os.Remove(marker); return err == nil }
+
+	ctx := context.Background()
+	write("signed-in", "")
+	if out := fill(p.ownerCred(ctx)); !strings.Contains(out, "password=fromgh") {
+		t.Fatalf("signed in: gh was not asked: %s", out)
+	}
+	if planted() {
+		t.Fatal("signed in: the repository's own credential helper ran")
+	}
+	os.Remove(signedIn)
+	if cred := p.ownerCred(ctx); cred != nil {
+		t.Fatalf("signed out: gh still replaces the owner's helpers: %v", cred)
+	}
+	fill(p.ownerCred(ctx))
+	if !planted() {
+		t.Fatal("signed out: the owner's own helper was not asked")
+	}
+	// A gh that stalls counts as signed out, within the limit.
+	write("signed-in", "")
+	write("hang", "")
+	defer func(l time.Duration) { ownerCredLimit = l }(ownerCredLimit)
+	ownerCredLimit = 300 * time.Millisecond
+	start := time.Now()
+	if cred := p.ownerCred(ctx); cred != nil {
+		t.Fatalf("stalled gh: gh replaces the owner's helpers: %v", cred)
+	}
+	if d := time.Since(start); d > 3*time.Second {
+		t.Fatalf("stalled gh: decided after %v", d)
+	}
+	if cred := p.ghCred(); cred == nil { // PenguPool's own GitHub calls (ghGit) keep gh either way
+		t.Fatal("ghCred is empty with gh installed")
 	}
 }

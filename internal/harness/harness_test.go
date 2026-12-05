@@ -4,7 +4,9 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"slices"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -296,5 +298,45 @@ func TestProbeTimesOut(t *testing.T) {
 	}
 	if d := time.Since(start); d > 5*time.Second {
 		t.Fatalf("the probe took %v", d)
+	}
+}
+
+// With $SHELL unset (a systemd unit, a bare container), the login shell is the account's own from
+// getent, else the system's default; $SHELL wins when set.
+func TestLoginShell(t *testing.T) {
+	if got := LoginShell("/usr/bin/fish"); got != "/usr/bin/fish" {
+		t.Fatalf("$SHELL set: %q", got)
+	}
+	got := LoginShell("")
+	if !strings.HasPrefix(got, "/") {
+		t.Fatalf("no shell: %q", got)
+	}
+	if out, err := exec.Command("getent", "passwd", strconv.Itoa(os.Getuid())).Output(); err == nil {
+		f := strings.Split(strings.TrimSpace(string(out)), ":")
+		if len(f) >= 7 && got != f[6] {
+			t.Fatalf("got %q, the account's shell is %q", got, f[6])
+		}
+	} else if want := map[bool]string{true: "/bin/zsh", false: "/bin/sh"}[runtime.GOOS == "darwin"]; got != want {
+		t.Fatalf("without getent: %q, want %q", got, want)
+	}
+}
+
+// A getent that hangs (a directory service that doesn't answer) costs the deadline, then the default.
+func TestLoginShellGivesUpOnAHungGetent(t *testing.T) {
+	dir := t.TempDir()
+	if err := os.WriteFile(filepath.Join(dir, "getent"), []byte("#!/bin/sh\nexec sleep 30\n"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("PATH", dir+string(os.PathListSeparator)+os.Getenv("PATH"))
+	old := getentLimit
+	getentLimit = 200 * time.Millisecond
+	t.Cleanup(func() { getentLimit = old })
+	began := time.Now()
+	got := LoginShell("")
+	if took := time.Since(began); took > 3*time.Second {
+		t.Fatalf("LoginShell took %v with a hung getent", took)
+	}
+	if want := map[bool]string{true: "/bin/zsh", false: "/bin/sh"}[runtime.GOOS == "darwin"]; got != want {
+		t.Fatalf("got %q, want the default %q", got, want)
 	}
 }

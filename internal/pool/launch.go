@@ -341,13 +341,12 @@ func (p *Pool) clone(ctx context.Context, raw, dest string) (string, error) {
 	ctx, cancel := context.WithTimeout(ctx, 10*time.Minute)
 	defer cancel()
 	args := []string{"clone", "--", raw, dest}
-	gh := p.ghPath()
-	if _, isGH := githubSlug(raw); isGH && gh != "" {
+	if _, isGH := githubSlug(raw); isGH {
 		// Private GitHub repositories clone with the signed-in account, for this command only.
-		args = append([]string{"-c", "credential.https://github.com.helper=", "-c", "credential.https://github.com.helper=!" + gh + " auth git-credential"}, args...)
+		args = append(p.ghCred(), args...)
 	}
 	cmd := exec.CommandContext(ctx, "git", args...)
-	cmd.Env = append(p.childEnv(),
+	cmd.Env = append(p.hostEnv(), // the host's own clone: its GitHub token, never a decision key
 		"GIT_TERMINAL_PROMPT=0", "GCM_INTERACTIVE=never", "GIT_ASKPASS=", "SSH_ASKPASS=",
 		"GIT_SSH_COMMAND=ssh -oBatchMode=yes")
 	if out, err := cmd.CombinedOutput(); err != nil {
@@ -600,6 +599,9 @@ func (p *Pool) openTerminal(_ context.Context, in sessionIn) (any, error) {
 	if !ok {
 		return nil, notFound("no session %s", in.SessionID)
 	}
+	if hostOS != "darwin" { // no Terminal app to open on a Linux server
+		return nil, invalid("Open in Terminal is macOS-only: run `pengupool-ai attach %s` in a terminal", s.ID)
+	}
 	script := filepath.Join(p.st.Dir(), "run", "open-"+idTail(s.ID)+".command")
 	body := fmt.Sprintf("#!/bin/sh\nexec %s attach --store %s %s\n", shq(p.exe), shq(p.st.Dir()), s.ID)
 	if err := os.WriteFile(script, []byte(body), 0o700); err != nil {
@@ -626,8 +628,13 @@ func isGit(dir string) bool {
 	return exec.Command("git", "-C", dir, "rev-parse", "--git-dir").Run() == nil
 }
 
-func gitBranch(dir string) string {
-	out, err := exec.Command("git", "-C", dir, "rev-parse", "--abbrev-ref", "HEAD").Output()
+func gitBranch(dir string) string { return gitBranchEnv(nil, dir) }
+
+// gitBranchEnv is gitBranch with git run in env (nil: the host's).
+func gitBranchEnv(env []string, dir string) string {
+	cmd := exec.Command("git", "-C", dir, "rev-parse", "--abbrev-ref", "HEAD")
+	cmd.Env = env
+	out, err := cmd.Output()
 	if err != nil {
 		return ""
 	}

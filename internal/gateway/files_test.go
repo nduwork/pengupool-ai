@@ -1,11 +1,13 @@
 package gateway
 
 import (
+	"context"
 	"encoding/json"
 	"io"
 	"net/http"
 	"net/url"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -124,5 +126,26 @@ func TestDesktopOrigin(t *testing.T) {
 		if origin == DesktopOrigin && resp.Header.Get("Access-Control-Allow-Origin") != DesktopOrigin {
 			t.Error("no CORS header for the desktop app")
 		}
+	}
+}
+
+// The gateway's git (status, diff) runs with Options.ChildEnv, not the host's environment, so a
+// filter or fsmonitor never sees a decision key.
+func TestGitRunsWithTheChildEnv(t *testing.T) {
+	t.Setenv("PGP_TEST_DECISION_KEY", "sk-git-canary")
+	dir := t.TempDir()
+	if out, err := exec.Command("git", "-C", dir, "init", "-q").CombinedOutput(); err != nil {
+		t.Fatalf("git init: %s", out)
+	}
+	s := &Server{opts: Options{ChildEnv: func() []string {
+		return []string{"PATH=" + os.Getenv("PATH"), "HOME=" + t.TempDir(), "GIT_AUTHOR_NAME=kept", "GIT_AUTHOR_EMAIL=k@example.com"}
+	}}}
+	if got, err := s.git(context.Background(), dir, "var", "GIT_AUTHOR_IDENT"); err != nil || !strings.HasPrefix(got, "kept <k@example.com>") {
+		t.Fatalf("git ran without the child env: %q %v", got, err)
+	}
+	// A hook-free check that the host's variable is gone: git config's env expansion can't see it.
+	s.opts.ChildEnv = func() []string { return []string{"PATH=" + os.Getenv("PATH"), "HOME=" + t.TempDir()} }
+	if got, _ := s.git(context.Background(), dir, "-c", "alias.k=!printenv PGP_TEST_DECISION_KEY", "k"); strings.Contains(got, "sk-git-canary") {
+		t.Fatal("git saw the decision key")
 	}
 }

@@ -2,7 +2,8 @@
 
 The app includes the `pengupool` command-line tool, at
 `/Applications/PenguPool AI.app/Contents/Resources/bin/pengupool` when you installed from the disk
-image. Building from source with `make install` also links it into `~/.local/bin` as `pengupool-ai`. `pengupool help` lists every command. The store is `~/.pengupool-ai` (override with
+image. Building from source with `make install` also links it into `~/.local/bin` as `pengupool-ai`, as the
+[Linux installer](install.md#linux-server) does. `pengupool help` lists every command. The store is `~/.pengupool-ai` (override with
 `--store`, or `PENGUPOOL_HOME`, which keeps it in `$PENGUPOOL_HOME/v2`). A store made before 0.12.4 lives in
 `~/.pengupool-ai/v2` and stays there: when that folder holds a store, PenguPool keeps using it.
 
@@ -18,6 +19,9 @@ image. Building from source with `make install` also links it into `~/.local/bin
 | `doctor [--fix] [--restore]` | Check this machine: agent CLIs, secrets left to clear after an upgrade, what reaches the Compass |
 | `experience export FILE` / `experience import FILE` | Back up or restore helpers' journals |
 | `daemon [--store DIR] [--http ADDR]` | Run the host yourself (the app normally does this) |
+| `serve [--store DIR] [--http ADDR]` | Run the host in the foreground for a browser (a [Linux server](install.md#linux-server)): prints the signed-in link, and inside SSH the tunnel line, to this terminal only |
+| `server list [--json]` | List the hosts running for your account, on any store |
+| `server stop PORT\|ADDRESS\|--store DIR` | Stop one host; its sessions keep running |
 | `version` | Print the version |
 
 ## Inside an agent session

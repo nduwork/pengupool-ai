@@ -9,6 +9,7 @@ import (
 	"path/filepath"
 	"reflect"
 	"regexp"
+	"runtime"
 	"strconv"
 	"strings"
 	"time"
@@ -32,10 +33,25 @@ var (
 	// A release's disk image: Apple Silicon only from 0.8.3, universal before. arm64 wins when a
 	// release has both.
 	releaseAssetRe = regexp.MustCompile(`^PenguPool-AI-[0-9A-Za-z.-]+-mac-(arm64|universal)\.dmg$`)
+	// A release's Linux tarball, one per architecture.
+	linuxAssetRe = regexp.MustCompile(`^PenguPool-AI-[0-9A-Za-z.-]+-linux-(amd64|arm64)\.tar\.gz$`)
 )
 
-// releaseImage is the disk image to install among a release's assets, or "".
+// linuxInstall is how a Linux server updates: the install script, run again. The host only says a
+// release is out (no self-replace).
+const linuxInstall = "curl -fsSL https://github.com/nduwork/pengupool-ai/releases/latest/download/install.sh | sh"
+
+// releaseImage is the asset to install among a release's assets, or "": on macOS the disk image, on
+// Linux this architecture's tarball.
 func releaseImage(names []string) string {
+	if hostOS == "linux" {
+		for _, n := range names {
+			if linuxAssetRe.MatchString(n) && strings.HasSuffix(n, "-linux-"+runtime.GOARCH+".tar.gz") {
+				return n
+			}
+		}
+		return ""
+	}
 	pick := ""
 	for _, n := range names {
 		if releaseAssetRe.MatchString(n) && (pick == "" || strings.HasSuffix(n, "-mac-arm64.dmg")) {
@@ -60,6 +76,9 @@ func (p *Pool) updateCheck(ctx context.Context, in refreshIn) (any, error) {
 	case "signed_in":
 	case "no_cli":
 		u.Error = "install the GitHub CLI (brew install gh), then sign in to GitHub in Settings to check for updates"
+		if hostOS != "darwin" {
+			u.Error = "install the GitHub CLI (see https://cli.github.com), then sign in to GitHub in Settings to check for updates"
+		}
 		return u, nil
 	default:
 		u.Error = "sign in to GitHub in Settings to check for updates"
@@ -101,6 +120,9 @@ func (p *Pool) updateCheck(ctx context.Context, in refreshIn) (any, error) {
 		}
 		if u.Tag == "" || compareVersions(r.Tag, u.Tag) > 0 {
 			u.Tag, u.Latest, u.URL, u.Asset, u.Notes = r.Tag, strings.TrimPrefix(r.Tag, "v"), r.URL, img, trimNotes(r.Body)
+			if hostOS == "linux" {
+				u.Install = linuxInstall
+			}
 		}
 	}
 	u.Newer = u.Tag != "" && compareVersions(u.Tag, p.version) > 0
@@ -167,6 +189,9 @@ type updateDownloadIn struct {
 func (p *Pool) updateDownload(ctx context.Context, in updateDownloadIn) (any, error) {
 	if !releaseTagRe.MatchString(in.Tag) {
 		return nil, invalid("not a release tag: %q", in.Tag)
+	}
+	if hostOS != "darwin" {
+		return nil, invalid("on Linux, update by running the install command again: %s", linuxInstall)
 	}
 	if !releaseAssetRe.MatchString(in.Asset) {
 		return nil, invalid("not a PenguPool disk image: %q", in.Asset)

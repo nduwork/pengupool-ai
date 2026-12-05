@@ -21,6 +21,7 @@ import (
 	"slices"
 	"sort"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/nduwork/pengupool-ai/internal/secrets"
@@ -509,7 +510,21 @@ func keyRef(ref string) (secrets.Ref, error) {
 	if r.Env == "" && r.Kind != secrets.KindModel {
 		return r, errors.New("a decision model's key is an API key (secret:model/<name>) or env:<VAR>")
 	}
+	if sessionVar(r.Env) {
+		return r, fmt.Errorf("env: can't name %s: sessions need it; pick another variable or save the key under Settings › Environment", r.Env)
+	}
 	return r, nil
+}
+
+// sessionVar is a variable sessions need: an env: key naming it would be stripped from every session
+// (childEnv) and its value sent as a bearer key.
+func sessionVar(v string) bool {
+	switch v {
+	case "PATH", "HOME", "USER", "LOGNAME", "SHELL", "TMPDIR", "TMP", "TEMP", "LANG", "LANGUAGE", "TERM", "SSH_AUTH_SOCK", "PWD",
+		"DISPLAY", "WAYLAND_DISPLAY", "XDG_RUNTIME_DIR", "DBUS_SESSION_BUS_ADDRESS", "TZ":
+		return true
+	}
+	return strings.HasPrefix(v, "LC_") || strings.HasPrefix(v, "PENGUPOOL_")
 }
 
 // KeyError says why a provider's key cannot be used now, without reading it: none saved for a
@@ -525,7 +540,7 @@ func KeyError(pc store.ProviderConfig, root string) error {
 	r, err := keyRef(pc.KeyRef)
 	switch {
 	case err == nil && r.Env != "":
-		if os.Getenv(r.Env) == "" {
+		if EnvValue(r.Env) == "" {
 			return errors.New(EnvKeyMissing(r.Env))
 		}
 		return nil
@@ -555,7 +570,7 @@ func ResolveKey(root, ref string) (string, error) {
 		return "", err
 	}
 	if r.Env != "" {
-		v := os.Getenv(r.Env)
+		v := EnvValue(r.Env)
 		if v == "" {
 			return "", errors.New(EnvKeyMissing(r.Env))
 		}
@@ -631,4 +646,38 @@ func Check(ctx context.Context, pc store.ProviderConfig, keyDir string) (Respons
 			OK: len(a["next"].Probabilities) == 3 && math.Abs(sum-1) < 0.05})
 	}
 	return res, items, nil
+}
+
+// held are the env: key variables taken out of the host's environment (HoldEnv), by name.
+var held sync.Map
+
+// HoldEnv takes each named variable out of the host's own environment and keeps its value here for
+// env: keys. Every program the host starts without an explicit environment (ssh -O, getent, a
+// harness probe, a git hook) then can't inherit a decision key. A variable that isn't set is left.
+func HoldEnv(names ...string) {
+	for _, n := range names {
+		if v, ok := os.LookupEnv(n); ok {
+			held.Store(n, v)
+			_ = os.Unsetenv(n)
+		}
+	}
+}
+
+// EnvValue is an env: key variable's value: the held one, else the host's environment.
+func EnvValue(name string) string {
+	if v, ok := held.Load(name); ok {
+		return v.(string)
+	}
+	return os.Getenv(name)
+}
+
+// EnvKeyNames are the variables the providers' env: keys name.
+func EnvKeyNames(providers map[string]store.ProviderConfig) []string {
+	var out []string
+	for _, pc := range providers {
+		if r, err := secrets.ParseRef(pc.KeyRef); err == nil && r.Env != "" {
+			out = append(out, r.Env)
+		}
+	}
+	return out
 }

@@ -24,6 +24,7 @@ import (
 	"sort"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"syscall"
 	"time"
 
@@ -100,6 +101,7 @@ type SpawnSpec struct {
 
 // Hub spawns, adopts and supervises the workers of one daemon.
 type Hub struct {
+	workerEnv  atomic.Pointer[func() []string] // SetWorkerEnv's; nil: the daemon's own environment
 	store      *store.Store
 	executable string
 	exePath    string
@@ -120,6 +122,9 @@ type Hub struct {
 	screens map[string]vt.Screen
 	wg      sync.WaitGroup
 }
+
+// SetWorkerEnv sets the environment each new session worker starts with (the pool's childEnv).
+func (h *Hub) SetWorkerEnv(f func() []string) { h.workerEnv.Store(&f) }
 
 // New returns a hub that records sessions in opts.Store and starts workers from opts.Executable.
 func New(opts Options) (*Hub, error) {
@@ -254,6 +259,9 @@ func (h *Hub) Spawn(ctx context.Context, spec SpawnSpec) (store.Session, error) 
 	}
 	log := workerLogFile{path: logPath, offset: logOffset}
 	cmd := exec.Command(h.executable, "worker", "--session-id", id)
+	if f := h.workerEnv.Load(); f != nil {
+		cmd.Env = (*f)() // a worker outlives the daemon: it never carries a decision key
+	}
 	cmd.ExtraFiles = []*os.File{readEnd}
 	cmd.Stderr = logFile
 	// A worker leads its own session and process group: a Ctrl-C or a SIGHUP in the daemon's

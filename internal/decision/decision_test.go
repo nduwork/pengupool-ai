@@ -113,8 +113,8 @@ func TestAnEchoedKeyStaysOutOfErrors(t *testing.T) {
 			w.WriteHeader(tc.code)
 			io.WriteString(w, `{"error":"Incorrect API key provided: `+key+` (`+key[:12]+`…), sent as `+r.Header.Get("Authorization")+`"}`)
 		}))
-		t.Setenv("PENGUPOOL_TEST_KEY", key)
-		p := &httpProvider{cfg: store.ProviderConfig{Type: "jev", Format: "systemone", Address: srv.URL, Model: "m", KeyRef: "env:PENGUPOOL_TEST_KEY"}, client: srv.Client()}
+		t.Setenv("PGP_TEST_KEY", key)
+		p := &httpProvider{cfg: store.ProviderConfig{Type: "jev", Format: "systemone", Address: srv.URL, Model: "m", KeyRef: "env:PGP_TEST_KEY"}, client: srv.Client()}
 		_, err := p.Decide(context.Background(), Request{State: "s", Questions: []Question{{Name: "q", Type: Predicate, Instructions: "ok?"}}})
 		srv.Close()
 		if err == nil || strings.Contains(err.Error(), "zzFAKE") || strings.Contains(err.Error(), key[:12]) {
@@ -142,5 +142,36 @@ func TestAnOffFormatReplyIsTheOnlyOffFormatAnswer(t *testing.T) {
 	_, err := p.Decide(context.Background(), Request{State: "s", Questions: []Question{{Name: "q", Type: Predicate, Instructions: "ok?"}}})
 	if !AnsweredOffFormat(err) {
 		t.Fatalf("an off-format 200 not read as one: %v", err)
+	}
+}
+
+// An env: key can't name a variable sessions need: childEnv would strip it from every session and
+// its value would go out as a bearer key.
+func TestAnEnvKeyCantNameASessionVariable(t *testing.T) {
+	for _, v := range []string{"PATH", "HOME", "USER", "LOGNAME", "SHELL", "TMPDIR", "TMP", "TEMP", "LANG", "LANGUAGE", "LC_ALL", "TERM", "SSH_AUTH_SOCK",
+		"PWD", "DISPLAY", "WAYLAND_DISPLAY", "XDG_RUNTIME_DIR", "DBUS_SESSION_BUS_ADDRESS", "TZ", "PENGUPOOL_HOME", "PENGUPOOL_TOKEN"} {
+		pc := store.ProviderConfig{Type: "jev", Format: "systemone", Address: "https://jev.example/v1", Model: "m", KeyRef: "env:" + v}
+		if err := Validate(pc); err == nil || !strings.Contains(err.Error(), "sessions need it") {
+			t.Errorf("env:%s: %v", v, err)
+		}
+	}
+	pc := store.ProviderConfig{Type: "jev", Format: "systemone", Address: "https://jev.example/v1", Model: "m", KeyRef: "env:OPENAI_API_KEY"}
+	if err := Validate(pc); err != nil {
+		t.Fatalf("env:OPENAI_API_KEY: %v", err)
+	}
+}
+
+// HoldEnv takes an env: key variable out of the host's environment and keeps it for the key.
+func TestHoldEnvTakesTheKeyOutOfTheHostEnvironment(t *testing.T) {
+	t.Setenv("PGP_TEST_HELD_KEY", "sk-held-canary")
+	HoldEnv("PGP_TEST_HELD_KEY", "PGP_TEST_NOT_SET")
+	if _, ok := os.LookupEnv("PGP_TEST_HELD_KEY"); ok {
+		t.Fatal("the variable is still in the host's environment")
+	}
+	if v, err := ResolveKey(t.TempDir(), "env:PGP_TEST_HELD_KEY"); err != nil || v != "sk-held-canary" {
+		t.Fatalf("the held key: %q %v", v, err)
+	}
+	if EnvValue("PGP_TEST_NOT_SET") != "" {
+		t.Fatal("an unset variable got a value")
 	}
 }

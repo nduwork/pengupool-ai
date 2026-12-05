@@ -252,13 +252,13 @@ type change struct {
 }
 
 func (s *Server) handleChanges(w http.ResponseWriter, r *http.Request, sess store.Session) {
-	branch, err := git(r.Context(), sess.Cwd, "rev-parse", "--abbrev-ref", "HEAD")
+	branch, err := s.git(r.Context(), sess.Cwd, "rev-parse", "--abbrev-ref", "HEAD")
 	if err != nil {
 		writeJSON(w, http.StatusOK, map[string]any{"git": false, "message": strings.TrimSpace(err.Error())})
 		return
 	}
-	top, _ := git(r.Context(), sess.Cwd, "rev-parse", "--show-toplevel")
-	out, err := git(r.Context(), sess.Cwd, "status", "--porcelain=v1", "-z", "--untracked-files=all", "--", ".")
+	top, _ := s.git(r.Context(), sess.Cwd, "rev-parse", "--show-toplevel")
+	out, err := s.git(r.Context(), sess.Cwd, "status", "--porcelain=v1", "-z", "--untracked-files=all", "--", ".")
 	if err != nil {
 		writeJSON(w, http.StatusOK, map[string]any{"git": false, "message": err.Error()})
 		return
@@ -294,36 +294,36 @@ func (s *Server) handleDiff(w http.ResponseWriter, r *http.Request, sess store.S
 		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "invalid_argument", "message": "bad path"})
 		return
 	}
-	top, err := git(r.Context(), sess.Cwd, "rev-parse", "--show-toplevel")
+	top, err := s.git(r.Context(), sess.Cwd, "rev-parse", "--show-toplevel")
 	if err != nil {
 		writeJSON(w, http.StatusOK, map[string]any{"diff": "", "message": err.Error()})
 		return
 	}
 	top = strings.TrimSpace(top)
-	before := repoRevision(r.Context(), top)
+	before := s.repoRevision(r.Context(), top)
 	base := []string{"-c", "core.quotepath=off", "diff", "--no-ext-diff", "--no-textconv", "--no-color"}
 	var out string
 	if r.URL.Query().Get("staged") == "1" {
-		out, _ = git(r.Context(), top, append(base, "--cached", "--", ":(literal)"+rel)...)
+		out, _ = s.git(r.Context(), top, append(base, "--cached", "--", ":(literal)"+rel)...)
 	} else {
-		out, _ = git(r.Context(), top, append(base, "--", ":(literal)"+rel)...)
+		out, _ = s.git(r.Context(), top, append(base, "--", ":(literal)"+rel)...)
 		if out == "" {
-			if st, _ := git(r.Context(), top, "status", "--porcelain", "--", ":(literal)"+rel); strings.HasPrefix(st, "??") {
+			if st, _ := s.git(r.Context(), top, "status", "--porcelain", "--", ":(literal)"+rel); strings.HasPrefix(st, "??") {
 				// --no-index exits 1 when the files differ; the output is still the diff.
-				out, _ = git(r.Context(), top, append(base, "--no-index", "--", "/dev/null", rel)...)
+				out, _ = s.git(r.Context(), top, append(base, "--no-index", "--", "/dev/null", rel)...)
 			}
 		}
 	}
 	if len(out) > maxFileBytes {
 		out = out[:maxFileBytes] + "\n… diff truncated\n"
 	}
-	writeJSON(w, http.StatusOK, map[string]any{"path": rel, "diff": out, "stale": before != repoRevision(r.Context(), top)})
+	writeJSON(w, http.StatusOK, map[string]any{"path": rel, "diff": out, "stale": before != s.repoRevision(r.Context(), top)})
 }
 
 // repoRevision identifies HEAD and the index, so a diff read across a change can say so.
-func repoRevision(ctx context.Context, top string) string {
-	head, _ := git(ctx, top, "rev-parse", "HEAD")
-	gitDir, _ := git(ctx, top, "rev-parse", "--absolute-git-dir")
+func (s *Server) repoRevision(ctx context.Context, top string) string {
+	head, _ := s.git(ctx, top, "rev-parse", "HEAD")
+	gitDir, _ := s.git(ctx, top, "rev-parse", "--absolute-git-dir")
 	st, err := os.Stat(strings.TrimSpace(gitDir) + "/index")
 	if err != nil {
 		return head
@@ -345,12 +345,18 @@ func (s *Server) handleLog(w http.ResponseWriter, r *http.Request, sess store.Se
 	writeJSON(w, http.StatusOK, map[string]any{"log": string(b), "path": f.Name()})
 }
 
-// git runs git with structured arguments, no pager, no prompts, and external helpers disabled.
-func git(ctx context.Context, dir string, args ...string) (string, error) {
+// git runs git with structured arguments, no pager, no prompts, and external helpers disabled. Its
+// environment is the sessions' (Options.ChildEnv): a filter or fsmonitor git runs never sees a
+// decision key.
+func (s *Server) git(ctx context.Context, dir string, args ...string) (string, error) {
 	ctx, cancel := context.WithTimeout(ctx, gitTimeout)
 	defer cancel()
 	cmd := exec.CommandContext(ctx, "git", append([]string{"--no-pager", "-C", dir}, args...)...)
-	cmd.Env = append(os.Environ(), "GIT_TERMINAL_PROMPT=0", "GIT_OPTIONAL_LOCKS=0", "GIT_PAGER=cat")
+	env := os.Environ()
+	if s.opts.ChildEnv != nil {
+		env = s.opts.ChildEnv()
+	}
+	cmd.Env = append(env, "GIT_TERMINAL_PROMPT=0", "GIT_OPTIONAL_LOCKS=0", "GIT_PAGER=cat")
 	var stdout, stderr bytes.Buffer
 	cmd.Stdout, cmd.Stderr = &stdout, &stderr
 	err := cmd.Run()

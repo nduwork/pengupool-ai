@@ -19,6 +19,7 @@ import { useEffect, useRef, useState, type ReactElement } from "react";
 import { toast } from "sonner";
 
 import { getJSON, launchAgent, useApp } from "../app/ctx";
+import { useHostIsMac } from "../app/hostOS";
 import { localDesktop } from "../app/desktop";
 import { cn, fullTime, shortTime } from "../lib/utils";
 import type { SessionView } from "../protocol/control";
@@ -108,6 +109,7 @@ function statusLetter(s: string): string {
 
 export function Explorer({ session }: { session: SessionView | undefined }): ReactElement {
   const app = useApp();
+  const hostMac = useHostIsMac();
   const id = session?.id ?? "";
   const [state, setState] = useState<PerSession>(() => memory.get(id) ?? { mode: "files", open: {}, scroll: 0 });
   const [dirs, setDirs] = useState<Record<string, Entry[] | string>>({});
@@ -392,13 +394,17 @@ export function Explorer({ session }: { session: SessionView | undefined }): Rea
           <Item icon={<Pencil />} disabled={target.path === ""} onSelect={() => setEdit({ mode: "rename", at: target.path })}>
             Rename…
           </Item>
-          <Item icon={<Trash2 />} danger disabled={target.path === ""} onSelect={() => void trash()}>
-            Delete (move to Trash)
-          </Item>
+          {hostMac ? (
+            <Item icon={<Trash2 />} danger disabled={target.path === ""} onSelect={() => void trash()}>
+              Delete (move to Trash)
+            </Item>
+          ) : null}
           <Sep />
-          <Item icon={<FolderOpen />} disabled={localDesktop === undefined} onSelect={() => localDesktop?.revealPath(absPath(cwd, target.path))}>
-            Reveal in Finder
-          </Item>
+          {hostMac ? (
+            <Item icon={<FolderOpen />} disabled={localDesktop === undefined} onSelect={() => localDesktop?.revealPath(absPath(cwd, target.path))}>
+              Reveal in Finder
+            </Item>
+          ) : null}
           <Item icon={<SquareTerminal />} onSelect={() => void openTerminal()}>
             Open in terminal
           </Item>

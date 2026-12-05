@@ -19,7 +19,7 @@ jobs:
     environment: release # holds the notary secrets; only main can deploy to it
     timeout-minutes: 60
     permissions:
-      contents: write # create the release and attach the disk image
+      contents: write # create the release and attach the disk image, the Linux tarballs and install.sh
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -39,6 +39,14 @@ jobs:
           [ -n "$ASC_KEY_P8" ] && [ -n "$ASC_KEY_ID" ] && [ -n "$ASC_ISSUER_ID" ] ||
             { echo "::error::set the ASC_KEY_P8, ASC_KEY_ID and ASC_ISSUER_ID secrets of the release environment"; exit 1; }
           make dist
+      - name: Build the Linux host
+        env:
+          GOCACHE: ${{ runner.temp }}/gocache
+          GOMODCACHE: ${{ runner.temp }}/gomod
+          GOFLAGS: -modcacherw
+        run: | # the tarballs, their .sha256 and install.sh; each tarball checked against its .sha256
+          make linux
+          cd build && for f in PenguPool-AI-*-linux-*.tar.gz; do shasum -a 256 -c "$f.sha256"; done
       - name: Check the disk image
         run: |
           dmg=$(ls build/PenguPool-AI-*-mac-arm64.dmg)

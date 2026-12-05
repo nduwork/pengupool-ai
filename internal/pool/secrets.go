@@ -10,6 +10,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/nduwork/pengupool-ai/internal/decision"
 	"github.com/nduwork/pengupool-ai/internal/protocol"
 	"github.com/nduwork/pengupool-ai/internal/secrets"
 	"github.com/nduwork/pengupool-ai/internal/store"
@@ -132,14 +133,24 @@ func (p *Pool) secretsDelete(_ context.Context, in secretsNameIn) (any, error) {
 }
 
 // childEnv is the environment of sessions and of the tools the host runs for them: the host's own,
-// minus each variable a decision model's env: key names, so a session never inherits a decision key.
+// minus each variable a decision model's env: key names (so a session never inherits a decision key)
+// and the host's GitHub token.
 // (The session markers, Claude's messaging socket and token among them, are already out of p.env.)
-func (p *Pool) childEnv() []string {
-	drop := map[string]bool{}
-	for _, pc := range p.st.Config().Decision.Providers {
-		if r, err := secrets.ParseRef(pc.KeyRef); err == nil && r.Env != "" {
-			drop[r.Env] = true
-		}
+// ChildEnv is childEnv, for the hub's session workers and the gateway's git.
+func (p *Pool) ChildEnv() []string { return p.childEnv() }
+
+func (p *Pool) childEnv() []string { return p.envWithout(true) }
+
+// hostEnv is the environment of the host's own gh and remote git calls (sign-in, pull, push, the
+// marketplace): childEnv with the host's GitHub token kept, so they still authenticate with it.
+func (p *Pool) hostEnv() []string { return p.envWithout(false) }
+
+func (p *Pool) envWithout(ghToken bool) []string {
+	// GH_TOKEN and GITHUB_TOKEN are the host's own GitHub sign-in (an installer's, say): the host's gh
+	// calls use them, sessions don't inherit them.
+	drop := map[string]bool{"GH_TOKEN": ghToken, "GITHUB_TOKEN": ghToken}
+	for _, n := range decision.EnvKeyNames(p.st.Config().Decision.Providers) {
+		drop[n] = true
 	}
 	out := make([]string, 0, len(p.env))
 	for _, e := range p.env {
@@ -157,6 +168,10 @@ const (
 	sshKeychainService = "PenguPool SSH"
 )
 
+// hostOS is the host's OS (runtime.GOOS): Open in Terminal, Move to Trash and opening the GitHub
+// sign-in page are macOS-only. Tests set it.
+var hostOS = runtime.GOOS
+
 // keychainOS is the OS whose Keychain the clean setup clears: macOS only. In a test binary it starts as
 // "test", so no test collects Keychain pairs unless it sets darwin itself (with a fake security).
 var keychainOS = runtime.GOOS
@@ -164,6 +179,7 @@ var keychainOS = runtime.GOOS
 func init() {
 	if testing.Testing() {
 		keychainOS = "test"
+		hostOS = "darwin" // the same behaviour on every test runner; a Linux test sets "linux" itself
 	}
 }
 

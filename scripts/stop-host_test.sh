@@ -25,7 +25,7 @@ host() {
   "$T/bin/pengupool" daemon --store "$@" &
   HOSTPID=$!
   echo "$HOSTPID" >>"$T/hosts"
-  for _ in $(seq 1 40); do lsof -a -p "$HOSTPID" -Fn 2>/dev/null | grep -q 'daemon.lock$' && return; sleep 0.1; done
+  for _ in $(seq 1 40); do holds_open "$HOSTPID" "$(cd "$1" 2>/dev/null && pwd -P)/daemon.lock" && return; sleep 0.1; done
   fail "the stand-in host did not take its lock"
 }
 alive() { kill -0 "$1" 2>/dev/null; }
@@ -77,5 +77,29 @@ ln -s "$T/Store C" "$T/link"
 stop_store_host "$T/link" || fail "case 6: returned 1"
 gone "$C" || fail "case 6: the host behind the symlink is still running"
 
-# 7. Reaching here under set -eu means no case tripped -e.
+# 7. A host run as `pengupool serve` is a host too.
+cat >"$T/bin/pengupool-serve" <<'HOST'
+#!/bin/sh
+mkdir -p "$2"; echo $$ >"$2/daemon.lock"; exec 3<"$2/daemon.lock"
+while :; do sleep 1; done
+HOST
+mkdir -p "$T/sv"; cp "$T/bin/pengupool-serve" "$T/sv/pengupool"; chmod +x "$T/sv/pengupool"
+"$T/sv/pengupool" serve "$T/Store D" & D=$!; echo "$D" >>"$T/hosts"
+for _ in $(seq 1 40); do [ -f "$T/Store D/daemon.lock" ] && holds_open "$D" "$T/Store D/daemon.lock" && break; sleep 0.1; done
+stop_store_host "$T/Store D" || fail "case 7: returned 1"
+gone "$D" || fail "case 7: the serve host is still running"
+
+# 8. A host whose open files can't be read (another account's /proc/<pid>/fd): unknown, never
+# "no host": returns 2, HOST_UNSURE names it, nothing is signalled.
+host "$T/Store E"; E=$HOSTPID
+(
+  # shellcheck disable=SC2329,SC2317 # called by store_host: the override is the point
+  holds_open() { return 2; }
+  rc=0; stop_store_host "$T/Store E" || rc=$?
+  [ "$rc" = 2 ] || fail "case 8: returned $rc, want 2"
+  [ "$HOST_UNSURE" = "$E" ] && [ -z "$HOST_PID" ] || fail "case 8: HOST_UNSURE '$HOST_UNSURE' HOST_PID '$HOST_PID'"
+) # a subshell: the real holds_open stays for the rest
+alive "$E" || fail "case 8: the host was signalled"
+
+# 9. Reaching here under set -eu means no case tripped -e.
 echo "stop-host_test: ok"

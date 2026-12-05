@@ -1,4 +1,4 @@
-import { ArrowUpCircle, Loader2 } from "lucide-react";
+import { ArrowUpCircle, Check, Copy, Loader2 } from "lucide-react";
 import { useState, type ReactElement } from "react";
 
 import { useApp } from "../app/ctx";
@@ -41,6 +41,7 @@ export function UpdatePill(): ReactElement | null {
 export function UpdateSheet({ u, onClose }: { u: Update; onClose: () => void }): ReactElement {
   const app = useApp();
   const [step, setStep] = useState<"" | "download" | "restart">("");
+  const [copied, setCopied] = useState<"" | "ok" | "failed">("");
   // From 0.8.3 PenguPool is built for Apple Silicon only.
   const intel = localDesktop !== undefined && localDesktop.arch !== "arm64";
   const [error, setError] = useState(intel ? "PenguPool now runs on Apple Silicon Macs only; this Mac can't install the update." : "");
@@ -82,9 +83,33 @@ export function UpdateSheet({ u, onClose }: { u: Update; onClose: () => void }):
       }
     >
       {u.notes !== undefined && u.notes !== "" ? <pre className="mb-3 whitespace-pre-wrap font-sans text-label">{u.notes}</pre> : null}
-      <p className="text-label text-muted-foreground">
-        {localDesktop !== undefined ? "Running agent sessions keep running; PenguPool restarts in a few seconds." : "Download the disk image from the release page, open it and drag PenguPool AI.app onto Applications."}
-      </p>
+      {u.install !== undefined && u.install !== "" ? (
+        <>
+          <p className="mb-2 text-label text-muted-foreground">On the server, run the install command again; it replaces the binary and restarts the host. Running agent sessions keep running.</p>
+          <div className="flex items-start gap-2">
+            <pre className="min-w-0 flex-1 whitespace-pre-wrap break-all rounded-md border border-border bg-background p-2 font-mono text-caption">{u.install}</pre>
+            <Button
+              variant="ghost"
+              size="sm"
+              onClick={() =>
+                // Through a promise: with no clipboard (not a secure context) the throw is a failure too.
+                void Promise.resolve()
+                  .then(() => navigator.clipboard.writeText(u.install ?? ""))
+                  .then(
+                  () => setCopied("ok"),
+                  () => setCopied("failed"),
+                )
+              }
+            >
+              {copied === "ok" ? <Check /> : <Copy />} {copied === "ok" ? "Copied" : copied === "failed" ? "Could not copy" : "Copy"}
+            </Button>
+          </div>
+        </>
+      ) : (
+        <p className="text-label text-muted-foreground">
+          {localDesktop !== undefined ? "Running agent sessions keep running; PenguPool restarts in a few seconds." : "Download the disk image from the release page, open it and drag PenguPool AI.app onto Applications."}
+        </p>
+      )}
     </Sheet>
   );
 }

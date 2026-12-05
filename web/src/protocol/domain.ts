@@ -280,6 +280,8 @@ export interface Update {
   /** Release notes, plain text, at most 2 KB. */
   notes?: string;
   asset?: string;
+  /** A Linux host: the command that installs the release (no self-update). */
+  install?: string;
   error?: string;
 }
 

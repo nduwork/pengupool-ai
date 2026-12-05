@@ -8,7 +8,6 @@ import (
 	"os/exec"
 	"path"
 	"path/filepath"
-	"runtime"
 	"strings"
 )
 
@@ -96,7 +95,7 @@ func renameNoReplace(root *os.Root, from, to string) error {
 // macOS asks once to let PenguPool control Finder. ponytail: macOS only; other systems refuse
 // rather than delete for good, add the freedesktop trash when a Linux host needs it.
 var trashFile = func(abs string) error {
-	if runtime.GOOS != "darwin" {
+	if hostOS != "darwin" {
 		return errors.New("moving to the Trash is supported on macOS only")
 	}
 	out, err := exec.Command("osascript", "-e", "on run argv", "-e", `tell application "Finder" to delete (POSIX file (item 1 of argv))`, "-e", "end run", abs).CombinedOutput()

@@ -2,6 +2,7 @@
 
 PenguPool is a Mac app for Apple Silicon. Each release on GitHub has one disk image,
 `PenguPool-AI-<version>-mac-arm64.dmg`. It is signed with a Developer ID and notarized by Apple.
+From 0.13.0 the host also runs on a Linux server, reached from a browser: see [Linux server](#linux-server).
 
 ## What you need
 
@@ -53,6 +54,108 @@ spctl --assess --type open --context context:primary-signature -vv PenguPool-AI-
 ```
 
 Then open the image and drag the app onto Applications, as in step 2 above.
+
+## Linux server
+
+On a Linux server (x86_64 or arm64) PenguPool is the host alone, with no desktop app: you open it in a
+browser, over an SSH tunnel. Each release has `PenguPool-AI-<version>-linux-{amd64,arm64}.tar.gz`, a
+static binary with the browser app inside, a `.sha256` for each, and `install.sh`.
+
+### Install
+
+```sh
+curl -fsSL https://github.com/nduwork/pengupool-ai/releases/latest/download/install.sh | sh
+```
+
+The installer is POSIX `sh` (dash and busybox work) and needs `curl`, `tar` and `gzip`. It runs as you,
+never with `sudo`, and writes only under your home folder:
+
+1. It downloads this machine's tarball and checks it against its `.sha256`. It refuses a tarball with a
+   member that is absolute, climbs out with `..`, or is a link. Nothing is installed on a refusal.
+2. It puts the host in `~/.local/share/pengupool-ai/<version>/pengupool-ai` and links it as
+   `~/.local/bin/pengupool-ai`. The link is swapped in one rename, so the command always resolves.
+   Earlier versions are removed.
+3. When `~/.local/bin` isn't on your `PATH`, it adds one line marked `# added by PenguPool AI` to your
+   login shell's file: `~/.zprofile` for zsh; for bash, `~/.bash_profile` if you have one, else
+   `~/.profile`. For another shell it prints the line for you to add. Open a new terminal afterwards, or
+   run `. ~/.profile`.
+
+`PENGUPOOL_VERSION=v0.13.0` before `sh` installs that release instead of the latest.
+
+### Run the host
+
+```sh
+pengupool-ai serve
+```
+
+The host listens on `127.0.0.1:7787` only. Once it's up, `serve` prints a signed-in link, plus the
+address and a token to paste on the sign-in page. They go to your terminal only: when `serve`'s output
+is a file, a pipe or a service's journal, it prints the address and says to run `pengupool-ai web`
+instead. Inside an SSH login it also prints the tunnel to run on your own machine:
+
+```sh
+ssh -N -L 7787:127.0.0.1:7787 you@server
+```
+
+Then open the link on your own machine. The token changes each time the host starts: `pengupool-ai web`
+prints the current link. `pengupool-ai server list` shows the hosts running for your account, and
+`pengupool-ai server stop 7787` (or Ctrl-C) stops one; agent sessions keep running either way. Running
+`serve` again while a host runs on the store prints that host's link instead of starting a second.
+
+To keep the host running after you log out, run it in `tmux`, or as a systemd user service in
+`~/.config/systemd/user/pengupool.service`:
+
+```ini
+[Unit]
+Description=PenguPool AI host
+
+[Service]
+ExecStart=%h/.local/bin/pengupool-ai daemon
+Restart=on-failure
+
+[Install]
+WantedBy=default.target
+```
+
+```sh
+systemctl --user daemon-reload
+systemctl --user enable --now pengupool
+pengupool-ai web   # the signed-in link, in your terminal
+```
+
+The unit runs `daemon`, which never prints the token, so none reaches the journal. Before updating a
+host the service runs, stop it, run the install line, then start it again (`systemctl --user stop
+pengupool`, the install line, `systemctl --user start pengupool`); otherwise the installer restarts the
+host outside the service.
+
+A user service stops when you log out unless lingering is on (`loginctl enable-linger $USER`). Some
+distributions let only an administrator turn that on.
+
+Your store is `~/.pengupool-ai` (or `$PENGUPOOL_HOME/v2`), as on a Mac. API keys and saved SSH passwords
+are files in the store's `secrets/` folder that only your account can read; there is no Keychain.
+
+### What works differently on Linux
+
+- **Open in Terminal, Move to Trash and Reveal in Finder** are macOS-only and hidden. For a terminal,
+  run `pengupool-ai attach <session>` in your own.
+- **GitHub sign-in** shows the code and a link to open on any device; the server opens no browser.
+  Install the [GitHub CLI](https://cli.github.com) with your package manager.
+- **Updates**: the update pill shows the install line. Run it again on the server: it replaces the
+  binary and restarts a running host on the same address, and prints the new link in your terminal (or
+  says to run `pengupool-ai web`). Agent sessions keep running. For a host run by systemd, see above.
+
+### Uninstall
+
+From a checkout of the repository, `scripts/uninstall.sh` stops the host, removes the link,
+`~/.local/share/pengupool-ai` and the marked `PATH` line, and keeps your store. `--purge` deletes the
+store too. Without a checkout, stop the host and remove the same three by hand:
+
+```sh
+pengupool-ai server stop 7787
+rm -rf ~/.local/bin/pengupool-ai ~/.local/share/pengupool-ai
+```
+
+Then delete the line marked `# added by PenguPool AI` from your shell's file.
 
 ## The command line
 

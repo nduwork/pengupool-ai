@@ -35,6 +35,14 @@ type ghLogin struct {
 
 var gh = &ghLogin{}
 
+// ghInstall is how the owner installs gh on this host's platform.
+func ghInstall() string {
+	if hostOS == "darwin" {
+		return "`brew install gh`"
+	}
+	return "your package manager (see https://cli.github.com)"
+}
+
 // ghPath finds gh on the daemon's PATH or the usual Homebrew locations.
 func (p *Pool) ghPath() string {
 	dirs := []string{"/opt/homebrew/bin", "/usr/local/bin"}
@@ -60,12 +68,12 @@ func (p *Pool) ghRun(ctx context.Context, dir string, args ...string) (string, e
 func (p *Pool) ghRunFor(ctx context.Context, limit time.Duration, dir string, args ...string) (string, error) {
 	bin := p.ghPath()
 	if bin == "" {
-		return "", protocol.Errorf(protocol.CodeUnavailable, "the GitHub CLI is not installed; install it with `brew install gh`")
+		return "", protocol.Errorf(protocol.CodeUnavailable, "the GitHub CLI is not installed; install it with %s", ghInstall())
 	}
 	ctx, cancel := context.WithTimeout(ctx, limit)
 	defer cancel()
 	cmd := exec.CommandContext(ctx, bin, args...)
-	cmd.Dir, cmd.Env = dir, append(p.childEnv(), "GH_PROMPT_DISABLED=1", "GH_NO_UPDATE_NOTIFIER=1", "NO_COLOR=1")
+	cmd.Dir, cmd.Env = dir, append(p.hostEnv(), "GH_PROMPT_DISABLED=1", "GH_NO_UPDATE_NOTIFIER=1", "NO_COLOR=1")
 	var out, errb bytes.Buffer
 	cmd.Stdout, cmd.Stderr = &out, &errb
 	if err := cmd.Run(); err != nil {
@@ -77,10 +85,41 @@ func (p *Pool) ghRunFor(ctx context.Context, limit time.Duration, dir string, ar
 
 // ghGit runs git with gh as the credential helper for github.com, for this command only.
 func (p *Pool) ghGit(ctx context.Context, dir string, args ...string) (string, error) {
-	if bin := p.ghPath(); bin != "" {
-		args = append([]string{"-c", "credential.https://github.com.helper=", "-c", "credential.https://github.com.helper=!" + bin + " auth git-credential"}, args...)
+	return p.gitIn(ctx, dir, append(p.ghCred(), args...)...)
+}
+
+// ownerCred is ghCred for the owner's own repositories (pull, push, ls-remote), only while gh holds a
+// github.com token: otherwise the owner's own helper (osxkeychain, GCM) answers, as before PenguPool.
+// Decided once per action: `gh auth token` reads gh's local state (no network; its output, the token,
+// is discarded), bounded by the request's context and ownerCredLimit. A gh that stalls or fails counts
+// as signed out.
+func (p *Pool) ownerCred(ctx context.Context) []string {
+	bin := p.ghPath()
+	if bin == "" {
+		return nil
 	}
-	return p.gitIn(ctx, dir, args...)
+	ctx, cancel := context.WithTimeout(ctx, ownerCredLimit)
+	defer cancel()
+	cmd := exec.CommandContext(ctx, bin, "auth", "token", "--hostname", "github.com")
+	cmd.Env = append(p.hostEnv(), "GH_PROMPT_DISABLED=1", "GH_NO_UPDATE_NOTIFIER=1")
+	cmd.WaitDelay = time.Second
+	if cmd.Run() != nil { // stdout and stderr go nowhere: the token is never read
+		return nil
+	}
+	return p.ghCred()
+}
+
+var ownerCredLimit = 5 * time.Second // a test shortens it
+
+// ghCred is the git options that make gh the only credential helper for github.com, for one command:
+// every helper configured before it (a repository's own among them) is cleared, so none is ever sent
+// the host's GitHub token. None when gh isn't installed.
+func (p *Pool) ghCred() []string {
+	bin := p.ghPath()
+	if bin == "" {
+		return nil
+	}
+	return []string{"-c", "credential.https://github.com.helper=", "-c", "credential.https://github.com.helper=!" + bin + " auth git-credential"}
 }
 
 type ghAccount struct {
@@ -133,7 +172,7 @@ var ghCodeRe = regexp.MustCompile(`one-time code: ([A-Z0-9]{4}-[A-Z0-9]{4})`)
 func (p *Pool) githubLogin(_ context.Context, _ struct{}) (any, error) {
 	bin := p.ghPath()
 	if bin == "" {
-		return nil, protocol.Errorf(protocol.CodeUnavailable, "the GitHub CLI is not installed; install it with `brew install gh`")
+		return nil, protocol.Errorf(protocol.CodeUnavailable, "the GitHub CLI is not installed; install it with %s", ghInstall())
 	}
 	gh.mu.Lock()
 	if gh.cmd != nil {
@@ -142,7 +181,7 @@ func (p *Pool) githubLogin(_ context.Context, _ struct{}) (any, error) {
 	}
 	cmd := exec.Command(bin, "auth", "login", "--hostname", "github.com", "--git-protocol", "https", "--web", "--skip-ssh-key")
 	// GH_BROWSER=true: gh must not open the browser itself; PenguPool does, once the code is shown.
-	cmd.Env = append(p.childEnv(), "GH_BROWSER=true", "GH_NO_UPDATE_NOTIFIER=1", "NO_COLOR=1")
+	cmd.Env = append(p.hostEnv(), "GH_BROWSER=true", "GH_NO_UPDATE_NOTIFIER=1", "NO_COLOR=1")
 	stderr, err := cmd.StderrPipe()
 	if err != nil {
 		gh.mu.Unlock()
@@ -188,7 +227,7 @@ func (p *Pool) githubLogin(_ context.Context, _ struct{}) (any, error) {
 	gh.mu.Lock()
 	uri := gh.uri
 	gh.mu.Unlock()
-	if uri != "" {
+	if uri != "" && hostOS == "darwin" { // a Linux server has no browser: the page shows the link
 		_ = exec.Command("open", uri).Start()
 	}
 	return p.githubStatus(), nil

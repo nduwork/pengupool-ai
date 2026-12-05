@@ -6,6 +6,7 @@ import { Toaster, toast } from "sonner";
 
 import { Ctx, harnessLabel, HOOKS_LONG, hooksAction, isAgent, useApp, usePersisted, type AppCtx, type EditorTab, type Nav, type SpotCheck } from "./app/ctx";
 import { desktop, onSSHHost } from "./app/desktop";
+import { useHostIsMac } from "./app/hostOS";
 import { selectionWait } from "./app/selection";
 import { AttachSession, type AttachState } from "./client/attach";
 import { Connection, type ConnectionInfo } from "./client/connection";
@@ -545,6 +546,7 @@ function SessionRole({ id, className }: { id: string; className?: string }): Rea
 
 function TerminalHeader(): ReactElement {
   const app = useApp();
+  const hostMac = useHostIsMac();
   const s = app.sessions.find((x) => x.id === app.selected);
   const [confirm, setConfirm] = useState(false);
   if (s === undefined) return <></>;
@@ -568,7 +570,7 @@ function TerminalHeader(): ReactElement {
         </span>
       ) : null}
       <span className="flex-1" />
-      {onSSHHost ? null : (
+      {onSSHHost || !hostMac ? null : (
         <Tip label="Open in your terminal app">
           <button type="button" className="flex h-6 items-center gap-1 rounded-md px-2 text-caption hover:bg-white/10" onClick={() => void app.call("session.open_terminal", { session_id: s.id })}>
             <ExternalLink className="size-3.5" /> Open in Terminal
