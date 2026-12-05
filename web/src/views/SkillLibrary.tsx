@@ -4,6 +4,7 @@ import { useEffect, useRef, useState, type ReactElement, type ReactNode } from "
 
 import { AGENTS, harnessLabel, useApp, usePersisted } from "../app/ctx";
 import { localDesktop } from "../app/desktop";
+import { macActions, useHostOS } from "../app/hostOS";
 import { Button } from "../components/ui/button";
 import { Badge, Empty, Input, Label, Select, Textarea } from "../components/ui/controls";
 import { Sheet } from "../components/ui/dialog";
@@ -359,6 +360,7 @@ function AddSkill(): ReactElement {
 
 function SkillDetail({ s }: { s: Skill }): ReactElement {
   const app = useApp();
+  const hostOS = useHostOS();
   const [tab, setTab] = useState<"overview" | "experience">("overview");
   // What keeps a helper from being deleted; the host refuses the same.
   const team = app.domain.teams.find((t) => t.state === "active" && t.members.some((m) => m.skill_id === s.id));
@@ -383,9 +385,11 @@ function SkillDetail({ s }: { s: Skill }): ReactElement {
             </p>
           ) : null}
         </div>
-        <Button size="sm" variant="ghost" onClick={() => localDesktop?.revealPath(s.path)} disabled={localDesktop === undefined}>
-          <FolderOpen /> Reveal
-        </Button>
+        {macActions(hostOS) ? (
+          <Button size="sm" variant="ghost" onClick={() => localDesktop?.revealPath(s.path)} disabled={localDesktop === undefined}>
+            <FolderOpen /> Reveal
+          </Button>
+        ) : null}
         <Button size="sm" variant="danger" disabled={blocked !== undefined} title={blocked ?? "Delete the agent for good"} onClick={() => app.showDialog(<DeleteSkillSheet s={s} />)}>
           <Trash2 /> Delete
         </Button>

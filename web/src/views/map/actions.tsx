@@ -116,9 +116,11 @@ export function SessionMenu({ s, folded, canFold, onFold }: { s: SessionView; fo
           Switch branch…
         </Item>
       ) : null}
-      <Item icon={<FolderOpen />} onSelect={() => localDesktop?.revealPath(s.cwd)} disabled={localDesktop === undefined}>
-        Reveal session folder
-      </Item>
+      {macActions(hostOS) ? (
+        <Item icon={<FolderOpen />} onSelect={() => localDesktop?.revealPath(s.cwd)} disabled={localDesktop === undefined}>
+          Reveal session folder
+        </Item>
+      ) : null}
       <Item
         icon={<Copy />}
         onSelect={() => {
@@ -138,9 +140,11 @@ export function SessionMenu({ s, folded, canFold, onFold }: { s: SessionView; fo
       >
         New terminal in this folder
       </Item>
-      <Item icon={<ExternalLink />} onSelect={() => void app.call("session.open_terminal", { session_id: s.id })} disabled={!running || onSSHHost || !macActions(hostOS)}>
+      {macActions(hostOS) ? (
+        <Item icon={<ExternalLink />} onSelect={() => void app.call("session.open_terminal", { session_id: s.id })} disabled={!running || onSSHHost}>
         Open in Terminal app
       </Item>
+      ) : null}
       <Sep />
       <Item disabled={!agent || !running} onSelect={() => void app.call("session.slash", { session_id: s.id, command: "compact" })} icon={<FoldVertical />}>
         Compact context (/compact)

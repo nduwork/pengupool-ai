@@ -54,3 +54,15 @@ func TestALinuxUpdateIsNotifyOnly(t *testing.T) {
 		t.Fatalf("mac asset %q", got)
 	}
 }
+
+// The GitHub CLI hint names only this host's way to install gh.
+func TestTheGhHintFollowsTheHost(t *testing.T) {
+	setHostOS(t, "linux")
+	if got := ghInstall(); strings.Contains(got, "brew") || !strings.Contains(got, "https://cli.github.com") {
+		t.Fatalf("linux hint %q", got)
+	}
+	setHostOS(t, "darwin")
+	if got := ghInstall(); got != "`brew install gh`" {
+		t.Fatalf("mac hint %q", got)
+	}
+}

@@ -76,6 +76,9 @@ func (p *Pool) updateCheck(ctx context.Context, in refreshIn) (any, error) {
 	case "signed_in":
 	case "no_cli":
 		u.Error = "install the GitHub CLI (brew install gh), then sign in to GitHub in Settings to check for updates"
+		if hostOS != "darwin" {
+			u.Error = "install the GitHub CLI (see https://cli.github.com), then sign in to GitHub in Settings to check for updates"
+		}
 		return u, nil
 	default:
 		u.Error = "sign in to GitHub in Settings to check for updates"

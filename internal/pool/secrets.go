@@ -139,10 +139,16 @@ func (p *Pool) secretsDelete(_ context.Context, in secretsNameIn) (any, error) {
 // ChildEnv is childEnv, for the hub's session workers and the gateway's git.
 func (p *Pool) ChildEnv() []string { return p.childEnv() }
 
-func (p *Pool) childEnv() []string {
+func (p *Pool) childEnv() []string { return p.envWithout(true) }
+
+// hostEnv is the environment of the host's own gh and remote git calls (sign-in, pull, push, the
+// marketplace): childEnv with the host's GitHub token kept, so they still authenticate with it.
+func (p *Pool) hostEnv() []string { return p.envWithout(false) }
+
+func (p *Pool) envWithout(ghToken bool) []string {
 	// GH_TOKEN and GITHUB_TOKEN are the host's own GitHub sign-in (an installer's, say): the host's gh
 	// calls use them, sessions don't inherit them.
-	drop := map[string]bool{"GH_TOKEN": true, "GITHUB_TOKEN": true}
+	drop := map[string]bool{"GH_TOKEN": ghToken, "GITHUB_TOKEN": ghToken}
 	for _, n := range decision.EnvKeyNames(p.st.Config().Decision.Providers) {
 		drop[n] = true
 	}

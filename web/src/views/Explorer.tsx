@@ -400,9 +400,11 @@ export function Explorer({ session }: { session: SessionView | undefined }): Rea
             </Item>
           ) : null}
           <Sep />
-          <Item icon={<FolderOpen />} disabled={localDesktop === undefined} onSelect={() => localDesktop?.revealPath(absPath(cwd, target.path))}>
-            Reveal in Finder
-          </Item>
+          {macActions(hostOS) ? (
+            <Item icon={<FolderOpen />} disabled={localDesktop === undefined} onSelect={() => localDesktop?.revealPath(absPath(cwd, target.path))}>
+              Reveal in Finder
+            </Item>
+          ) : null}
           <Item icon={<SquareTerminal />} onSelect={() => void openTerminal()}>
             Open in terminal
           </Item>

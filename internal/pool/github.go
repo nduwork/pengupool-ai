@@ -35,6 +35,14 @@ type ghLogin struct {
 
 var gh = &ghLogin{}
 
+// ghInstall is how the owner installs gh on this host's platform.
+func ghInstall() string {
+	if hostOS == "darwin" {
+		return "`brew install gh`"
+	}
+	return "your package manager (see https://cli.github.com)"
+}
+
 // ghPath finds gh on the daemon's PATH or the usual Homebrew locations.
 func (p *Pool) ghPath() string {
 	dirs := []string{"/opt/homebrew/bin", "/usr/local/bin"}
@@ -60,12 +68,12 @@ func (p *Pool) ghRun(ctx context.Context, dir string, args ...string) (string, e
 func (p *Pool) ghRunFor(ctx context.Context, limit time.Duration, dir string, args ...string) (string, error) {
 	bin := p.ghPath()
 	if bin == "" {
-		return "", protocol.Errorf(protocol.CodeUnavailable, "the GitHub CLI is not installed; install it with `brew install gh`")
+		return "", protocol.Errorf(protocol.CodeUnavailable, "the GitHub CLI is not installed; install it with %s", ghInstall())
 	}
 	ctx, cancel := context.WithTimeout(ctx, limit)
 	defer cancel()
 	cmd := exec.CommandContext(ctx, bin, args...)
-	cmd.Dir, cmd.Env = dir, append(p.childEnv(), "GH_PROMPT_DISABLED=1", "GH_NO_UPDATE_NOTIFIER=1", "NO_COLOR=1")
+	cmd.Dir, cmd.Env = dir, append(p.hostEnv(), "GH_PROMPT_DISABLED=1", "GH_NO_UPDATE_NOTIFIER=1", "NO_COLOR=1")
 	var out, errb bytes.Buffer
 	cmd.Stdout, cmd.Stderr = &out, &errb
 	if err := cmd.Run(); err != nil {
@@ -133,7 +141,7 @@ var ghCodeRe = regexp.MustCompile(`one-time code: ([A-Z0-9]{4}-[A-Z0-9]{4})`)
 func (p *Pool) githubLogin(_ context.Context, _ struct{}) (any, error) {
 	bin := p.ghPath()
 	if bin == "" {
-		return nil, protocol.Errorf(protocol.CodeUnavailable, "the GitHub CLI is not installed; install it with `brew install gh`")
+		return nil, protocol.Errorf(protocol.CodeUnavailable, "the GitHub CLI is not installed; install it with %s", ghInstall())
 	}
 	gh.mu.Lock()
 	if gh.cmd != nil {
@@ -142,7 +150,7 @@ func (p *Pool) githubLogin(_ context.Context, _ struct{}) (any, error) {
 	}
 	cmd := exec.Command(bin, "auth", "login", "--hostname", "github.com", "--git-protocol", "https", "--web", "--skip-ssh-key")
 	// GH_BROWSER=true: gh must not open the browser itself; PenguPool does, once the code is shown.
-	cmd.Env = append(p.childEnv(), "GH_BROWSER=true", "GH_NO_UPDATE_NOTIFIER=1", "NO_COLOR=1")
+	cmd.Env = append(p.hostEnv(), "GH_BROWSER=true", "GH_NO_UPDATE_NOTIFIER=1", "NO_COLOR=1")
 	stderr, err := cmd.StderrPipe()
 	if err != nil {
 		gh.mu.Unlock()

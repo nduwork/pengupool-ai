@@ -647,3 +647,28 @@ func TestTheHostHoldsEnvKeysOutOfItsEnvironment(t *testing.T) {
 		t.Fatalf("the held key: %q", v)
 	}
 }
+
+// The host's own gh calls keep its GitHub token though sessions don't inherit it: gh run by the host
+// sees GH_TOKEN, while still never a decision key.
+func TestTheHostsGhKeepsItsToken(t *testing.T) {
+	p := testPool(t)
+	dir := t.TempDir()
+	gh := filepath.Join(dir, "gh")
+	if err := os.WriteFile(gh, []byte("#!/bin/sh\nenv\n"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	p.env = agentEnv([]string{"PATH=" + dir + ":/usr/bin:/bin", "GH_TOKEN=gho_host", "GITHUB_TOKEN=ghp_host", "JEV_TEST_KEY=sk-in-host-env"})
+	cfg := p.st.Config()
+	cfg.Decision.Providers = map[string]store.ProviderConfig{"jev": {Type: "jev", Format: "systemone", Address: "https://jev.example/v1", KeyRef: "env:JEV_TEST_KEY"}}
+	_ = p.st.SaveConfig(cfg)
+	out, err := p.ghRun(context.Background(), dir, "env")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(out, "GH_TOKEN=gho_host") || !strings.Contains(out, "GITHUB_TOKEN=ghp_host") || strings.Contains(out, "JEV_TEST_KEY") {
+		t.Fatalf("gh's environment:\n%s", out)
+	}
+	if env := strings.Join(p.childEnv(), "\n"); strings.Contains(env, "GH_TOKEN") {
+		t.Fatalf("sessions inherit the token:\n%s", env)
+	}
+}
