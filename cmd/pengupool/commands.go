@@ -336,10 +336,22 @@ func runningHostAddr(dir string, wait time.Duration) (string, bool) {
 }
 
 // serveBanner is what pengupool serve prints once it listens: to stdout, never the log.
+// The token only goes to a terminal: serve's stdout in a file, a pipe or systemd's journal gets the
+// address and the pointer to pengupool web instead.
 func serveBanner(headline, dir, addr string) string {
-	tok, _ := os.ReadFile(tokenPath(dir))
+	tok := ""
+	if isTerminal(os.Stdout) {
+		b, _ := os.ReadFile(tokenPath(dir))
+		tok = string(trimSpace(b))
+	}
 	host, _ := os.Hostname()
-	return bannerText(headline, addr, string(trimSpace(tok)), os.Getenv("SSH_CONNECTION") != "", os.Getenv("USER"), host)
+	return bannerText(headline, addr, tok, os.Getenv("SSH_CONNECTION") != "", os.Getenv("USER"), host)
+}
+
+// isTerminal reports whether f is a terminal (a character device), not a file, pipe or socket.
+func isTerminal(f *os.File) bool {
+	fi, err := f.Stat()
+	return err == nil && fi.Mode()&os.ModeCharDevice != 0
 }
 
 // bannerText is the banner itself: the signed-in link, the bare address and the token for the
@@ -350,6 +362,7 @@ func bannerText(headline, addr, token string, overSSH bool, user, host string) s
 	fmt.Fprintf(&b, "\n%s.\n\n", headline)
 	if token == "" {
 		fmt.Fprintf(&b, "    http://%s/\n\nRun %s web in your own terminal for a signed-in link.\n\n", addr, cli)
+		// Nothing more: without a terminal this text may be a log, and the forward line is no use there.
 		return b.String()
 	}
 	fmt.Fprintf(&b, "Open this link in a browser:\n\n    http://%s/#token=%s\n\n", addr, token)

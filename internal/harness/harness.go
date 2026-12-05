@@ -656,13 +656,20 @@ func Subagents(name string) (kinds, models, efforts []string) {
 	return nil, nil, nil
 }
 
+var getentLimit = 5 * time.Second // a test shortens it
+
 // LoginShell is the owner's login shell: shell ($SHELL) when set, else the account's own from the
 // user database (getent passwd, Linux), else the system's default (/bin/zsh on macOS, /bin/sh).
 func LoginShell(shell string) string {
 	if shell != "" {
 		return shell
 	}
-	if out, err := exec.Command("getent", "passwd", strconv.Itoa(os.Getuid())).Output(); err == nil {
+	// getent may ask a directory service (LDAP, sssd) that hangs: give it getentLimit, then fall back.
+	ctx, cancel := context.WithTimeout(context.Background(), getentLimit)
+	defer cancel()
+	cmd := exec.CommandContext(ctx, "getent", "passwd", strconv.Itoa(os.Getuid()))
+	cmd.WaitDelay = time.Second
+	if out, err := cmd.Output(); err == nil {
 		if f := strings.Split(strings.TrimSpace(string(out)), ":"); len(f) >= 7 && strings.HasPrefix(f[6], "/") {
 			return f[6]
 		}

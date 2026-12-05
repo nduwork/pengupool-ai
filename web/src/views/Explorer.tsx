@@ -19,7 +19,7 @@ import { useEffect, useRef, useState, type ReactElement } from "react";
 import { toast } from "sonner";
 
 import { getJSON, launchAgent, useApp } from "../app/ctx";
-import { macActions, useHostOS } from "../app/hostOS";
+import { useHostIsMac } from "../app/hostOS";
 import { localDesktop } from "../app/desktop";
 import { cn, fullTime, shortTime } from "../lib/utils";
 import type { SessionView } from "../protocol/control";
@@ -109,7 +109,7 @@ function statusLetter(s: string): string {
 
 export function Explorer({ session }: { session: SessionView | undefined }): ReactElement {
   const app = useApp();
-  const hostOS = useHostOS();
+  const hostMac = useHostIsMac();
   const id = session?.id ?? "";
   const [state, setState] = useState<PerSession>(() => memory.get(id) ?? { mode: "files", open: {}, scroll: 0 });
   const [dirs, setDirs] = useState<Record<string, Entry[] | string>>({});
@@ -394,13 +394,13 @@ export function Explorer({ session }: { session: SessionView | undefined }): Rea
           <Item icon={<Pencil />} disabled={target.path === ""} onSelect={() => setEdit({ mode: "rename", at: target.path })}>
             Rename…
           </Item>
-          {macActions(hostOS) ? (
+          {hostMac ? (
             <Item icon={<Trash2 />} danger disabled={target.path === ""} onSelect={() => void trash()}>
               Delete (move to Trash)
             </Item>
           ) : null}
           <Sep />
-          {macActions(hostOS) ? (
+          {hostMac ? (
             <Item icon={<FolderOpen />} disabled={localDesktop === undefined} onSelect={() => localDesktop?.revealPath(absPath(cwd, target.path))}>
               Reveal in Finder
             </Item>

@@ -23,6 +23,7 @@ import (
 	"os"
 	"path"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"sync"
 	"syscall"
@@ -577,7 +578,7 @@ func (c *conn) checkHello(f protocol.Frame) bool {
 		V:            protocol.Version,
 		NodeID:       c.srv.nodeID,
 		ConnectionID: c.id,
-		Capabilities: protocol.Capabilities,
+		Capabilities: protocol.HostCapabilities(runtime.GOOS),
 	}
 	return c.writeControl(ok) == nil
 }

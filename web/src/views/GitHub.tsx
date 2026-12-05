@@ -4,7 +4,7 @@ import { toast } from "sonner";
 
 import { useApp } from "../app/ctx";
 import { desktop } from "../app/desktop";
-import { macActions, useHostOS } from "../app/hostOS";
+import { useHostIsMac } from "../app/hostOS";
 import { Button } from "../components/ui/button";
 import { Badge, Card, Input, Label, Textarea } from "../components/ui/controls";
 import { Sheet } from "../components/ui/dialog";
@@ -70,7 +70,7 @@ export function GitHubAccount(): ReactElement {
   const app = useApp();
   const [s, set, reload] = useGitHub();
   const [copied, setCopied] = useState(false);
-  const hostOS = useHostOS();
+  const hostMac = useHostIsMac();
   const [confirm, setConfirm] = useState("");
   if (s === null) return <p className="text-label text-faint">Loading…</p>;
   const signIn = async (): Promise<void> => set(await app.call<GitHubStatus>("github.login"));
@@ -89,12 +89,18 @@ export function GitHubAccount(): ReactElement {
         <Card className="grid grid-cols-1 gap-2 p-4 text-label">
           <p className="font-medium">The GitHub CLI isn't installed</p>
           <p className="text-muted-foreground">
-            {macActions(hostOS) ? (
+            {hostMac ? (
               <>
                 Install it, then check again: <code className="rounded bg-muted px-1.5 py-0.5 font-mono">brew install gh</code>
               </>
             ) : (
-              <>Install it with your package manager (see https://cli.github.com), then check again.</>
+              <>
+                Install it on the host with your distribution's package (see{" "}
+                <a className="underline" href="https://cli.github.com" target="_blank" rel="noreferrer">
+                  cli.github.com
+                </a>
+                ), then check again.
+              </>
             )}
           </p>
           <div>

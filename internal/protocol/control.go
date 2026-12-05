@@ -48,6 +48,18 @@ var Capabilities = []string{
 	"session.lease",
 }
 
+// CapHostMacOS is advertised in hello.ok by a host on macOS, beside Capabilities: Open in Terminal,
+// Move to Trash and Reveal work only there, so the page shows them only then.
+const CapHostMacOS = "host.macos"
+
+// HostCapabilities is what hello.ok advertises on this host: Capabilities, plus CapHostMacOS on macOS.
+func HostCapabilities(goos string) []string {
+	if goos == "darwin" {
+		return append(append([]string(nil), Capabilities...), CapHostMacOS)
+	}
+	return Capabilities
+}
+
 // ClientKind identifies the connecting client for logging and capability checks.
 type ClientKind string
 

@@ -89,8 +89,9 @@ pengupool-ai serve
 ```
 
 The host listens on `127.0.0.1:7787` only. Once it's up, `serve` prints a signed-in link, plus the
-address and a token to paste on the sign-in page. They go to your terminal, never to the log. Inside an
-SSH login it also prints the tunnel to run on your own machine:
+address and a token to paste on the sign-in page. They go to your terminal only: when `serve`'s output
+is a file, a pipe or a service's journal, it prints the address and says to run `pengupool-ai web`
+instead. Inside an SSH login it also prints the tunnel to run on your own machine:
 
 ```sh
 ssh -N -L 7787:127.0.0.1:7787 you@server
@@ -109,7 +110,7 @@ To keep the host running after you log out, run it in `tmux`, or as a systemd us
 Description=PenguPool AI host
 
 [Service]
-ExecStart=%h/.local/bin/pengupool-ai serve
+ExecStart=%h/.local/bin/pengupool-ai daemon
 Restart=on-failure
 
 [Install]
@@ -119,8 +120,13 @@ WantedBy=default.target
 ```sh
 systemctl --user daemon-reload
 systemctl --user enable --now pengupool
-journalctl --user -u pengupool   # the link it printed
+pengupool-ai web   # the signed-in link, in your terminal
 ```
+
+The unit runs `daemon`, which never prints the token, so none reaches the journal. Before updating a
+host the service runs, stop it, run the install line, then start it again (`systemctl --user stop
+pengupool`, the install line, `systemctl --user start pengupool`); otherwise the installer restarts the
+host outside the service.
 
 A user service stops when you log out unless lingering is on (`loginctl enable-linger $USER`). Some
 distributions let only an administrator turn that on.
@@ -135,8 +141,8 @@ are files in the store's `secrets/` folder that only your account can read; ther
 - **GitHub sign-in** shows the code and a link to open on any device; the server opens no browser.
   Install the [GitHub CLI](https://cli.github.com) with your package manager.
 - **Updates**: the update pill shows the install line. Run it again on the server: it replaces the
-  binary and restarts a running host on the same address, and prints the new link. Agent sessions keep
-  running.
+  binary and restarts a running host on the same address, and prints the new link in your terminal (or
+  says to run `pengupool-ai web`). Agent sessions keep running. For a host run by systemd, see above.
 
 ### Uninstall
 

@@ -57,6 +57,12 @@ run /bin/bash || { cat "$T/out"; fail "case 2: update failed"; }
 [ ! -e "$T/home/.local/share/pengupool-ai/0.13.0" ] || fail "case 2: the earlier version was kept"
 "$T/home/.local/bin/pengupool-ai" version | grep -q "pengupool 0.13.1" || fail "case 2: link not swapped"
 
+# 2b. A link to a folder in its place is replaced, not filled.
+rm -f "$T/home/.local/bin/pengupool-ai" && mkdir -p "$T/elsewhere" && ln -s "$T/elsewhere" "$T/home/.local/bin/pengupool-ai"
+run /bin/bash || { cat "$T/out"; fail "case 2b: install failed"; }
+[ "$(readlink "$T/home/.local/bin/pengupool-ai")" = "$T/home/.local/share/pengupool-ai/0.13.1/pengupool-ai" ] || fail "case 2b: link $(readlink "$T/home/.local/bin/pengupool-ai")"
+[ -z "$(ls -A "$T/elsewhere")" ] || fail "case 2b: the new link went inside the folder"
+
 # 3. zsh writes ~/.zprofile; another shell gets the line printed, no file written.
 run /usr/bin/zsh || fail "case 3: zsh install failed"
 grep -q '# added by PenguPool AI' "$T/home/.zprofile" || fail "case 3: no ~/.zprofile line"
@@ -79,13 +85,17 @@ pkg 0.14.0 hard && refused hard "not a file or folder"
 
 # 5. uninstall.sh takes back what the install put there and keeps the store; --purge removes the store.
 mkdir -p "$T/home/.pengupool-ai" && touch "$T/home/.pengupool-ai/state.json"
+blank_before=$(($(grep -c '^$' "$T/home/.profile") - 1)) # install.sh put one blank line before its PATH line
 echo 'export KEEP=1' >>"$T/home/.profile"
 env -i PATH=/usr/bin:/bin HOME="$T/home" sh ./uninstall.sh >"$T/out" 2>&1 || { cat "$T/out"; fail "case 5: uninstall failed"; }
 [ ! -e "$T/home/.local/bin/pengupool-ai" ] && [ ! -L "$T/home/.local/bin/pengupool-ai" ] || fail "case 5: link kept"
 [ ! -e "$T/home/.local/share/pengupool-ai" ] || fail "case 5: the host's folder kept"
 if grep -qF '# added by PenguPool AI' "$T/home/.profile"; then fail "case 5: PATH line kept"; fi
 grep -qx 'export KEEP=1' "$T/home/.profile" || fail "case 5: another line of ~/.profile went"
+if [ "$(grep -c '^$' "$T/home/.profile")" != "$blank_before" ]; then fail "case 5: the blank line before the PATH line was kept (or another removed)"; fi
 [ -f "$T/home/.pengupool-ai/state.json" ] || fail "case 5: the store was removed without --purge"
+if env -i PATH=/usr/bin:/bin HOME="$T/home" PENGUPOOL_HOME=rel sh ./uninstall.sh --purge >"$T/out" 2>&1; then fail "case 5: --purge took a relative PENGUPOOL_HOME"; fi
+[ -f "$T/home/.pengupool-ai/state.json" ] || fail "case 5: a refused --purge removed the store"
 env -i PATH=/usr/bin:/bin HOME="$T/home" sh ./uninstall.sh --purge >"$T/out" 2>&1 || fail "case 5: --purge failed"
 [ ! -e "$T/home/.pengupool-ai" ] || fail "case 5: --purge kept the store"
 

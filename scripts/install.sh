@@ -31,10 +31,14 @@ die() {
   exit 1
 }
 sha256() { if command -v sha256sum >/dev/null 2>&1; then sha256sum "$1"; else shasum -a 256 "$1"; fi | awk '{print $1}'; }
-# The login shell: $SHELL, else the account's (getent), else sh.
+# The login shell: $SHELL, else the account's (getent, 5 s at most), else sh.
 login_shell() {
   _s=${SHELL:-}
-  [ -n "$_s" ] || _s=$(getent passwd "$(id -un)" 2>/dev/null | cut -d: -f7) || true
+  # getent may ask a directory service that hangs: 5 s at most where timeout(1) exists (coreutils, busybox).
+  _to=
+  command -v timeout >/dev/null 2>&1 && _to="timeout 5"
+  # shellcheck disable=SC2086 # _to is a command and its argument, or nothing
+  [ -n "$_s" ] || _s=$($_to getent passwd "$(id -un)" 2>/dev/null | cut -d: -f7) || true
   printf '%s\n' "${_s:-/bin/sh}"
 }
 # The store, decided as store.DefaultDir does (scripts/lib/store-dir.sh, verbatim).
@@ -95,7 +99,8 @@ stop_host() {
 }
 
 # Bring back the host that was running: as `pengupool-ai daemon` (serve would print its token into
-# the log), same store and address. A new host means a new token: the fresh link goes to this terminal.
+# the log), same store and address. A new host means a new token: the fresh link goes to this terminal,
+# and only to a terminal (an installer run by a script or a service gets the pointer to web).
 restore() {
   [ -n "$HOST" ] && [ -x "$BIN" ] || return 0
   mkdir -p "$STORE/logs"
@@ -105,6 +110,10 @@ restore() {
     nohup "$BIN" daemon --store "$STORE" >>"$STORE/logs/daemon.log" 2>&1 </dev/null &
   fi
   step "started the host again (log: $STORE/logs/daemon.log)"
+  if [ ! -t 1 ]; then
+    step "run 'pengupool-ai web' in your terminal for a fresh browser link"
+    return 0
+  fi
   _i=0
   while [ "$_i" -lt 40 ]; do
     _now=$(head -n 1 "$STORE/daemon.lock" 2>/dev/null | tr -cd '0-9') || true
@@ -179,9 +188,9 @@ main() {
   # Only files and folders: a link (l; h, a hard link) or a device could point a later member outside.
   # The first column of tar -tv is the type, in GNU tar, bsdtar and busybox alike.
   tar -tvzf "$pkg" >"$TMP/types" || die "the tarball can't be read (nothing was installed)"
-  # bsdtar lists a hard link as a plain file followed by "link to".
-  if grep -qv '^[-d]' "$TMP/types" || grep -q ' link to ' "$TMP/types"; then
-    die "the tarball has a member that is not a file or folder ($(grep -v '^[-d]' "$TMP/types" | head -n 1)$(grep ' link to ' "$TMP/types" | head -n 1)); nothing was installed"
+  # bsdtar lists a hard link as "link to", busybox as "->", whatever the first column says.
+  if grep -qv '^[-d]' "$TMP/types" || grep -qE ' link to | -> ' "$TMP/types"; then
+    die "the tarball has a member that is not a file or folder ($(grep -vE '^[-d]' "$TMP/types" | head -n 1)$(grep -E ' link to | -> ' "$TMP/types" | head -n 1)); nothing was installed"
   fi
   mkdir "$TMP/x"
   tar -xzf "$pkg" -C "$TMP/x"
@@ -211,6 +220,8 @@ main() {
   stop_host
   mv -f "$dest/.$NAME.new" "$BIN" # a rename: a running copy keeps its file
   step "installed $BIN ($got)"
+  # A link to a folder would take the new link inside it (mv has no -T everywhere): it goes first.
+  if [ -L "$link" ] && [ -d "$link" ]; then rm -f "$link"; fi
   # A temporary link in the same folder moved over the old one: pengupool-ai always resolves.
   ln -s "$BIN" "$HOME/.local/bin/.$NAME.$$"
   mv -f "$HOME/.local/bin/.$NAME.$$" "$link"

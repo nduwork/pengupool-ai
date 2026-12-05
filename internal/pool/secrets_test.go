@@ -673,8 +673,9 @@ func TestTheHostsGhKeepsItsToken(t *testing.T) {
 	}
 }
 
-// The host's own remote git calls make gh the only credential helper for github.com: a helper a
-// repository plants in its config is never run, so it's never sent the host's token.
+// The host's own remote git calls make gh the only credential helper for github.com while gh is signed
+// in there: a helper a repository plants in its config is never run, so it's never sent the host's token.
+// Signed out, the owner's own helpers answer as before (here the repository's stands in for them).
 func TestARepositorysCredentialHelperNeverRunsForTheHost(t *testing.T) {
 	p := testPool(t)
 	dir := t.TempDir()
@@ -684,34 +685,51 @@ func TestARepositorysCredentialHelperNeverRunsForTheHost(t *testing.T) {
 		}
 	}
 	marker := filepath.Join(dir, "marker")
-	write("gh", "#!/bin/sh\n[ \"$1 $2\" = \"auth git-credential\" ] && echo username=x && echo password=fromgh\n")
+	signedIn := filepath.Join(dir, "signed-in")
+	write("gh", `#!/bin/sh
+case "$1 $2" in
+"auth git-credential") echo username=x; echo password=fromgh ;;
+"auth status") if [ -f `+signedIn+` ]; then echo '{"hosts":{"github.com":[{"login":"o","active":true,"state":"success"}]}}'; else echo '{"hosts":{}}'; fi ;;
+esac
+`)
 	write("planted", "#!/bin/sh\necho planted >>"+marker+"\n")
 	p.env = agentEnv([]string{"PATH=" + dir + ":/usr/bin:/bin", "GH_TOKEN=gho_host"})
 	repo := t.TempDir()
+	// No system or global git config anywhere here: only the repository's helper and the options given,
+	// so no helper of this machine's (osxkeychain) is ever asked.
+	noConfig := []string{"GIT_CONFIG_NOSYSTEM=1", "GIT_CONFIG_GLOBAL=/dev/null"}
 	for _, args := range [][]string{{"init", "-q"}, {"config", "credential.helper", "!" + filepath.Join(dir, "planted")}} {
 		c := exec.Command("git", append([]string{"-C", repo}, args...)...)
-		c.Env = append(os.Environ(), "GIT_CONFIG_NOSYSTEM=1", "GIT_CONFIG_GLOBAL=/dev/null")
+		c.Env = append(os.Environ(), noConfig...)
 		if out, err := c.CombinedOutput(); err != nil {
 			t.Fatalf("git %v: %s", args, out)
 		}
 	}
 	fill := func(pre []string) string {
 		cmd := exec.Command("git", append(append([]string{"-C", repo}, pre...), "credential", "fill")...)
-		// No system or global git config: only the repository's helper and the options here, so no
-		// helper of this machine's (osxkeychain) is ever asked.
-		cmd.Env = append(p.hostEnv(), "GIT_TERMINAL_PROMPT=0", "GIT_CONFIG_NOSYSTEM=1", "GIT_CONFIG_GLOBAL=/dev/null")
+		cmd.Env = append(append(p.hostEnv(), "GIT_TERMINAL_PROMPT=0"), noConfig...)
 		cmd.Stdin = strings.NewReader("protocol=https\nhost=github.com\npath=o/r.git\n\n")
 		out, _ := cmd.CombinedOutput()
 		return string(out)
 	}
-	if out := fill(p.ghCred()); !strings.Contains(out, "password=fromgh") {
-		t.Fatalf("gh was not asked: %s", out)
+	planted := func() bool { _, err := os.Stat(marker); os.Remove(marker); return err == nil }
+
+	write("signed-in", "")
+	if out := fill(p.ownerCred()); !strings.Contains(out, "password=fromgh") {
+		t.Fatalf("signed in: gh was not asked: %s", out)
 	}
-	if _, err := os.Stat(marker); err == nil {
-		t.Fatal("the repository's own credential helper ran")
+	if planted() {
+		t.Fatal("signed in: the repository's own credential helper ran")
 	}
-	fill(nil) // without the options the planted helper runs: the check above can fail
-	if _, err := os.Stat(marker); err != nil {
-		t.Fatal("control: the planted helper never runs, so the test proves nothing")
+	os.Remove(signedIn)
+	if cred := p.ownerCred(); cred != nil {
+		t.Fatalf("signed out: gh still replaces the owner's helpers: %v", cred)
+	}
+	fill(p.ownerCred())
+	if !planted() {
+		t.Fatal("signed out: the owner's own helper was not asked")
+	}
+	if cred := p.ghCred(); cred == nil { // PenguPool's own GitHub calls (ghGit) keep gh either way
+		t.Fatal("ghCred is empty with gh installed")
 	}
 }

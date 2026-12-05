@@ -320,3 +320,23 @@ func TestLoginShell(t *testing.T) {
 		t.Fatalf("without getent: %q, want %q", got, want)
 	}
 }
+
+// A getent that hangs (a directory service that doesn't answer) costs the deadline, then the default.
+func TestLoginShellGivesUpOnAHungGetent(t *testing.T) {
+	dir := t.TempDir()
+	if err := os.WriteFile(filepath.Join(dir, "getent"), []byte("#!/bin/sh\nexec sleep 30\n"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("PATH", dir+string(os.PathListSeparator)+os.Getenv("PATH"))
+	old := getentLimit
+	getentLimit = 200 * time.Millisecond
+	t.Cleanup(func() { getentLimit = old })
+	began := time.Now()
+	got := LoginShell("")
+	if took := time.Since(began); took > 3*time.Second {
+		t.Fatalf("LoginShell took %v with a hung getent", took)
+	}
+	if want := map[bool]string{true: "/bin/zsh", false: "/bin/sh"}[runtime.GOOS == "darwin"]; got != want {
+		t.Fatalf("got %q, want the default %q", got, want)
+	}
+}

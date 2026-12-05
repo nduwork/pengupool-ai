@@ -89,5 +89,17 @@ for _ in $(seq 1 40); do [ -f "$T/Store D/daemon.lock" ] && holds_open "$D" "$T/
 stop_store_host "$T/Store D" || fail "case 7: returned 1"
 gone "$D" || fail "case 7: the serve host is still running"
 
-# 8. Reaching here under set -eu means no case tripped -e.
+# 8. A host whose open files can't be read (another account's /proc/<pid>/fd): unknown, never
+# "no host": returns 2, HOST_UNSURE names it, nothing is signalled.
+host "$T/Store E"; E=$HOSTPID
+(
+  # shellcheck disable=SC2329,SC2317 # called by store_host: the override is the point
+  holds_open() { return 2; }
+  rc=0; stop_store_host "$T/Store E" || rc=$?
+  [ "$rc" = 2 ] || fail "case 8: returned $rc, want 2"
+  [ "$HOST_UNSURE" = "$E" ] && [ -z "$HOST_PID" ] || fail "case 8: HOST_UNSURE '$HOST_UNSURE' HOST_PID '$HOST_PID'"
+) # a subshell: the real holds_open stays for the rest
+alive "$E" || fail "case 8: the host was signalled"
+
+# 9. Reaching here under set -eu means no case tripped -e.
 echo "stop-host_test: ok"

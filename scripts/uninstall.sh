@@ -27,6 +27,13 @@ if [ -n "${PENGUPOOL_APP_DIR:-}" ]; then
   fi
   OTHER=""
 fi
+# A relative PENGUPOOL_HOME would resolve against wherever this runs: --purge must never guess.
+if [ "${1:-}" = "--purge" ] && [ -n "${PENGUPOOL_HOME:-}" ]; then
+  case "$PENGUPOOL_HOME" in
+  /*) ;;
+  *) echo "PENGUPOOL_HOME must be an absolute path for --purge, not $PENGUPOOL_HOME; nothing was removed" >&2; exit 1 ;;
+  esac
+fi
 LINK="$HOME/.local/bin/pengupool-ai"
 PENGU_LINK="$HOME/.local/bin/pengu" # left by v0.2–v0.3, which shipped the pengu CLI
 . "$(dirname "$0")/lib/store-dir.sh"
@@ -83,7 +90,14 @@ if [ -z "$LINUX" ] && pgrep -f "$app_re" >/dev/null 2>&1; then
 fi
 # Only this store's host; another store's keeps running.
 . "$(dirname "$0")/lib/stop-host.sh"
-stop_store_host "$DATA" || kill -KILL "$HOST_PID" 2>/dev/null || true
+rc=0
+stop_store_host "$DATA" || rc=$?
+if [ "$rc" = 2 ]; then
+  echo "A PenguPool host (pid $HOST_UNSURE) may own $DATA, but its open files can't be read." >&2
+  echo "Stop it, then run this again; nothing was removed." >&2
+  exit 1
+fi
+[ "$rc" = 0 ] || kill -KILL "$HOST_PID" 2>/dev/null || true
 
 # A link names the app by its real path. Only the folder is resolved: an app that is itself a symbolic link loses
 # just that link (rm -rf), so a link into the real app it points at stays.
@@ -108,8 +122,15 @@ fi
 # The PATH line install.sh or make install added, by its mark.
 for f in "$HOME/.zprofile" "$HOME/.bash_profile" "$HOME/.profile"; do
   if [ ! -f "$f" ] || ! grep -qF '# added by PenguPool AI' "$f"; then continue; fi
-  # Written back over the same file, so its owner, mode and any link to it stay.
-  grep -vF '# added by PenguPool AI' "$f" >"$f.pengupool-tmp" || true
+  # The marked line and the blank line install.sh put before it go. Written back over the same file,
+  # so its owner, mode and any link to it stay.
+  awk '
+    index($0, "# added by PenguPool AI") { blank = 0; next }
+    blank { print ""; blank = 0 }
+    $0 == "" { blank = 1; next }
+    { print }
+    END { if (blank) print "" }
+  ' "$f" >"$f.pengupool-tmp" || { rm -f "$f.pengupool-tmp"; continue; }
   cat "$f.pengupool-tmp" >"$f" && rm -f "$f.pengupool-tmp" && echo "removed the PATH line from $f"
 done
 # Only our own: a pengu link into a PenguPool app, never someone else's pengu.

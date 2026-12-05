@@ -4,7 +4,7 @@ import { toast } from "sonner";
 
 import { AGENTS, harnessLabel, isAgent, useApp, usePersisted, type Found } from "../app/ctx";
 import { desktop, localDesktop } from "../app/desktop";
-import { macActions, useHostOS } from "../app/hostOS";
+import { useHostIsMac } from "../app/hostOS";
 import { Button } from "../components/ui/button";
 import { SCROLLBACK_DEFAULT, clampScrollback } from "../components/termCache";
 import { Badge, Card, Input, Label, Select, Switch } from "../components/ui/controls";
@@ -964,14 +964,14 @@ const GROK_INSTALL = "curl -fsSL https://x.ai/cli/install.sh | bash";
 /** The host: its data, its command-line tool, a restart, updates; how far terminals scroll back; the daily backup. */
 function General(): ReactElement {
   const s = useSettings(0);
-  const hostOS = useHostOS();
+  const hostMac = useHostIsMac();
   return (
     <div>
       <H title="General" />
       {s !== null ? (
         <Card className="mb-4 px-4">
           <Row title="Data folder" hint={s.store}>
-            {macActions(hostOS) ? (
+            {hostMac ? (
               <Button size="sm" disabled={localDesktop === undefined} onClick={() => localDesktop?.revealPath(s.store)}>
                 Reveal
               </Button>
