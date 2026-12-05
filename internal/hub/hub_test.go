@@ -97,6 +97,7 @@ func workerMain() int {
 	if err != nil {
 		return 2
 	}
+	_ = os.WriteFile(spec.SocketPath+".env", []byte(strings.Join(os.Environ(), "\n")), 0o600)
 	if err := os.WriteFile(argvPath(spec.SocketPath), argv, 0o600); err != nil {
 		fmt.Fprintf(os.Stderr, "worker: record argv: %v\n", err)
 		return 2
@@ -559,6 +560,23 @@ func TestSpawnNeverPutsTheSpecOnTheCommandLine(t *testing.T) {
 		t.Fatalf("worker %d command line = %q, want the worker invocation", rec.Pid, line)
 	}
 	assertNoSpec(t, line, spec)
+}
+
+// A worker starts with SetWorkerEnv's environment, never the daemon's: it outlives the daemon, so a
+// decision key in the daemon's environment must not sit in it.
+func TestAWorkerStartsWithTheSetEnvironment(t *testing.T) {
+	t.Setenv("PGP_TEST_DECISION_KEY", "sk-worker-canary")
+	h, st := newHub(t)
+	keep := []string{"PATH=" + os.Getenv("PATH"), "HOME=" + os.Getenv("HOME"), "PGP_TEST_KEPT=1"}
+	h.SetWorkerEnv(func() []string { return keep })
+	rec := spawn(t, h, sleepSpec(t))
+	b, err := os.ReadFile(session.SocketPath(st.Dir(), rec.ID) + ".env")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(string(b), "sk-worker-canary") || !strings.Contains(string(b), "PGP_TEST_KEPT=1") {
+		t.Fatalf("worker env:\n%s", b)
+	}
 }
 
 // psCommandLine returns the process table's view of a worker's command line.

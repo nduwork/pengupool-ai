@@ -196,6 +196,7 @@ func cmdDaemon(args []string) error {
 	nodes := node.New(st, selfPath(), logf)
 	nodes.Version = versionLine()
 	pl := pool.New(pool.Options{Store: st, Hub: h, Exe: selfPath(), Logf: logf, Nodes: nodes, Version: Version, RequireOwnerInput: true, Shutdown: func() { shutDown.Store(true); stop() }})
+	h.SetWorkerEnv(pl.ChildEnv)
 	pl.MigrateAgentModels()
 	pl.MarkLost(wasRunning)
 	go pl.Run(ctx)
@@ -212,6 +213,7 @@ func cmdDaemon(args []string) error {
 		OwnerInput:  pl.OwnerInput,
 		InSession:   pl.InAgentSession,
 		PhoneHosts:  func() []string { return phoneHosts(st.Config().Network.Tailscale) },
+		ChildEnv:    pl.ChildEnv,
 	})
 	if err != nil {
 		return err

@@ -144,3 +144,18 @@ func TestAnOffFormatReplyIsTheOnlyOffFormatAnswer(t *testing.T) {
 		t.Fatalf("an off-format 200 not read as one: %v", err)
 	}
 }
+
+// An env: key can't name a variable sessions need: childEnv would strip it from every session and
+// its value would go out as a bearer key.
+func TestAnEnvKeyCantNameASessionVariable(t *testing.T) {
+	for _, v := range []string{"PATH", "HOME", "USER", "LOGNAME", "SHELL", "TMPDIR", "LANG", "LC_ALL", "TERM", "SSH_AUTH_SOCK"} {
+		pc := store.ProviderConfig{Type: "jev", Format: "systemone", Address: "https://jev.example/v1", Model: "m", KeyRef: "env:" + v}
+		if err := Validate(pc); err == nil || !strings.Contains(err.Error(), "sessions need it") {
+			t.Errorf("env:%s: %v", v, err)
+		}
+	}
+	pc := store.ProviderConfig{Type: "jev", Format: "systemone", Address: "https://jev.example/v1", Model: "m", KeyRef: "env:OPENAI_API_KEY"}
+	if err := Validate(pc); err != nil {
+		t.Fatalf("env:OPENAI_API_KEY: %v", err)
+	}
+}

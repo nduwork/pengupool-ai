@@ -134,6 +134,9 @@ func (p *Pool) secretsDelete(_ context.Context, in secretsNameIn) (any, error) {
 // childEnv is the environment of sessions and of the tools the host runs for them: the host's own,
 // minus each variable a decision model's env: key names, so a session never inherits a decision key.
 // (The session markers, Claude's messaging socket and token among them, are already out of p.env.)
+// ChildEnv is childEnv, for the hub's session workers and the gateway's git.
+func (p *Pool) ChildEnv() []string { return p.childEnv() }
+
 func (p *Pool) childEnv() []string {
 	drop := map[string]bool{}
 	for _, pc := range p.st.Config().Decision.Providers {

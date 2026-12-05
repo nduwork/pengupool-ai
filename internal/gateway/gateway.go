@@ -78,6 +78,9 @@ type Options struct {
 	Logf func(string, ...any)
 	// RPC answers every pool request type the gateway does not handle itself. It may be nil.
 	RPC func(ctx context.Context, c Caller, typ string, params json.RawMessage) (any, error)
+	// ChildEnv is the environment of the programs the gateway runs (git status and diff): the host's,
+	// minus any decision key variable. Nil means the host's own.
+	ChildEnv func() []string
 	// MuseWait is closed when the device API's waiting asks may have changed, so a waiting /next
 	// answers at once. It may be nil: /next then looks again every museNextTick.
 	MuseWait func() <-chan struct{}

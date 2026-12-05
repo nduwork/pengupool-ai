@@ -509,7 +509,20 @@ func keyRef(ref string) (secrets.Ref, error) {
 	if r.Env == "" && r.Kind != secrets.KindModel {
 		return r, errors.New("a decision model's key is an API key (secret:model/<name>) or env:<VAR>")
 	}
+	if sessionVar(r.Env) {
+		return r, fmt.Errorf("env: can't name %s: sessions need it; pick another variable or save the key under Settings › Environment", r.Env)
+	}
 	return r, nil
+}
+
+// sessionVar is a variable sessions need: an env: key naming it would be stripped from every session
+// (childEnv) and its value sent as a bearer key.
+func sessionVar(v string) bool {
+	switch v {
+	case "PATH", "HOME", "USER", "LOGNAME", "SHELL", "TMPDIR", "LANG", "TERM", "SSH_AUTH_SOCK", "PWD":
+		return true
+	}
+	return strings.HasPrefix(v, "LC_")
 }
 
 // KeyError says why a provider's key cannot be used now, without reading it: none saved for a
