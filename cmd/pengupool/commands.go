@@ -124,8 +124,14 @@ func loginShellPath(shell string) string {
 	return ""
 }
 
-func cmdDaemon(args []string) error {
-	fs := flag.NewFlagSet("daemon", flag.ContinueOnError)
+func cmdDaemon(args []string) error { return runHost("daemon", args, false) }
+
+// cmdServe is the daemon for a browser with no desktop app (a Linux server): once it listens it
+// prints the signed-in link to stdout, the owner's terminal, never to the log.
+func cmdServe(args []string) error { return runHost("serve", args, true) }
+
+func runHost(name string, args []string, printLink bool) error {
+	fs := flag.NewFlagSet(name, flag.ContinueOnError)
 	storeFlag := fs.String("store", "", "store directory")
 	httpAddr := fs.String("http", "127.0.0.1:7787", "loopback HTTP address for the browser app (\":PORT\" means 127.0.0.1:PORT)")
 	if err := fs.Parse(args); err != nil {
@@ -158,6 +164,14 @@ func cmdDaemon(args []string) error {
 	// One daemon per store: a second one would fight for state.json, the socket and the token.
 	lock, err := store.Acquire(dir)
 	if err != nil {
+		// One host per store: pengupool serve hands out the running one's link instead of a second
+		// host. pengupool daemon never prints a link.
+		if printLink {
+			if running, ok := runningHostAddr(dir, 15*time.Second); ok {
+				fmt.Print(serveBanner("PenguPool is already running", dir, running))
+				return nil
+			}
+		}
 		return err
 	}
 	defer lock.Release()
@@ -227,6 +241,14 @@ func cmdDaemon(args []string) error {
 
 	serveErr := make(chan error, 1)
 	go func() { serveErr <- srv.Serve(ctx) }()
+	unrecord := make(chan func(), 1) // removes this host's `pengupool server list` entry on the way out
+	defer func() {
+		select {
+		case done := <-unrecord:
+			done()
+		default:
+		}
+	}()
 
 	go func() {
 		for range 200 {
@@ -235,6 +257,15 @@ func cmdDaemon(args []string) error {
 				logf("host listening on %s", bound)
 				logf("unix socket %s", srv.SocketPath())
 				logf("%s", browserAppLine(bound))
+				abs, _ := filepath.Abs(dir)
+				if done, err := recordServer(serverInfo{PID: os.Getpid(), Addr: bound, Store: abs, NodeID: st.NodeID(), Epoch: srv.Epoch(), Version: versionLine(), StartedAt: time.Now().UTC()}); err != nil {
+					logf("pengupool server list will not show this host: %v", err)
+				} else {
+					unrecord <- done
+				}
+				if printLink {
+					fmt.Print(serveBanner("PenguPool is running", dir, bound))
+				}
 				return
 			}
 			time.Sleep(10 * time.Millisecond)
@@ -281,6 +312,71 @@ func browserURL(dir, addr string) string {
 		return "http://" + addr + "/"
 	}
 	return "http://" + addr + "/#token=" + string(trimSpace(tok))
+}
+
+// runningHostAddr waits for the address the store's running host published after it took the lock,
+// and answers there.
+func runningHostAddr(dir string, wait time.Duration) (string, bool) {
+	path := filepath.Join(dir, "run", "hub.addr")
+	for deadline := time.Now().Add(wait); ; time.Sleep(100 * time.Millisecond) {
+		lock, lerr := os.Stat(filepath.Join(dir, store.LockFile))
+		if fi, err := os.Stat(path); lerr == nil && err == nil && !fi.ModTime().Before(lock.ModTime()) {
+			if b, err := os.ReadFile(path); err == nil {
+				addr := string(trimSpace(b))
+				if c, err := net.DialTimeout("tcp", addr, time.Second); err == nil {
+					c.Close()
+					return addr, true
+				}
+			}
+		}
+		if time.Now().After(deadline) {
+			return "", false
+		}
+	}
+}
+
+// serveBanner is what pengupool serve prints once it listens: to stdout, never the log.
+func serveBanner(headline, dir, addr string) string {
+	tok, _ := os.ReadFile(tokenPath(dir))
+	host, _ := os.Hostname()
+	return bannerText(headline, addr, string(trimSpace(tok)), os.Getenv("SSH_CONNECTION") != "", os.Getenv("USER"), host)
+}
+
+// bannerText is the banner itself: the signed-in link, the bare address and the token for the
+// sign-in page, and inside an SSH login the port forward that reaches this loopback address from the
+// machine the owner sits at.
+func bannerText(headline, addr, token string, overSSH bool, user, host string) string {
+	var b strings.Builder
+	fmt.Fprintf(&b, "\n%s.\n\n", headline)
+	if token == "" {
+		fmt.Fprintf(&b, "    http://%s/\n\nRun pengupool web in your own terminal for a signed-in link.\n\n", addr)
+		return b.String()
+	}
+	fmt.Fprintf(&b, "Open this link in a browser:\n\n    http://%s/#token=%s\n\n", addr, token)
+	fmt.Fprintf(&b, "Or open http://%s/ and paste this token:\n\n    %s\n\n", addr, token)
+	if overSSH {
+		_, port, _ := net.SplitHostPort(addr)
+		if user == "" {
+			user = "you"
+		}
+		if host == "" {
+			host = "this-host"
+		}
+		fmt.Fprintf(&b, "From your own machine, forward the port first, then open the link there:\n\n    ssh -N -L %s:%s %s@%s\n\n", port, addr, user, host)
+	}
+	b.WriteString("Print the link again: pengupool web\n")
+	b.WriteString("List running hosts: pengupool server list. Stop this one: Ctrl-C, or pengupool server stop " + stopTarget(addr) + "\n\n")
+	return b.String()
+}
+
+// stopTarget is what pengupool server stop takes for this address: the port on the usual
+// 127.0.0.1, the full address on another loopback address, which may share the port.
+func stopTarget(addr string) string {
+	h, p, err := net.SplitHostPort(addr)
+	if err != nil || h != "127.0.0.1" {
+		return addr
+	}
+	return p
 }
 
 // browserAppLine is the daemon log's line for the browser app: the address only. The owner token

@@ -26,6 +26,13 @@ const help = `usage: pengupool <command> [options]
         run the host: state, sessions, browser app, on loopback only (--http takes a
         loopback address; ":PORT" means 127.0.0.1:PORT). Other devices reach the device
         API through Tailscale Serve.
+  serve [--store DIR] [--http ADDR]
+        the host in the foreground for a browser with no desktop app (a Linux server): once it
+        listens it prints the signed-in link, the address and the token to this terminal, never
+        the log; inside an SSH login also the ssh -N -L line that forwards the port. When a host
+        already runs on the store, prints its link instead.
+  server list [--json] | server stop PORT|ADDRESS|--store DIR
+        list the hosts running for this user (any store), or stop one; its sessions keep running.
   new [--name N] [--cwd DIR] [--harness claude|grok|codex|pi|omp] [--model M]
         start an agent session (Claude Code by default) in that directory.
   ls [--json]
@@ -126,6 +133,10 @@ func main() {
 	switch args[0] {
 	case "daemon":
 		err = cmdDaemon(args[1:])
+	case "serve":
+		err = cmdServe(args[1:])
+	case "server":
+		err = cmdServer(args[1:])
 	case "new":
 		err = cmdNew(args[1:])
 	case "ls", "list":
