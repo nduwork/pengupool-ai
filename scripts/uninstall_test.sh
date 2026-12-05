@@ -106,11 +106,15 @@ rm -rf "$T/home/Tools" "$T/home/rel"
 
 # Without PENGUPOOL_APP_DIR the app is the one make install replaces: /Applications first (a stand-in
 # here), then ~/Applications. A second copy is named, not removed.
-mkdir -p "$T/sys/PenguPool AI.app" "$T/home/Applications/PenguPool AI.app"
+mkdir -p "$T/sys/PenguPool AI.app/Contents/Resources/bin" "$T/home/Applications/PenguPool AI.app/Contents/Resources/bin" "$T/home/.local/bin"
+touch "$T/home/Applications/PenguPool AI.app/Contents/Resources/bin/pengupool"
+ln -s "$T/home/Applications/PenguPool AI.app/Contents/Resources/bin/pengupool" "$T/home/.local/bin/pengupool-ai"
 out=$(HOME="$T/home" PATH="$T/bin:$PATH" PENGUPOOL_SYSTEM_APPS="$T/sys" sh ./uninstall.sh)
 [ -e "$T/sys/PenguPool AI.app" ] && fail "the /Applications copy, which make install replaces, was not removed"
 [ -d "$T/home/Applications/PenguPool AI.app" ] || fail "the ~/Applications copy was removed too"
 printf '%s' "$out" | grep -qF "another copy is still at $T/home/Applications/PenguPool AI.app" || fail "the other copy was not named: $out"
+[ -L "$T/home/.local/bin/pengupool-ai" ] || fail "the link into the copy that stays was removed"
 HOME="$T/home" PATH="$T/bin:$PATH" PENGUPOOL_SYSTEM_APPS="$T/sys" sh ./uninstall.sh >/dev/null
 [ -e "$T/home/Applications/PenguPool AI.app" ] && fail "the ~/Applications copy was not removed once it was the only one"
+[ -L "$T/home/.local/bin/pengupool-ai" ] && fail "the link into the removed copy was kept"
 echo "uninstall_test: ok"

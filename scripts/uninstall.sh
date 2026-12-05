@@ -74,7 +74,11 @@ stop_store_host "$DATA" || kill -KILL "$HOST_PID" 2>/dev/null || true
 
 [ -d "$APP" ] && rm -rf "$APP" && echo "removed $APP"
 [ -n "$OTHER" ] && [ -d "$OTHER" ] && echo "another copy is still at $OTHER; remove it with PENGUPOOL_APP_DIR=\"$OTHER\" $0"
-[ -L "$LINK" ] && rm "$LINK" && echo "removed $LINK"
+# The link only when it points into the copy just removed (or nowhere): a link to another copy keeps working.
+case "$(readlink "$LINK" 2>/dev/null || true)" in
+"$APP"/*) rm "$LINK" && echo "removed $LINK" ;;
+?*) [ -e "$LINK" ] || { rm "$LINK" && echo "removed $LINK, which pointed at nothing"; } ;;
+esac
 # Only our own: a pengu link into a PenguPool app, never someone else's pengu.
 case "$(readlink "$PENGU_LINK" 2>/dev/null || true)" in
 *PenguPool*) rm "$PENGU_LINK" && echo "removed $PENGU_LINK" ;;
