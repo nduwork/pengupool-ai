@@ -98,19 +98,20 @@ fi
 case "$(readlink "$LINK" 2>/dev/null || true)" in
 "$APP"/* | "$APP_REAL"/*) rm "$LINK" && echo "removed $LINK" ;;
 esac
-# Linux: the link into the installed host, the host's versions, and the marked PATH line.
+# Linux: the link into the installed host and the host's versions.
 if [ -n "$LINUX" ]; then
   case "$(readlink "$LINK" 2>/dev/null || true)" in
   "$SHARE"/*) rm "$LINK" && echo "removed $LINK" ;;
   esac
   if [ -d "$SHARE" ] && [ ! -L "$SHARE" ]; then rm -rf "$SHARE" && echo "removed $SHARE"; fi
-  for f in "$HOME/.zprofile" "$HOME/.bash_profile" "$HOME/.profile"; do
-    if [ ! -f "$f" ] || ! grep -qF '# added by PenguPool AI' "$f"; then continue; fi
-    # Written back over the same file, so its owner, mode and any link to it stay.
-    grep -vF '# added by PenguPool AI' "$f" >"$f.pengupool-tmp" || true
-    cat "$f.pengupool-tmp" >"$f" && rm -f "$f.pengupool-tmp" && echo "removed the PATH line from $f"
-  done
 fi
+# The PATH line install.sh or make install added, by its mark.
+for f in "$HOME/.zprofile" "$HOME/.bash_profile" "$HOME/.profile"; do
+  if [ ! -f "$f" ] || ! grep -qF '# added by PenguPool AI' "$f"; then continue; fi
+  # Written back over the same file, so its owner, mode and any link to it stay.
+  grep -vF '# added by PenguPool AI' "$f" >"$f.pengupool-tmp" || true
+  cat "$f.pengupool-tmp" >"$f" && rm -f "$f.pengupool-tmp" && echo "removed the PATH line from $f"
+done
 # Only our own: a pengu link into a PenguPool app, never someone else's pengu.
 case "$(readlink "$PENGU_LINK" 2>/dev/null || true)" in
 *PenguPool*) rm "$PENGU_LINK" && echo "removed $PENGU_LINK" ;;

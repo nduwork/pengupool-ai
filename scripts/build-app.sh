@@ -101,6 +101,24 @@ ditto "$APP" "$DEST"
 ln -sfn "$CLI" "$HOME/.local/bin/pengupool-ai"
 echo "installed $DEST"
 echo "cli: $HOME/.local/bin/pengupool-ai (host)"
+# When ~/.local/bin is not on PATH: one marked line in the login shell's file, once, as install.sh does.
+case ":$PATH:" in
+*":$HOME/.local/bin:"*) ;;
+*)
+  # shellcheck disable=SC2016 # $HOME and $PATH are the login shell's, expanded there
+  LINE='export PATH="$HOME/.local/bin:$PATH" # added by PenguPool AI'
+  case "${SHELL:-/bin/zsh}" in
+  */zsh) RC="$HOME/.zprofile" ;;
+  */bash) if [ -f "$HOME/.bash_profile" ]; then RC="$HOME/.bash_profile"; else RC="$HOME/.profile"; fi ;;
+  *) RC="" ;;
+  esac
+  if [ -z "$RC" ]; then
+    echo "add ~/.local/bin to your PATH: $LINE"
+  elif ! grep -qF '# added by PenguPool AI' "$RC" 2>/dev/null; then
+    printf '\n%s\n' "$LINE" >>"$RC" && echo "added ~/.local/bin to your PATH in $RC (open a new terminal)"
+  fi
+  ;;
+esac
 
 # Start the new host the way the app does (desktop/src/host.ts userEnv): detached, with the PATH of
 # an interactive login shell, so `claude`, `omp` and `git` resolve as in a terminal (~/.zshrc often
