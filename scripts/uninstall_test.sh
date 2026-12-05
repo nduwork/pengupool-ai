@@ -3,11 +3,11 @@
 # HOME with a stand-in app and stand-in hosts, and stubs osascript, so no real app or daemon is touched.
 #   scripts/uninstall_test.sh
 set -eu
-unset PENGUPOOL_HOME # a developer's own setting must never reach the script under test
+unset PENGUPOOL_HOME PENGUPOOL_APP_DIR PENGUPOOL_SYSTEM_APPS # a developer's own settings must never reach the script under test
 cd "$(dirname "$0")"
 T=$(mktemp -d)
 T=$(cd "$T" && pwd -P)
-trap '[ -f "$T/hosts" ] && while read -r p; do kill -KILL "$p" 2>/dev/null || true; done <"$T/hosts"; rm -rf "$T"' EXIT
+trap '[ -f "$T/hosts" ] && while read -r p; do kill -KILL "$p" 2>/dev/null || true; done <"$T/hosts"; chmod -R u+w "$T"; rm -rf "$T"' EXIT
 mkdir -p "$T/bin" "$T/home" "$T/app/PenguPool AI.app"
 printf '#!/bin/sh\nexit 0\n' >"$T/bin/osascript"
 chmod +x "$T/bin/osascript"
@@ -93,4 +93,50 @@ kill "$APPPID"; wait "$APPPID" 2>/dev/null || true # the stub osascript quits no
 mkdir -p "$T/app/PenguPool AI.app"
 run
 [ -e "$T/osascript.log" ] && fail "an app that is not running was asked to quit"
+
+# PENGUPOOL_APP_DIR is deleted with rm -rf: a folder that holds the app, a relative path, a symbolic link
+# or HOME itself is refused, and nothing is removed.
+mkdir -p "$T/home/Tools/PenguPool AI.app" "$T/home/Tools/other-tool" && touch "$T/home/Tools/other-tool/keep"
+mkdir -p "$T/home/rel" && ln -s "$T/home/Tools/PenguPool AI.app" "$T/home/rel/PenguPool AI.app"
+for dir in "$T/home/Tools" "$T/home" "Tools/PenguPool AI.app" "$T/home/rel/PenguPool AI.app"; do
+  (cd "$T/home" && HOME="$T/home" PATH="$T/bin:$PATH" PENGUPOOL_APP_DIR="$dir" sh "$OLDPWD/uninstall.sh" >/dev/null 2>&1) && fail "PENGUPOOL_APP_DIR=$dir was not refused"
+done
+[ -f "$T/home/Tools/other-tool/keep" ] && [ -d "$T/home/Tools/PenguPool AI.app" ] || fail "a refused PENGUPOOL_APP_DIR removed something"
+rm -rf "$T/home/Tools" "$T/home/rel"
+
+# Without PENGUPOOL_APP_DIR the app is the one make install replaces: /Applications first (a stand-in
+# here), then ~/Applications. A second copy is named, not removed.
+mkdir -p "$T/sys/PenguPool AI.app/Contents/Resources/bin" "$T/home/Applications/PenguPool AI.app/Contents/Resources/bin" "$T/home/.local/bin"
+touch "$T/home/Applications/PenguPool AI.app/Contents/Resources/bin/pengupool"
+ln -s "$T/home/Applications/PenguPool AI.app/Contents/Resources/bin/pengupool" "$T/home/.local/bin/pengupool-ai"
+out=$(HOME="$T/home" PATH="$T/bin:$PATH" PENGUPOOL_SYSTEM_APPS="$T/sys" sh ./uninstall.sh)
+[ -e "$T/sys/PenguPool AI.app" ] && fail "the /Applications copy, which make install replaces, was not removed"
+[ -d "$T/home/Applications/PenguPool AI.app" ] || fail "the ~/Applications copy was removed too"
+printf '%s' "$out" | grep -qF "another copy is still at $T/home/Applications/PenguPool AI.app" || fail "the other copy was not named: $out"
+[ -L "$T/home/.local/bin/pengupool-ai" ] || fail "the link into the copy that stays was removed"
+# A copy it cannot delete stops the uninstall with an error, and the link into it stays.
+chmod 500 "$T/home/Applications"
+(HOME="$T/home" PATH="$T/bin:$PATH" PENGUPOOL_SYSTEM_APPS="$T/sys" sh ./uninstall.sh >/dev/null 2>&1) && fail "a copy it could not remove did not fail the uninstall"
+chmod 700 "$T/home/Applications"
+[ -L "$T/home/.local/bin/pengupool-ai" ] || fail "the link was removed though its copy could not be"
+HOME="$T/home" PATH="$T/bin:$PATH" PENGUPOOL_SYSTEM_APPS="$T/sys" sh ./uninstall.sh >/dev/null
+[ -e "$T/home/Applications/PenguPool AI.app" ] && fail "the ~/Applications copy was not removed once it was the only one"
+[ -L "$T/home/.local/bin/pengupool-ai" ] && fail "the link into the removed copy was kept"
+# PENGUPOOL_APP_DIR spelled another way (a doubled slash, through a linked folder) still takes the link with the app.
+mkdir -p "$T/home/Apps/PenguPool AI.app/Contents/Resources/bin" && touch "$T/home/Apps/PenguPool AI.app/Contents/Resources/bin/pengupool"
+ln -s "$T/home/Apps/PenguPool AI.app/Contents/Resources/bin/pengupool" "$T/home/.local/bin/pengupool-ai"
+ln -s "$T/home/Apps" "$T/home/AppsLink"
+(HOME="$T/home" PATH="$T/bin:$PATH" PENGUPOOL_APP_DIR="$T/home/AppsLink//PenguPool AI.app" sh ./uninstall.sh >/dev/null)
+[ -e "$T/home/Apps/PenguPool AI.app" ] && fail "the app named through a linked folder was not removed"
+[ -L "$T/home/.local/bin/pengupool-ai" ] && fail "the link into an app named another way was kept"
+rm -f "$T/home/AppsLink"
+# A default ~/Applications copy that is itself a symbolic link to an app elsewhere: only that link goes, and
+# the CLI link into the real app stays.
+mkdir -p "$T/real/PenguPool AI.app/Contents/Resources/bin" && touch "$T/real/PenguPool AI.app/Contents/Resources/bin/pengupool"
+ln -s "$T/real/PenguPool AI.app" "$T/home/Applications/PenguPool AI.app"
+ln -s "$T/real/PenguPool AI.app/Contents/Resources/bin/pengupool" "$T/home/.local/bin/pengupool-ai"
+(HOME="$T/home" PATH="$T/bin:$PATH" PENGUPOOL_SYSTEM_APPS="$T/sys" sh ./uninstall.sh >/dev/null)
+[ -d "$T/real/PenguPool AI.app" ] || fail "the real app behind a linked ~/Applications copy was removed"
+[ -L "$T/home/.local/bin/pengupool-ai" ] || fail "the link into the real app behind a linked copy was removed"
+rm -f "$T/home/.local/bin/pengupool-ai"
 echo "uninstall_test: ok"

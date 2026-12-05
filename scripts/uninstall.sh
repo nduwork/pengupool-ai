@@ -8,8 +8,24 @@
 # PENGUPOOL_HOME moves the data folder as for the app; PENGUPOOL_APP_DIR names the app to remove.
 set -eu
 PATH="$PATH:/usr/sbin:/usr/bin:/bin" # lsof, ps and pgrep, whatever PATH it was started with
-APP="${PENGUPOOL_APP_DIR:-$HOME/Applications/PenguPool AI.app}"
-[ -n "${PENGUPOOL_APP_DIR:-}" ] || [ -d "$APP" ] || APP="/Applications/PenguPool AI.app"
+# The app as make install finds it: /Applications (the disk image's place) when it is there, else ~/Applications.
+SYS="${PENGUPOOL_SYSTEM_APPS:-/Applications}" # a stand-in folder in uninstall_test.sh only
+APP="$SYS/PenguPool AI.app"
+OTHER="$HOME/Applications/PenguPool AI.app"
+[ -d "$APP" ] || { APP="$OTHER"; OTHER="$SYS/PenguPool AI.app"; }
+if [ -n "${PENGUPOOL_APP_DIR:-}" ]; then
+  # It is deleted with rm -rf: only an absolute path to a PenguPool AI.app itself, never a folder that holds one.
+  case "$PENGUPOOL_APP_DIR" in
+    /*"/PenguPool AI.app" | /*"/PenguPool AI.app/") ;;
+    *) echo "PENGUPOOL_APP_DIR must be the absolute path of a PenguPool AI.app, not $PENGUPOOL_APP_DIR" >&2; exit 1 ;;
+  esac
+  APP="${PENGUPOOL_APP_DIR%/}"
+  if [ -L "$APP" ]; then
+    echo "PENGUPOOL_APP_DIR is a symbolic link; name the app itself, not $APP" >&2
+    exit 1
+  fi
+  OTHER=""
+fi
 LINK="$HOME/.local/bin/pengupool-ai"
 PENGU_LINK="$HOME/.local/bin/pengu" # left by v0.2–v0.3, which shipped the pengu CLI
 . "$(dirname "$0")/lib/store-dir.sh"
@@ -56,8 +72,19 @@ fi
 . "$(dirname "$0")/lib/stop-host.sh"
 stop_store_host "$DATA" || kill -KILL "$HOST_PID" 2>/dev/null || true
 
-[ -d "$APP" ] && rm -rf "$APP" && echo "removed $APP"
-[ -L "$LINK" ] && rm "$LINK" && echo "removed $LINK"
+# A link names the app by its real path. Only the folder is resolved: an app that is itself a symbolic link loses
+# just that link (rm -rf), so a link into the real app it points at stays.
+APP_REAL="$(cd "$(dirname "$APP")" 2>/dev/null && pwd -P || dirname "$APP")/PenguPool AI.app"
+if [ -d "$APP" ]; then
+  # A copy it may not delete (a root-owned /Applications one, say) stops here: the link and the data stay with it.
+  rm -rf "$APP" || { echo "could not remove $APP; the link and the data are kept. Remove it in Finder, then run this again." >&2; exit 1; }
+  echo "removed $APP"
+fi
+[ -n "$OTHER" ] && [ -d "$OTHER" ] && echo "another copy is still at $OTHER; remove it with PENGUPOOL_APP_DIR=\"$OTHER\" $0"
+# The link only when it points into the copy just removed: a link to another copy keeps working.
+case "$(readlink "$LINK" 2>/dev/null || true)" in
+"$APP"/* | "$APP_REAL"/*) rm "$LINK" && echo "removed $LINK" ;;
+esac
 # Only our own: a pengu link into a PenguPool app, never someone else's pengu.
 case "$(readlink "$PENGU_LINK" 2>/dev/null || true)" in
 *PenguPool*) rm "$PENGU_LINK" && echo "removed $PENGU_LINK" ;;
