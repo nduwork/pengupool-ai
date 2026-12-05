@@ -3,11 +3,11 @@
 # HOME with a stand-in app and stand-in hosts, and stubs osascript, so no real app or daemon is touched.
 #   scripts/uninstall_test.sh
 set -eu
-unset PENGUPOOL_HOME # a developer's own setting must never reach the script under test
+unset PENGUPOOL_HOME PENGUPOOL_APP_DIR PENGUPOOL_SYSTEM_APPS # a developer's own settings must never reach the script under test
 cd "$(dirname "$0")"
 T=$(mktemp -d)
 T=$(cd "$T" && pwd -P)
-trap '[ -f "$T/hosts" ] && while read -r p; do kill -KILL "$p" 2>/dev/null || true; done <"$T/hosts"; rm -rf "$T"' EXIT
+trap '[ -f "$T/hosts" ] && while read -r p; do kill -KILL "$p" 2>/dev/null || true; done <"$T/hosts"; chmod -R u+w "$T"; rm -rf "$T"' EXIT
 mkdir -p "$T/bin" "$T/home" "$T/app/PenguPool AI.app"
 printf '#!/bin/sh\nexit 0\n' >"$T/bin/osascript"
 chmod +x "$T/bin/osascript"
@@ -114,6 +114,11 @@ out=$(HOME="$T/home" PATH="$T/bin:$PATH" PENGUPOOL_SYSTEM_APPS="$T/sys" sh ./uni
 [ -d "$T/home/Applications/PenguPool AI.app" ] || fail "the ~/Applications copy was removed too"
 printf '%s' "$out" | grep -qF "another copy is still at $T/home/Applications/PenguPool AI.app" || fail "the other copy was not named: $out"
 [ -L "$T/home/.local/bin/pengupool-ai" ] || fail "the link into the copy that stays was removed"
+# A copy it cannot delete stops the uninstall with an error, and the link into it stays.
+chmod 500 "$T/home/Applications"
+(HOME="$T/home" PATH="$T/bin:$PATH" PENGUPOOL_SYSTEM_APPS="$T/sys" sh ./uninstall.sh >/dev/null 2>&1) && fail "a copy it could not remove did not fail the uninstall"
+chmod 700 "$T/home/Applications"
+[ -L "$T/home/.local/bin/pengupool-ai" ] || fail "the link was removed though its copy could not be"
 HOME="$T/home" PATH="$T/bin:$PATH" PENGUPOOL_SYSTEM_APPS="$T/sys" sh ./uninstall.sh >/dev/null
 [ -e "$T/home/Applications/PenguPool AI.app" ] && fail "the ~/Applications copy was not removed once it was the only one"
 [ -L "$T/home/.local/bin/pengupool-ai" ] && fail "the link into the removed copy was kept"
