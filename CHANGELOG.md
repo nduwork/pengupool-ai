@@ -2,7 +2,7 @@
 
 Every PenguPool AI release, newest first. Each entry describes that release as it shipped; later releases may have changed or removed what it describes. Downloads are on [GitHub Releases](https://github.com/nduwork/pengupool-ai/releases).
 
-## Unreleased
+## 0.12.6
 
 - **Start with a helper reads the Helper hub's tags as an install does.** A team-lead-agent entry whose capabilities or requirements are written in capitals (`Team-Hub`, `Claude`) was refused at Start team ("can't lead a team", or "needs Claude" with Claude installed), though it leads once installed. Its tags are now lowercased first, as installing it does.
 
