@@ -8,6 +8,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -17,6 +18,7 @@ import (
 
 	"github.com/nduwork/pengupool-ai/internal/decision"
 	"github.com/nduwork/pengupool-ai/internal/gateway"
+	"github.com/nduwork/pengupool-ai/internal/protocol"
 	"github.com/nduwork/pengupool-ai/internal/secrets"
 	"github.com/nduwork/pengupool-ai/internal/store"
 )
@@ -571,5 +573,37 @@ func TestAddKeyIsCreateOnly(t *testing.T) {
 	mustCall(t, p, "secrets.set", map[string]any{"kind": "model", "name": "work", "value": "sk-second-value"}) // Replace
 	if v, _ := secrets.Read(p.keyDir(), "model", "work"); v != "sk-second-value" {
 		t.Fatalf("Replace: %q", v)
+	}
+}
+
+// A git hook the host runs in a repository (post-checkout on a new worktree) never sees a decision
+// model's env: key: hook-running git calls get childEnv, not the host's environment.
+func TestAGitHookNeverSeesADecisionKey(t *testing.T) {
+	p := testPool(t)
+	t.Setenv("JEV_HOOK_KEY", "sk-hook-canary")
+	p.env = append(agentEnv(os.Environ()), "JEV_HOOK_KEY=sk-hook-canary")
+	cfg := p.st.Config()
+	cfg.Decision.Providers = map[string]store.ProviderConfig{"jev": {Type: "jev", Format: "systemone", Address: "https://jev.example/v1", KeyRef: "env:JEV_HOOK_KEY"}}
+	_ = p.st.SaveConfig(cfg)
+	repo := t.TempDir()
+	seen := filepath.Join(t.TempDir(), "hook-env")
+	for _, args := range [][]string{{"init", "-q", "-b", "main"}, {"-c", "user.name=t", "-c", "user.email=t@example.com", "commit", "-q", "--allow-empty", "-m", "one"}} {
+		if out, err := exec.Command("git", append([]string{"-C", repo}, args...)...).CombinedOutput(); err != nil {
+			t.Fatalf("git %v: %s", args, out)
+		}
+	}
+	hook := filepath.Join(repo, ".git", "hooks", "post-checkout")
+	if err := os.WriteFile(hook, []byte("#!/bin/sh\nenv > "+seen+"\n"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := p.addWorktree(context.Background(), protocol.Repo{Path: repo, Git: true}, sourceIn{Branch: "side", NewBranch: true}, "hook", "id-hook"); err != nil {
+		t.Fatal(err)
+	}
+	b, err := os.ReadFile(seen)
+	if err != nil {
+		t.Fatalf("the hook didn't run: %v", err)
+	}
+	if strings.Contains(string(b), "sk-hook-canary") || strings.Contains(string(b), "JEV_HOOK_KEY") {
+		t.Fatal("the post-checkout hook saw the decision key")
 	}
 }

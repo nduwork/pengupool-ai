@@ -283,7 +283,7 @@ func (p *Pool) settingsGet(_ context.Context, _ struct{}) (any, error) {
 	out["github"] = p.githubStatus()
 	out["agent_permissions"] = p.agentPermissionsView()
 	out["sync"] = p.syncView()
-	out["backup"] = out["sync"]               // the old name, kept one release
+	out["backup"] = out["sync"]                 // the old name, kept one release
 	out["secrets_cleared"] = cfg.SecretsCleared // the clean setup's one-time notice; null once dismissed
 	return out, nil
 }

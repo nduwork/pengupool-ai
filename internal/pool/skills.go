@@ -96,7 +96,9 @@ func (p *Pool) skillAdd(ctx context.Context, in skillAddIn) (_ any, err error) {
 			}
 		}()
 		if in.Commit != "" {
-			if out, err := exec.CommandContext(ctx, "git", "-C", dest, "-c", "advice.detachedHead=false", "checkout", "--detach", in.Commit, "--").CombinedOutput(); err != nil {
+			pin := exec.CommandContext(ctx, "git", "-C", dest, "-c", "advice.detachedHead=false", "checkout", "--detach", in.Commit, "--")
+			pin.Env = p.childEnv()
+			if out, err := pin.CombinedOutput(); err != nil {
 				return nil, invalid("pin %s: %s", in.Commit, strings.TrimSpace(string(out)))
 			}
 		}

@@ -119,7 +119,9 @@ func (p *Pool) addWorktree(ctx context.Context, repo protocol.Repo, src sourceIn
 			args = append(args, src.From)
 		}
 	}
-	if out, err := exec.CommandContext(ctx, "git", args...).CombinedOutput(); err != nil {
+	add := exec.CommandContext(ctx, "git", args...)
+	add.Env = p.childEnv() // a post-checkout hook runs: never with a decision key
+	if out, err := add.CombinedOutput(); err != nil {
 		return "", invalid("git worktree add: %s", strings.TrimSpace(string(out)))
 	}
 	return wt, nil
