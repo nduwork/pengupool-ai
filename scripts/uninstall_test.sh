@@ -122,4 +122,12 @@ chmod 700 "$T/home/Applications"
 HOME="$T/home" PATH="$T/bin:$PATH" PENGUPOOL_SYSTEM_APPS="$T/sys" sh ./uninstall.sh >/dev/null
 [ -e "$T/home/Applications/PenguPool AI.app" ] && fail "the ~/Applications copy was not removed once it was the only one"
 [ -L "$T/home/.local/bin/pengupool-ai" ] && fail "the link into the removed copy was kept"
+# PENGUPOOL_APP_DIR spelled another way (a doubled slash, through a linked folder) still takes the link with the app.
+mkdir -p "$T/home/Apps/PenguPool AI.app/Contents/Resources/bin" && touch "$T/home/Apps/PenguPool AI.app/Contents/Resources/bin/pengupool"
+ln -s "$T/home/Apps/PenguPool AI.app/Contents/Resources/bin/pengupool" "$T/home/.local/bin/pengupool-ai"
+ln -s "$T/home/Apps" "$T/home/AppsLink"
+(HOME="$T/home" PATH="$T/bin:$PATH" PENGUPOOL_APP_DIR="$T/home/AppsLink//PenguPool AI.app" sh ./uninstall.sh >/dev/null)
+[ -e "$T/home/Apps/PenguPool AI.app" ] && fail "the app named through a linked folder was not removed"
+[ -L "$T/home/.local/bin/pengupool-ai" ] && fail "the link into an app named another way was kept"
+rm -f "$T/home/AppsLink"
 echo "uninstall_test: ok"

@@ -72,6 +72,7 @@ fi
 . "$(dirname "$0")/lib/stop-host.sh"
 stop_store_host "$DATA" || kill -KILL "$HOST_PID" 2>/dev/null || true
 
+APP_REAL=$(cd "$APP" 2>/dev/null && pwd -P || printf '%s' "$APP") # a link names the app by its real path
 if [ -d "$APP" ]; then
   # A copy it may not delete (a root-owned /Applications one, say) stops here: the link and the data stay with it.
   rm -rf "$APP" || { echo "could not remove $APP; the link and the data are kept. Remove it in Finder, then run this again." >&2; exit 1; }
@@ -80,7 +81,7 @@ fi
 [ -n "$OTHER" ] && [ -d "$OTHER" ] && echo "another copy is still at $OTHER; remove it with PENGUPOOL_APP_DIR=\"$OTHER\" $0"
 # The link only when it points into the copy just removed: a link to another copy keeps working.
 case "$(readlink "$LINK" 2>/dev/null || true)" in
-"$APP"/*) rm "$LINK" && echo "removed $LINK" ;;
+"$APP"/* | "$APP_REAL"/*) rm "$LINK" && echo "removed $LINK" ;;
 esac
 # Only our own: a pengu link into a PenguPool app, never someone else's pengu.
 case "$(readlink "$PENGU_LINK" 2>/dev/null || true)" in
