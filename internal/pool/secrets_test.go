@@ -298,8 +298,8 @@ func TestTheCleanSetup(t *testing.T) {
 		}
 	}
 	wantCleared := []string{"the Local hosted decision model's API key", "the Online / cloud decision model's API key", "the SSH password for box", "the SSH password for lab"}
-	if !slices.Equal(cfg.SecretsNotice, wantCleared) {
-		t.Fatalf("notice = %q", cfg.SecretsNotice)
+	if !slices.Equal(cfg.SecretsCleared, wantCleared) {
+		t.Fatalf("notice = %q", cfg.SecretsCleared)
 	}
 	got := jsonOf(t, mustCall(t, p, "decision.providers", struct{}{}))
 	if !strings.Contains(got, `"key_error":"`+decision.KeyNotSet+`"`) {
@@ -331,7 +331,7 @@ func TestTheCleanSetup(t *testing.T) {
 		t.Fatal("a key value reached the log")
 	}
 	mustCall(t, p, "settings.save", map[string]any{"secrets_notice_seen": true})
-	if st.Config().SecretsNotice != nil {
+	if st.Config().SecretsCleared != nil {
 		t.Fatal("the notice was not dismissed")
 	}
 	setupPool(t, st) // with the marker set: nothing again
@@ -350,7 +350,7 @@ func TestTheCleanSetupRetriesAFailedKeychainDelete(t *testing.T) {
 	if len(argv()) != len(wantKeychainCalls) || st.Config().SecretsSetup != 0 || len(st.Config().KeychainPending) != len(wantKeychainCalls) {
 		t.Fatalf("after a failed delete: marker %d, pending %v", st.Config().SecretsSetup, st.Config().KeychainPending)
 	}
-	notice := st.Config().SecretsNotice
+	notice := st.Config().SecretsCleared
 	// Between the two starts the owner saves box's password again, in this version: the retry only
 	// deletes, and keeps that password.
 	if err := secrets.Write(secrets.Dir(st.Dir()), secrets.KindSSH, "node-a", "new-password"); err != nil {
@@ -374,8 +374,8 @@ func TestTheCleanSetupRetriesAFailedKeychainDelete(t *testing.T) {
 	if !slices.Equal(calls, wantKeychainCalls) || st.Config().SecretsSetup != 1 || len(st.Config().KeychainPending) != 0 {
 		t.Fatalf("retry: %q, marker %d", calls, st.Config().SecretsSetup)
 	}
-	if !slices.Equal(st.Config().SecretsNotice, notice) {
-		t.Fatalf("the retry changed the notice: %q", st.Config().SecretsNotice)
+	if !slices.Equal(st.Config().SecretsCleared, notice) {
+		t.Fatalf("the retry changed the notice: %q", st.Config().SecretsCleared)
 	}
 	setupPool(t, st)
 	if calls := argv(); len(calls) != 0 {
@@ -396,7 +396,7 @@ func TestTheCleanSetupIsIdempotent(t *testing.T) {
 	}
 	setupPool(t, st)
 	again := st.Config()
-	if !slices.Equal(again.SecretsNotice, first.SecretsNotice) || !slices.Equal(again.KeychainPending, first.KeychainPending) || jsonOf(t, again.Decision) != jsonOf(t, first.Decision) {
+	if !slices.Equal(again.SecretsCleared, first.SecretsCleared) || !slices.Equal(again.KeychainPending, first.KeychainPending) || jsonOf(t, again.Decision) != jsonOf(t, first.Decision) {
 		t.Fatalf("a second run changed the state:\n%+v\n%+v", first, again)
 	}
 }
@@ -540,5 +540,36 @@ func TestTheCleanSetupStopsWhenKeysStay(t *testing.T) {
 	setupPool(t, st)
 	if _, err := os.Stat(keys); !os.IsNotExist(err) || st.Config().SecretsSetup != 1 {
 		t.Fatalf("the next start: keys/ %v, marker %d", err, st.Config().SecretsSetup)
+	}
+}
+
+// The notice's field is secrets_cleared, in config and in settings.get (the same name as Ribo's).
+func TestTheNoticeFieldIsSecretsCleared(t *testing.T) {
+	p := testPool(t)
+	if err := p.st.UpdateConfig(func(c *store.Config) error { c.SecretsCleared = []string{"x"}; return nil }); err != nil {
+		t.Fatal(err)
+	}
+	if b, _ := json.Marshal(p.st.Config()); !strings.Contains(string(b), `"secrets_cleared":["x"]`) {
+		t.Fatalf("config: %s", b)
+	}
+	if got := jsonOf(t, mustCall(t, p, "settings.get", struct{}{})); !strings.Contains(got, `"secrets_cleared":["x"]`) {
+		t.Fatalf("settings.get: %s", got)
+	}
+}
+
+// Add key is create-only: secrets.set with new refuses a saved name, so only Replace changes a value.
+func TestAddKeyIsCreateOnly(t *testing.T) {
+	p := testPool(t)
+	mustCall(t, p, "secrets.set", map[string]any{"kind": "model", "name": "work", "value": "sk-first-value", "new": true})
+	_, err := p.secretsSet(context.Background(), secretsSetIn{Kind: "model", Name: "work", Value: "sk-second-value", New: true})
+	if err == nil || !strings.Contains(err.Error(), "saved already: use Replace") {
+		t.Fatalf("a second Add of work: %v", err)
+	}
+	if v, _ := secrets.Read(p.keyDir(), "model", "work"); v != "sk-first-value" {
+		t.Fatalf("the refused Add changed the value: %q", v)
+	}
+	mustCall(t, p, "secrets.set", map[string]any{"kind": "model", "name": "work", "value": "sk-second-value"}) // Replace
+	if v, _ := secrets.Read(p.keyDir(), "model", "work"); v != "sk-second-value" {
+		t.Fatalf("Replace: %q", v)
 	}
 }

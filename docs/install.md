@@ -89,7 +89,7 @@ Settings → General → **About PenguPool** → **Check for updates**.
 live in Settings → **Environment**, and nothing is carried over from the Keychain or the old key files.
 The first start clears a decision model's `keychain:` or `keyfile:` key and every saved SSH password,
 removes the old `keys/` folder, deletes the Keychain items this store's records name, and lists what to
-re-enter at the top of Settings → **Environment**. Other PenguPool Keychain items stay; you can delete
+re-enter at the top of Settings. Other PenguPool Keychain items stay; you can delete
 them in Keychain Access. A key named by environment variable (`env:`) is kept. See
 [Environment and API keys](guide.md#environment-and-api-keys).
 

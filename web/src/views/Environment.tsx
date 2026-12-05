@@ -19,15 +19,11 @@ export const MODEL_LABELS: Record<string, string> = {
 export function Environment(): ReactElement {
   const app = useApp();
   const [keys, setKeys] = useState<APIKey[] | null>(null);
-  const [notice, setNotice] = useState<string[]>([]);
   const [store, setStore] = useState("");
   const [n, setN] = useState(0);
   useEffect(() => {
     void app.call<APIKey[]>("secrets.list", { kind: "model" }).then((r) => setKeys(r ?? []));
-    void app.call<{ secrets_notice?: string[] | null; store?: string }>("settings.get").then((r) => {
-      setNotice(r?.secrets_notice ?? []);
-      setStore(r?.store ?? "");
-    });
+    void app.call<{ store?: string }>("settings.get").then((r) => setStore(r?.store ?? ""));
   }, [n]);
   return (
     <div>
@@ -35,27 +31,6 @@ export function Environment(): ReactElement {
         <h2 className="text-title font-semibold">Environment</h2>
         <p className="mt-1 text-label text-muted-foreground">Secrets the host keeps for itself, each in a file only your account can read.</p>
       </div>
-      {notice.length > 0 ? (
-        <div role="status" className="mb-4">
-          <Card className="flex items-start gap-3 border-warning/40 bg-warning/10 p-3 text-label">
-            <span className="min-w-0 flex-1">Secrets now live in Settings › Environment. Re-enter: {notice.join(", ")}.</span>
-            <Button
-              size="sm"
-              variant="ghost"
-              onClick={async () => {
-                if (
-                  (await app.call("settings.save", {
-                    secrets_notice_seen: true,
-                  })) !== undefined
-                )
-                  setNotice([]);
-              }}
-            >
-              Dismiss
-            </Button>
-          </Card>
-        </div>
-      ) : null}
       <section aria-labelledby="api-keys">
         <h3 id="api-keys" className="text-label font-semibold">
           API keys
@@ -74,9 +49,40 @@ export function Environment(): ReactElement {
           )}
         </Card>
         <div className="mt-3">
-          <AddKeyForm onAdded={() => setN(n + 1)} />
+          <AddKeyForm taken={(keys ?? []).map((k) => k.name)} onAdded={() => setN(n + 1)} />
         </div>
       </section>
+    </div>
+  );
+}
+
+/** The clean setup's one-time notice, shown across Settings until dismissed: what to enter again. */
+export function SecretsNotice(): ReactElement | null {
+  const app = useApp();
+  const [notice, setNotice] = useState<string[]>([]);
+  useEffect(() => {
+    void app.call<{ secrets_cleared?: string[] | null }>("settings.get").then((r) => setNotice(r?.secrets_cleared ?? []));
+  }, []);
+  if (notice.length === 0) return null;
+  return (
+    <div role="status" className="mb-4">
+      <Card className="flex items-start gap-3 border-warning/40 bg-warning/10 p-3 text-label">
+        <span className="min-w-0 flex-1">Secrets now live in Settings › Environment. Re-enter: {notice.join(", ")}.</span>
+        <Button
+          size="sm"
+          variant="ghost"
+          onClick={async () => {
+            if (
+              (await app.call("settings.save", {
+                secrets_notice_seen: true,
+              })) !== undefined
+            )
+              setNotice([]);
+          }}
+        >
+          Dismiss
+        </Button>
+      </Card>
     </div>
   );
 }
@@ -143,9 +149,6 @@ function KeyRow({ k, onChanged }: { k: APIKey; onChanged: () => void }): ReactEl
             placeholder="New key"
             autoFocus
           />
-          <Button size="sm" type="submit" disabled={value === ""}>
-            Replace
-          </Button>
           <Button
             size="sm"
             variant="ghost"
@@ -157,6 +160,9 @@ function KeyRow({ k, onChanged }: { k: APIKey; onChanged: () => void }): ReactEl
           >
             Cancel
           </Button>
+          <Button size="sm" type="submit" disabled={value === ""}>
+            Replace
+          </Button>
         </form>
       ) : null}
     </div>
@@ -164,14 +170,15 @@ function KeyRow({ k, onChanged }: { k: APIKey; onChanged: () => void }): ReactEl
 }
 
 /** Name + Key → secrets.set. The value is cleared from the form once saved. */
-export function AddKeyForm({ onAdded, suggest = "" }: { onAdded: (name: string) => void; suggest?: string }): ReactElement {
+export function AddKeyForm({ onAdded, taken, suggest = "" }: { onAdded: (name: string) => void; taken: string[]; suggest?: string }): ReactElement {
   const app = useApp();
   const [name, setName] = useState(suggest);
   const [value, setValue] = useState("");
   const badName = name !== "" && !KEY_NAME.test(name);
+  const exists = taken.includes(name);
   const add = async (e: FormEvent): Promise<void> => {
     e.preventDefault();
-    if ((await app.call("secrets.set", { kind: "model", name, value })) === undefined) return;
+    if ((await app.call("secrets.set", { kind: "model", name, value, new: true })) === undefined) return;
     setValue("");
     setName("");
     toast.success(`Saved the API key ${name}.`);
@@ -179,7 +186,15 @@ export function AddKeyForm({ onAdded, suggest = "" }: { onAdded: (name: string) 
   };
   return (
     <form onSubmit={(e) => void add(e)} className="grid grid-cols-[1fr_1fr_auto] items-end gap-2">
-      <Label hint={badName ? "Lowercase letters, digits, '.', '_' and '-', starting with a letter or digit." : undefined}>
+      <Label
+        hint={
+          badName
+            ? "Lowercase letters, digits, '.', '_' and '-', starting with a letter or digit."
+            : exists
+              ? `A key named ${name} is saved already: use Replace under Settings › Environment, or pick another name.`
+              : undefined
+        }
+      >
         Name
         <Input value={name} onChange={(e) => setName(e.target.value.toLowerCase())} placeholder="openai-work" className="font-mono" autoComplete="off" spellCheck={false} />
       </Label>
@@ -187,7 +202,7 @@ export function AddKeyForm({ onAdded, suggest = "" }: { onAdded: (name: string) 
         Key
         <Input type="password" value={value} onChange={(e) => setValue(e.target.value)} autoComplete="off" spellCheck={false} />
       </Label>
-      <Button type="submit" disabled={name === "" || badName || value === ""}>
+      <Button type="submit" disabled={name === "" || badName || exists || value === ""}>
         Add key
       </Button>
     </form>
@@ -251,6 +266,7 @@ export function KeyPicker({
       ) : null}
       {adding ? (
         <AddKeyForm
+          taken={names}
           onAdded={(name) => {
             setAdding(false);
             onChange(keyRef({ mode: "secret", name }));

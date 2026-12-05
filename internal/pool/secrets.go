@@ -34,6 +34,8 @@ type secretsSetIn struct {
 	Kind  string `json:"kind"`
 	Name  string `json:"name"`
 	Value string `json:"value"`
+	// New is Add key's: a name already saved is refused, so only Replace changes a key's value.
+	New bool `json:"new,omitempty"`
 }
 
 // secretView is one secret as secrets.list shows it: its name, who uses it and when it was last
@@ -91,6 +93,9 @@ func (p *Pool) secretsSet(ctx context.Context, in secretsSetIn) (any, error) {
 	}
 	p.keySaveMu.Lock()
 	defer p.keySaveMu.Unlock()
+	if in.New && secrets.Exists(p.keyDir(), in.Kind, in.Name) {
+		return nil, invalid("a key named %s is saved already: use Replace under Settings › Environment, or pick another name", in.Name)
+	}
 	if err := secrets.Write(p.keyDir(), in.Kind, in.Name, in.Value); err != nil {
 		return nil, protocol.Errorf(protocol.CodeUnavailable, "%s", secrets.Scrub(err.Error(), in.Value))
 	}
@@ -229,8 +234,8 @@ func (p *Pool) secretsClear() bool {
 		}
 		slices.Sort(cleared)
 		for _, n := range append(slices.Clone(cleared), sshCleared...) {
-			if !slices.Contains(c.SecretsNotice, n) { // a run again after a crash adds nothing twice
-				c.SecretsNotice = append(c.SecretsNotice, n)
+			if !slices.Contains(c.SecretsCleared, n) { // a run again after a crash adds nothing twice
+				c.SecretsCleared = append(c.SecretsCleared, n)
 			}
 		}
 		if keychainOS == "darwin" {

@@ -284,7 +284,7 @@ func (p *Pool) settingsGet(_ context.Context, _ struct{}) (any, error) {
 	out["agent_permissions"] = p.agentPermissionsView()
 	out["sync"] = p.syncView()
 	out["backup"] = out["sync"]               // the old name, kept one release
-	out["secrets_notice"] = cfg.SecretsNotice // the clean setup's one-time notice; null once dismissed
+	out["secrets_cleared"] = cfg.SecretsCleared // the clean setup's one-time notice; null once dismissed
 	return out, nil
 }
 
@@ -294,8 +294,8 @@ type settingsIn struct {
 	// own config: from the app only (agents' CLI calls never reach settings.save).
 	AgentPermissions string `json:"agent_permissions,omitempty"`
 	EnableServe      bool   `json:"enable_serve,omitempty"`
-	// SecretsNoticeSeen dismisses the clean setup's notice of what to re-enter.
-	SecretsNoticeSeen bool `json:"secrets_notice_seen,omitempty"`
+	// SecretsClearedSeen dismisses the clean setup's notice of what to re-enter.
+	SecretsClearedSeen bool `json:"secrets_notice_seen,omitempty"`
 	// EnableServeHTTP serves plain HTTP on :80, whatever the tailnet's certificates (the Settings
 	// "Serve over HTTP" button). Its results come back under the serve_http keys.
 	EnableServeHTTP bool `json:"enable_serve_http,omitempty"`
@@ -312,8 +312,8 @@ func (p *Pool) settingsSave(ctx context.Context, in settingsIn) (any, error) {
 		if in.Tailscale != nil {
 			cfg.Network.Tailscale = strings.TrimRight(strings.TrimSpace(*in.Tailscale), "/")
 		}
-		if in.SecretsNoticeSeen {
-			cfg.SecretsNotice = nil
+		if in.SecretsClearedSeen {
+			cfg.SecretsCleared = nil
 		}
 		return nil
 	})

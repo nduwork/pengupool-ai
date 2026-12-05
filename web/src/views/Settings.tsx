@@ -19,7 +19,7 @@ import { pairBlocker, serveLine, type MuseRefusal, type MuseServe, type Tailscal
 import { RestartAllSheet } from "./RestartAllSheet";
 import { agentsRunning, busyNow, restartActive, restartLabel, restartSummary, type RestartItem } from "./restartAll";
 import { formatName, type RemovedModel } from "./triage";
-import { Environment, KeyPicker } from "./Environment";
+import { Environment, KeyPicker, SecretsNotice } from "./Environment";
 
 // Settings, one subpanel per topic: General (the host, updates, terminal history, the daily backup),
 // Agents (which are installed, Claude Code on Ollama), Environment (the API keys), Decision model,
@@ -64,6 +64,7 @@ export function Settings(): ReactElement {
         </nav>
         <div className="min-w-0 flex-1 overflow-auto">
           <div className="mx-auto max-w-3xl p-6">
+            <SecretsNotice />
             {section === "general" ? <General /> : null}
             {section === "agents" ? <Agents /> : null}
             {section === "environment" ? <Environment /> : null}
@@ -286,6 +287,12 @@ function Providers(): ReactElement {
       setDrafts(d);
     });
   }, [n]);
+  // A key added from the picker refreshes only the key list: the provider drafts, the picked key among
+  // them, stay as typed.
+  const refreshKeys = async (): Promise<void> => {
+    const r = await app.call<{ name: string }[]>("secrets.list", { kind: "model" });
+    if (r !== undefined) setData((d) => (d === null ? d : { ...d, keys: (r ?? []).map((k) => k.name) }));
+  };
   if (data === null) return <p className="text-label text-faint">Loading…</p>;
   const draft = drafts[type];
   const savedView = data.providers?.[type];
@@ -376,7 +383,7 @@ function Providers(): ReactElement {
           <Input value={draft.address} onChange={(e) => set("address", e.target.value)} className="font-mono" />
         </Label>
         {type !== "ollama" ? (
-          <KeyPicker value={draft.key_ref ?? ""} keys={data.keys ?? []} onChange={(r) => set("key_ref", r)} onAdded={() => setN(n + 1)} error={unchanged ? keyError : undefined} />
+          <KeyPicker value={draft.key_ref ?? ""} keys={data.keys ?? []} onChange={(r) => set("key_ref", r)} onAdded={() => void refreshKeys()} error={unchanged ? keyError : undefined} />
         ) : null}
         {type === "ollama" ? (
           <ProviderModel
