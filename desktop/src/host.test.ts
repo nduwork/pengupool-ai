@@ -120,8 +120,16 @@ test("storeDir: ~/.pengupool-ai for a new install, v2 when a store is there, PEN
     assert.equal(storeDir(), base);
     mkdirSync(join(base, "v2", "logs"), { recursive: true });
     assert.equal(storeDir(), base, "a v2 folder without a store is not one");
+    mkdirSync(join(base, "v2", "state.json"));
+    assert.equal(storeDir(), base, "a state.json folder is not a store");
+    rmSync(join(base, "v2", "state.json"), { recursive: true });
+    writeFileSync(join(base, "v2", "config.json"), "{}");
+    assert.equal(storeDir(), join(base, "v2"), "a v2 with only config.json (state.json moved aside) is still the store");
     writeFileSync(join(base, "v2", "state.json"), "{}");
     assert.equal(storeDir(), join(base, "v2"));
+    writeFileSync(join(base, "state.json"), "{}");
+    assert.equal(storeDir(), base, "a store in ~/.pengupool-ai wins over a later v2");
+    rmSync(join(base, "state.json"));
     process.env.PENGUPOOL_HOME = join(dir, "elsewhere");
     assert.equal(storeDir(), join(dir, "elsewhere", "v2"));
   } finally {

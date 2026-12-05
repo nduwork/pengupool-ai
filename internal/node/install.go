@@ -20,7 +20,7 @@ import (
 
 // storeDirSh is scripts/lib/store-dir.sh's store_dir, verbatim (TestStoreDirShMatchesTheScript): a
 // node's store, decided as store.DefaultDir does.
-const storeDirSh = `store_dir() { if [ -n "${PENGUPOOL_HOME:-}" ]; then echo "$PENGUPOOL_HOME/v2"; elif [ -f "$HOME/.pengupool-ai/v2/state.json" ]; then echo "$HOME/.pengupool-ai/v2"; else echo "$HOME/.pengupool-ai"; fi; }`
+const storeDirSh = `store_dir() { _sd_b="$HOME/.pengupool-ai"; _sd_s() { [ -f "$1/state.json" ] || [ -f "$1/state.json.bak" ] || [ -f "$1/config.json" ]; }; if [ -n "${PENGUPOOL_HOME:-}" ]; then printf '%s\n' "${PENGUPOOL_HOME%/}/v2"; elif ! _sd_s "$_sd_b" && _sd_s "$_sd_b/v2"; then printf '%s\n' "$_sd_b/v2"; else printf '%s\n' "$_sd_b"; fi; }`
 
 // startScript starts the node's daemon unless one answers, through the login shell so agents it
 // launches get the PATH the owner has in a terminal, and waits for it to come up. $1 is the

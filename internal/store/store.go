@@ -29,9 +29,11 @@ func (e *ErrCorrupt) Error() string {
 func (e *ErrCorrupt) Unwrap() error { return e.Err }
 
 // DefaultDir is the store directory when no --store is given. $PENGUPOOL_HOME/v2 when PENGUPOOL_HOME
-// is set. Otherwise ~/.pengupool-ai/v2 when a store is already there (its state.json: installs before
-// 0.12.4 keep theirs), else ~/.pengupool-ai itself. scripts/lib/store-dir.sh, desktop/src/host.ts
-// (storeDir) and internal/node's scripts decide the same way.
+// is set. Otherwise ~/.pengupool-ai when a store is there (from 0.12.4 on); else ~/.pengupool-ai/v2
+// when a store is there (installs before 0.12.4 keep theirs); else ~/.pengupool-ai. A folder holds a
+// store when any of state.json, its .bak or config.json is in it, so the choice sticks: a state.json
+// moved aside, or a v2 an older build makes later, never switches stores. scripts/lib/store-dir.sh,
+// desktop/src/host.ts (storeDir) and internal/node's scripts decide the same way.
 func DefaultDir() string {
 	if h := os.Getenv("PENGUPOOL_HOME"); h != "" {
 		return filepath.Join(h, "v2")
@@ -41,15 +43,20 @@ func DefaultDir() string {
 		home = "."
 	}
 	base := filepath.Join(home, ".pengupool-ai")
-	if v2 := filepath.Join(base, "v2"); fileExists(filepath.Join(v2, "state.json")) {
+	if v2 := filepath.Join(base, "v2"); !holdsStore(base) && holdsStore(v2) {
 		return v2
 	}
 	return base
 }
 
-func fileExists(p string) bool {
-	fi, err := os.Stat(p)
-	return err == nil && !fi.IsDir()
+// holdsStore: a store's files are in dir.
+func holdsStore(dir string) bool {
+	for _, f := range []string{StateFile, BackupFile, ConfigFile} {
+		if fi, err := os.Stat(filepath.Join(dir, f)); err == nil && !fi.IsDir() {
+			return true
+		}
+	}
+	return false
 }
 
 // IsHomeDefault reports whether dir is the owner's real store: PENGUPOOL_HOME must be unset and dir

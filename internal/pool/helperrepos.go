@@ -402,6 +402,11 @@ func (p *Pool) moveSessionCwd(s store.Session) error {
 	}
 	return p.update(func(st *store.State) error {
 		if i := sessionIndex(st, s.ID); i >= 0 && st.Sessions[i].Cwd == s.Cwd {
+			// Now, not the caller's snapshot: a Restore or resume during the clone may have started it in
+			// the old clone, and a running agent's folder never moves (nor does the clone go under it).
+			if st.Sessions[i].State == "running" {
+				return errors.New("it is still running")
+			}
 			st.Sessions[i].Cwd, st.Sessions[i].Branch = cwd, ""
 		}
 		return nil

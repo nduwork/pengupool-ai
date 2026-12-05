@@ -456,6 +456,23 @@ func TestMigrationKeepsAnOldCloneAPlainSessionUses(t *testing.T) {
 	}
 }
 
+// #172 review (F1): a session started in the old clone after the migration read its sessions (a Restore
+// during the clone) is not moved: its folder stays, and with it the clone.
+func TestASessionStartedDuringTheMigrationKeepsItsFolder(t *testing.T) {
+	c := newTestCatalog(t)
+	c.publish(map[string]string{"agents/x": ""})
+	clone, sk := oldClone(t, c, "x")
+	s := store.Session{ID: "late00000001", Name: "x", Harness: "claude", State: "exited", SkillID: sk.ID, Cwd: clone, StartedAt: time.Now()}
+	_ = c.p.st.Update(func(st *store.State) error { st.Sessions = append(st.Sessions, s); return nil })
+	_ = c.p.st.Update(func(st *store.State) error { st.Sessions[sessionIndex(st, s.ID)].State = "running"; return nil })
+	if err := c.p.moveSessionCwd(s); err == nil || !strings.Contains(err.Error(), "still running") { // s: the snapshot, exited
+		t.Fatalf("a running session was moved: %v", err)
+	}
+	if got, _ := c.p.session(s.ID); got.Cwd != clone {
+		t.Fatalf("its folder changed under it: %s", got.Cwd)
+	}
+}
+
 // Greptile on Ribo #54 (#5): repositories whose names slug alike, or that differ only by host, get
 // folders of their own.
 func TestRepoCloneDirsDoNotCollide(t *testing.T) {

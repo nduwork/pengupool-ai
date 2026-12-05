@@ -4,7 +4,7 @@
 // the bundled binary with the user's login-shell PATH. The host is never tied to the app's
 // lifetime: quitting the app leaves it, and every session, running.
 import { execFile, spawn } from "node:child_process";
-import { chmodSync, existsSync, mkdirSync, openSync, readFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, openSync, readFileSync, statSync } from "node:fs";
 import { homedir } from "node:os";
 import { join } from "node:path";
 
@@ -26,12 +26,14 @@ export interface Environment {
 }
 
 /** The store, decided as store.DefaultDir does (internal/store/store.go): $PENGUPOOL_HOME/v2 when set;
- * else ~/.pengupool-ai/v2 when a store is already there (its state.json); else ~/.pengupool-ai. */
+ * else ~/.pengupool-ai when a store is there; else ~/.pengupool-ai/v2 when a store is there; else
+ * ~/.pengupool-ai. A store: any of state.json, state.json.bak or config.json, as files. */
 export function storeDir(): string {
   const home = process.env.PENGUPOOL_HOME;
   if (home !== undefined && home !== "") return join(home, "v2");
   const base = join(homedir(), ".pengupool-ai");
-  return existsSync(join(base, "v2", "state.json")) ? join(base, "v2") : base;
+  const holds = (d: string): boolean => ["state.json", "state.json.bak", "config.json"].some((f) => statSync(join(d, f), { throwIfNoEntry: false })?.isFile() === true);
+  return !holds(base) && holds(join(base, "v2")) ? join(base, "v2") : base;
 }
 
 function run(file: string, args: string[], env: NodeJS.ProcessEnv, timeoutMs: number): Promise<string | null> {
