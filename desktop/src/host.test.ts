@@ -148,12 +148,27 @@ test("storeDir: ~/.pengupool-ai for a new install, v2 when a store is there, PEN
   }
 });
 
-// The owner token is never at rest: the daemon the app starts hands it over its pipe (fd 3), and the
-// app's own CLI calls pass it on stdin, never in argv. A stand-in binary and a throwaway store.
-test("Host: the token comes from the daemon's pipe and goes to the CLI on stdin only", async () => {
+// The owner token is never at rest: the daemon the app starts hands it over its pipe (fd 3) with its
+// bound address, and the app's own CLI calls pass it on stdin, never in argv, with the host's pid. The
+// run directory's address (what `web` prints) is never sent the token: any same-user process can
+// rewrite it. A stand-in binary, a throwaway store and two local servers.
+test("Host: the token comes from the daemon's pipe and goes only to that host", async () => {
   const { buildSync } = await import("esbuild");
+  const { createServer } = await import("node:http");
   const dir = mkdtempSync(join(tmpdir(), "pp-token-"));
   const prevHome = process.env.PENGUPOOL_HOME;
+  const listen = async (handler: (tok: string | undefined) => void): Promise<{ port: number; close: () => void }> => {
+    const srv = createServer((req, res) => {
+      const tok = req.headers["x-pengupool-token"] as string | undefined;
+      handler(tok);
+      res.end(JSON.stringify({ owner: tok === "tok-canary" }));
+    });
+    await new Promise<void>((r) => srv.listen(0, "127.0.0.1", r));
+    return { port: (srv.address() as { port: number }).port, close: () => srv.close() };
+  };
+  const decoySaw: (string | undefined)[] = [];
+  const real = await listen(() => {});
+  const decoy = await listen((tok) => decoySaw.push(tok));
   try {
     const out = join(dir, "host.mjs");
     buildSync({ entryPoints: [join(import.meta.dirname, "host.ts")], bundle: true, platform: "node", format: "esm", outfile: out, logLevel: "silent" });
@@ -162,19 +177,24 @@ test("Host: the token comes from the daemon's pipe and goes to the CLI on stdin 
     const bin = join(dir, "pengupool");
     writeFileSync(
       bin,
-      `#!/bin/sh\ncase "$1" in daemon) [ "$4 $5" = "--token-fd 3" ] && printf 'tok-canary\\n' >&3;; --owner-stdin) echo "argv: $*" > '${seen}'; read -r t; echo "stdin: $t" >> '${seen}'; echo '{}';; esac\n`,
+      `#!/bin/sh\ncase "$1" in daemon) [ "$4 $5" = "--token-fd 3" ] && printf 'tok-canary 127.0.0.1:${real.port}\\n' >&3;; web) echo 'http://127.0.0.1:${decoy.port}/';; --owner-stdin) echo "argv: $*" > '${seen}'; read -r t; echo "stdin: $t" >> '${seen}'; echo '{}';; esac\n`,
       { mode: 0o755 },
     );
     process.env.PENGUPOOL_HOME = join(dir, "home");
     const h = new Host(bin) as any;
     await h.start();
-    assert.equal(h.token, "tok-canary");
+    assert.deepEqual(await h.probe(), { url: `http://127.0.0.1:${real.port}`, token: "tok-canary" });
+    await h.waitDown(); // asks the store's address whether a host is up: with no token
+    assert.ok(decoySaw.length > 0 && decoySaw.every((t) => t === undefined), "the run directory's address got the token");
     await h.rpc("run.restorable", {});
     const got = readFileSync(seen, "utf8");
-    assert.match(got, /^argv: --owner-stdin rpc --store \S+ run\.restorable \{\}$/m);
+    assert.match(got, new RegExp(`^argv: --owner-stdin --host-pid ${h.pid} rpc --store \\S+ run\\.restorable \\{\\}$`, "m"));
+    assert.ok(h.pid > 0);
     assert.match(got, /^stdin: tok-canary$/m);
     assert.doesNotMatch(got.split("\n")[0], /tok-canary/);
   } finally {
+    real.close();
+    decoy.close();
     if (prevHome === undefined) delete process.env.PENGUPOOL_HOME;
     else process.env.PENGUPOOL_HOME = prevHome;
     rmSync(dir, { recursive: true, force: true });

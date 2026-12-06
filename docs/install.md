@@ -90,9 +90,9 @@ pengupool-ai serve
 
 The host listens on `127.0.0.1:7787` only, or on a free port if another host (another user's, say)
 already has 7787: `pengupool-ai server list` shows the address, and the tunnel line `serve` prints uses
-it. Once it's up, `serve` prints a signed-in link, plus the
-address and a token to paste on the sign-in page. They go to your terminal only, and the token is kept
-nowhere else: not on disk, not in a log, and no command prints it again. When `serve`'s output is a
+it. Once it's up, `serve` prints a signed-in link: open it in a browser, or paste it into the Mac app's
+Settings → SSH hosts to open this server from your Mac. It goes to your terminal only, and its token is
+kept nowhere else: not on disk, not in a log, and no command prints it again. When `serve`'s output is a
 file or a pipe, it prints the address alone. Inside an SSH login it also prints the tunnel to run on
 your own machine:
 
@@ -116,6 +116,10 @@ Your store is `~/.pengupool-ai` (or `$PENGUPOOL_HOME/v2`), as on a Mac. API keys
 are files in the store's `secrets/` folder that only your account can read; there is no Keychain.
 
 ### What works differently on Linux
+
+- **SSH hosts need `lsof` where the opening host runs.** Before an SSH host's token goes through the
+  forward, PenguPool checks with `lsof` that the forwarded port belongs to its own ssh connection.
+  macOS has it; a Linux host that opens SSH hosts needs it installed (your package manager's `lsof`).
 
 - **Open in Terminal, Move to Trash and every Reveal** (Reveal in Finder, Reveal session folder, the
   Data folder's Reveal in Settings → General and an agent's Reveal in the Helper hub) are macOS-only and

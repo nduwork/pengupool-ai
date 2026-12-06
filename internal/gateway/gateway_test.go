@@ -845,19 +845,29 @@ func TestWSRejectsMissingOrigin(t *testing.T) {
 	}
 }
 
-// No /ws answer may be cached: its URL holds the token, and a browser's disk cache would keep it.
+// No /ws or file-route answer may be cached, refusals included: the URL can hold the token, and a
+// browser's disk cache would keep it.
 func TestWSAnswersAreNotCached(t *testing.T) {
 	srv, _ := newTestServer(t, &fakeSessions{})
-	for _, tok := range []string{"wrong", srv.Token()} {
-		req, _ := http.NewRequest(http.MethodGet, "http://"+srv.HTTPAddr()+"/ws?"+TokenQuery+"="+tok, nil)
-		req.Header.Set("Origin", DesktopOrigin)
+	for _, c := range []struct{ method, path, tok, origin string }{
+		{"GET", "/ws", "wrong", DesktopOrigin},
+		{"GET", "/ws", srv.Token(), DesktopOrigin},
+		{"GET", "/api/files", "wrong", ""},
+		{"GET", "/api/files", srv.Token(), "http://evil.example"},
+		{"POST", "/api/files", srv.Token(), ""},
+		{"GET", "/api/files", srv.Token(), ""},
+	} {
+		req, _ := http.NewRequest(c.method, "http://"+srv.HTTPAddr()+c.path+"?"+TokenQuery+"="+c.tok, nil)
+		if c.origin != "" {
+			req.Header.Set("Origin", c.origin)
+		}
 		res, err := http.DefaultClient.Do(req)
 		if err != nil {
 			t.Fatal(err)
 		}
 		res.Body.Close()
 		if got := res.Header.Get("Cache-Control"); got != "no-store" {
-			t.Errorf("status %d: Cache-Control %q", res.StatusCode, got)
+			t.Errorf("%s %s: status %d, Cache-Control %q", c.method, c.path, res.StatusCode, got)
 		}
 	}
 }

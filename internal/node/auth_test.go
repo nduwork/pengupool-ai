@@ -394,6 +394,7 @@ func remoteHost(t *testing.T, tok string) string {
 // Connect signs in with the link the owner pasted, kept in memory only, and never installs, starts
 // or restarts PenguPool on the host nor asks it for a token.
 func TestConnectSignsInWithThePastedLink(t *testing.T) {
+	needLsof(t)
 	home := sshHost(t)
 	const tok = "canary-node-token-5f1e"
 	link := remoteHost(t, tok)
@@ -522,5 +523,56 @@ func TestSSHGetsOnlyWhatItNeeds(t *testing.T) {
 	got := sshEnv([]string{"PATH=/usr/bin", "HOME=/h", "SSH_AUTH_SOCK=/s", "LC_ALL=C", "OPENAI_API_KEY=sk-canary", "PENGUPOOL_TOKEN=t"})
 	if want := []string{"PATH=/usr/bin", "HOME=/h", "SSH_AUTH_SOCK=/s", "LC_ALL=C"}; !slices.Equal(got, want) {
 		t.Fatalf("ssh env %q, want %q", got, want)
+	}
+}
+
+// The forward's port is predictable: a port another process holds is never taken for this host's ssh
+// connection, so the token is not sent there.
+func TestListenerIsRefusesAnotherProcess(t *testing.T) {
+	needLsof(t)
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer ln.Close()
+	_, port, _ := net.SplitHostPort(ln.Addr().String())
+	ctx := context.Background()
+	if err := listenerIs(ctx, port, fmt.Sprint(os.Getpid())); err != nil {
+		t.Fatalf("our own listener: %v", err)
+	}
+	if err := listenerIs(ctx, port, fmt.Sprint(os.Getpid()+1)); err == nil || !strings.Contains(err.Error(), "held by another process") {
+		t.Fatalf("another process's listener: %v", err)
+	}
+}
+
+// The forward check runs before every health attempt: once it fails, nothing more is sent, even mid-retry.
+func TestHealthyChecksTheForwardBeforeEachAttempt(t *testing.T) {
+	var got int
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		got++
+		http.Error(w, "starting", http.StatusServiceUnavailable) // not up yet: healthy retries
+	}))
+	defer srv.Close()
+	checks := 0
+	err := healthy(context.Background(), protocol.HostConnection{URL: srv.URL, Token: "t"}, func() error {
+		checks++
+		if checks == 3 {
+			return errors.New("port held by another process")
+		}
+		return nil
+	})
+	if !errors.Is(err, errNotOurForward) || checks != 3 || got != 2 {
+		t.Fatalf("err %v, checks %d, requests %d: want the third check to stop it after 2 requests", err, checks, got)
+	}
+}
+
+// needLsof skips a test that checks the forward with lsof where none is installed (a bare container);
+// macOS and the CI runners have it.
+func needLsof(t *testing.T) {
+	t.Helper()
+	if _, err := exec.LookPath("lsof"); err != nil {
+		if _, err := os.Stat("/usr/sbin/lsof"); err != nil {
+			t.Skip("no lsof here")
+		}
 	}
 }

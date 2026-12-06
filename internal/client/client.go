@@ -14,6 +14,7 @@ import (
 	"net"
 	"sync"
 
+	"github.com/nduwork/pengupool-ai/internal/peercred"
 	"github.com/nduwork/pengupool-ai/internal/protocol"
 )
 
@@ -44,6 +45,10 @@ type Conn struct {
 // read it.
 var OwnerToken string
 
+// OwnerHostPID is the host the app started (--host-pid). The token goes only to a socket whose peer
+// is that process: an agent that replaced the socket file gets nothing.
+var OwnerHostPID int
+
 // Dial opens a unix-socket connection to a daemon (or worker) at socketPath. It does not send
 // hello; callers that want the handshake use Hello or Call.
 func Dial(ctx context.Context, socketPath string, kind protocol.ClientKind, name string) (*Conn, error) {
@@ -53,7 +58,9 @@ func Dial(ctx context.Context, socketPath string, kind protocol.ClientKind, name
 		return nil, fmt.Errorf("pengupool client: dial %s: %w", socketPath, err)
 	}
 	c := New(nc, kind, name)
-	c.token = OwnerToken
+	if OwnerToken != "" && OwnerHostPID > 0 && peercred.PeerPID(nc) == OwnerHostPID {
+		c.token = OwnerToken
+	}
 	return c, nil
 }
 

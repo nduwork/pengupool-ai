@@ -36,6 +36,8 @@ let current: HostConnection | null = null;
 /** The SSH host the app works in, or null for this machine, and its name for the window. */
 let envId: string | null = null;
 let envName = "";
+/** The SSH host's page is showing: a failed reconnect then never swaps this machine's host in under it. */
+let remoteShown = false;
 const envPath = (): string => join(app.getPath("userData"), "environment.json");
 
 function loadEnv(): void {
@@ -61,8 +63,16 @@ async function connect(): Promise<HostConnection | null> {
   const local = await host.ensure();
   if (envId === null || local === null) return local;
   try {
-    return await host.rpc<HostConnection>("node.connect", { id: envId });
+    const c = await host.rpc<HostConnection>("node.connect", { id: envId });
+    remoteShown = true;
+    return c;
   } catch (e) {
+    // A reconnect under the SSH host's page: no answer now (the renderer tries again), never this
+    // machine's host in its place. Only a switch or a start falls back to this machine.
+    if (remoteShown) {
+      console.error(`environment ${envId}: reconnect failed:`, e);
+      return null;
+    }
     const failed = envId;
     envId = null;
     saveEnv();
@@ -335,6 +345,7 @@ function installUpdate(dmg: string): void {
 }
 
 function switchTo(id: string | null, name = ""): void {
+  remoteShown = false;
   envId = id;
   envName = id === null ? "" : name;
   saveEnv();

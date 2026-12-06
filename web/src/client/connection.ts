@@ -79,6 +79,10 @@ export class Connection {
   private stopped = false;
   /** Bumped whenever a socket is superseded, so a stale socket's events are ignored. */
   private gen = 0;
+  /** In the desktop app: asks for the host's address and token again before each reconnect, so a
+   * dropped connection is never retried blindly at an address another process may have taken (an SSH
+   * host's forwarded port). Null: the host is not reachable now; try again later. */
+  refresh: (() => Promise<{ url: string; token: string } | null>) | undefined;
 
   constructor(opts: ConnectionOptions = {}) {
     this.opts = {
@@ -382,6 +386,16 @@ export class Connection {
 
   private async reconnect(): Promise<void> {
     if (this.stopped) return;
+    if (this.refresh !== undefined) {
+      const c = await this.refresh().catch(() => null);
+      if (this.stopped) return;
+      if (c === null) {
+        this.scheduleReconnect("the host is not available");
+        return;
+      }
+      this.opts.baseURL = c.url;
+      this.opts.token = c.token;
+    }
     if (await this.probeUnauthorized()) {
       this.gen++;
       this.setInfo({

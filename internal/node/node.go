@@ -425,12 +425,16 @@ func (m *Manager) Connect(ctx context.Context, id string) (protocol.HostConnecti
 	if err != nil {
 		return unavailable("%v", err)
 	}
+	// The local port is predictable: before each time the token goes there, make sure this host's ssh
+	// connection is what listens on it, not another process of this user.
 	c := protocol.HostConnection{URL: "http://127.0.0.1:" + port, Token: s.token}
-	if err := healthy(ctx, c); errors.Is(err, errNotOwner) {
+	if err := healthy(ctx, c, func() error { return m.forwardIsOurs(ctx, n, port) }); errors.Is(err, errNotOwner) {
 		m.mu.Lock()
 		delete(m.signin, id)
 		m.mu.Unlock()
 		return pasteAgain()
+	} else if errors.Is(err, errNotOurForward) {
+		return unavailable("%v", err)
 	} else if err != nil {
 		return unavailable("its host does not answer on port %s (is %s serve running there?): %v", s.port, DefaultCommand, err)
 	}
@@ -469,11 +473,58 @@ func (m *Manager) forward(ctx context.Context, n store.Node, remotePort string) 
 	return free, nil
 }
 
+var masterPID = regexp.MustCompile(`pid=(\d+)`)
+
+// forwardIsOurs checks that the forwarded loopback port is held by this host's ssh master connection
+// (the pid `ssh -O check` reports), and by nothing else.
+func (m *Manager) forwardIsOurs(ctx context.Context, n store.Node, port string) error {
+	out, _ := exec.CommandContext(ctx, "ssh", "-oControlPath="+m.controlPath(n.ID), "-O", "check", "--", n.Address).CombinedOutput()
+	pid := masterPID.FindStringSubmatch(string(out))
+	if pid == nil {
+		return errors.New("its ssh connection is not up")
+	}
+	return listenerIs(ctx, port, pid[1])
+}
+
+// listenerIs checks that every process listening on the loopback TCP port is pid.
+func listenerIs(ctx context.Context, port, pid string) error {
+	lsof, err := exec.LookPath("lsof")
+	if err != nil {
+		lsof = "/usr/sbin/lsof"
+	}
+	out, err := exec.CommandContext(ctx, lsof, "-nP", "-iTCP:"+port, "-sTCP:LISTEN", "-Fp").Output()
+	if err != nil {
+		return fmt.Errorf("can't tell what listens on port %s (lsof: %v)", port, err)
+	}
+	var held []string
+	for _, l := range strings.Split(string(out), "\n") {
+		if strings.HasPrefix(l, "p") {
+			held = append(held, l[1:])
+		}
+	}
+	if len(held) == 0 {
+		return fmt.Errorf("nothing listens on port %s", port)
+	}
+	for _, p := range held {
+		if p != pid {
+			return fmt.Errorf("port %s is held by another process (pid %s), not this host's ssh connection; the token was not sent", port, p)
+		}
+	}
+	return nil
+}
+
+// errNotOurForward: the forwarded port is not (or no longer) held by this host's ssh connection.
+var errNotOurForward = errors.New("the forwarded port")
+
 // healthy asks the forwarded host for its health with the token, as the app's own probe does: a host
-// that answers but not as the token's owner is errNotOwner.
-func healthy(ctx context.Context, c protocol.HostConnection) error {
+// that answers but not as the token's owner is errNotOwner. ours runs before every attempt, so the
+// token is never sent to a port another process has taken meanwhile.
+func healthy(ctx context.Context, c protocol.HostConnection, ours func() error) error {
 	var last error
 	for range 20 {
+		if err := ours(); err != nil {
+			return fmt.Errorf("%w: %v", errNotOurForward, err)
+		}
 		req, _ := http.NewRequestWithContext(ctx, http.MethodGet, c.URL+"/api/healthz", nil)
 		req.Header.Set("X-PenguPool-Token", c.Token)
 		res, err := http.DefaultClient.Do(req)

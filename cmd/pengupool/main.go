@@ -7,15 +7,18 @@ package main
 
 import (
 	"bufio"
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"time"
 
 	"github.com/nduwork/pengupool-ai/internal/client"
 	"github.com/nduwork/pengupool-ai/internal/harness"
 	"github.com/nduwork/pengupool-ai/internal/node"
+	"github.com/nduwork/pengupool-ai/internal/protocol"
 	"github.com/nduwork/pengupool-ai/internal/store"
 )
 
@@ -30,7 +33,7 @@ const help = `usage: pengupool <command> [options]
         API through Tailscale Serve.
   serve [--store DIR] [--http ADDR]
         the host in the foreground for a browser with no desktop app (a Linux server): once it
-        listens it prints the signed-in link, the address and the token to this terminal, never
+        listens it prints the signed-in link (its token changes each time) to this terminal, never
         the log; inside an SSH login also the ssh -N -L line that forwards the port. When a host
         already runs on the store, prints its address only: the token is shown once, in the
         terminal that started the host (run serve in tmux to keep it).
@@ -131,11 +134,15 @@ func main() {
 		os.Exit(node.Askpass(fifo, args))
 	}
 	// The desktop app's own calls (rpc, doctor) pass the owner token on stdin, one line, never in argv
-	// or the environment.
+	// or the environment, and the host it started (--host-pid): the token goes to no other process.
 	if len(args) > 0 && args[0] == "--owner-stdin" {
 		line, _ := bufio.NewReader(os.Stdin).ReadString('\n')
 		client.OwnerToken = strings.TrimSpace(line)
 		args = args[1:]
+		if len(args) > 1 && args[0] == "--host-pid" {
+			client.OwnerHostPID, _ = strconv.Atoi(args[1])
+			args = args[2:]
+		}
 	}
 	if len(args) == 0 {
 		fmt.Println(help)
@@ -200,7 +207,12 @@ func main() {
 		os.Exit(2)
 	}
 	if err != nil {
-		fmt.Fprintf(os.Stderr, "pengupool: %v\n", err)
+		var re *rpcError
+		if errors.As(err, &re) && re.code == protocol.CodeForbidden {
+			fmt.Fprintf(os.Stderr, "pengupool %s: %v\n", args[0], err) // refused: say which command
+		} else {
+			fmt.Fprintf(os.Stderr, "pengupool: %v\n", err)
+		}
 		os.Exit(exitCode(err))
 	}
 }

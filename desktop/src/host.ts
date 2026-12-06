@@ -82,35 +82,38 @@ export class Host {
 
   /** The owner token of the host this app started, from its pipe; in memory only. */
   private token: string | null = null;
+  /** That host's address and process id, from the same pipe and spawn: the token goes nowhere else. The
+   * run directory's address file and socket are any same-user process's to replace, so neither is
+   * trusted with the token. */
+  private addr: string | null = null;
+  private pid = 0;
 
   get cli(): string {
     return this.binary;
   }
 
-  /** The running host's address and its owner flag for the token held, if it answers its health check. */
-  private async health(): Promise<{ url: string; owner: boolean } | null> {
+  /** Whether a host answers at the address the store names (the run directory's file): sent no token. */
+  private async alive(): Promise<boolean> {
     const out = await run(this.binary, ["web", "--store", storeDir()], process.env, 3000);
-    if (out === null) return null;
-    let u: URL;
+    if (out === null) return false;
     try {
-      u = new URL(out);
+      return (await fetch(`${new URL(out).origin}/api/healthz`, { signal: AbortSignal.timeout(1500) })).ok;
     } catch {
-      return null;
-    }
-    try {
-      const res = await fetch(`${u.origin}/api/healthz`, { headers: { "X-PenguPool-Token": this.token ?? "" }, signal: AbortSignal.timeout(1500) });
-      if (!res.ok) return null;
-      return { url: u.origin, owner: ((await res.json()) as { owner?: boolean }).owner === true };
-    } catch {
-      return null;
+      return false;
     }
   }
 
-  /** The running host's address and token, if it answers its health check and takes the token this
-   * app holds (a host of another store, or one this app did not start, does not). */
+  /** The host this app started, if it answers at the address it handed over and takes its token. */
   async probe(): Promise<HostConnection | null> {
-    const h = await this.health();
-    return h !== null && h.owner && this.token !== null ? { url: h.url, token: this.token } : null;
+    if (this.token === null || this.addr === null) return null;
+    const url = `http://${this.addr}`;
+    try {
+      const res = await fetch(`${url}/api/healthz`, { headers: { "X-PenguPool-Token": this.token }, signal: AbortSignal.timeout(1500) });
+      if (!res.ok || ((await res.json()) as { owner?: boolean }).owner !== true) return null;
+    } catch {
+      return null;
+    }
+    return { url, token: this.token };
   }
 
   /** Starts the host detached from the app; its output goes to logs/daemon.log. */
@@ -127,17 +130,18 @@ export class Host {
         // best effort: the host tightens the store again when it opens it
       }
     }
-    this.token = null;
+    this.token = this.addr = null;
     const child = spawn(this.binary, ["daemon", "--store", dir, "--token-fd", "3"], {
       env: await userEnv(),
       detached: true,
       stdio: ["ignore", log, log, "pipe"],
     });
     child.unref();
-    // The daemon writes the token once, then closes its end; one that cannot start closes it unwritten.
+    this.pid = child.pid ?? 0;
+    // The daemon writes the token and its bound address once, then closes its end; one that cannot start closes it unwritten.
     // Node's "pipe" is a Unix socketpair, which another process can't reopen through /proc/<pid>/fd.
     const pipe = child.stdio[3] as Readable;
-    this.token = await new Promise<string | null>((resolve) => {
+    const line = await new Promise<string | null>((resolve) => {
       let buf = "";
       const done = (t: string | null): void => {
         clearTimeout(timer);
@@ -153,6 +157,8 @@ export class Host {
       pipe.on("end", () => done(null));
       pipe.on("error", () => done(null));
     });
+    const [token, addr] = (line ?? "").split(" ");
+    if (token && addr && /^127\.0\.0\.1:\d+$/.test(addr)) [this.token, this.addr] = [token, addr];
   }
 
   /**
@@ -240,12 +246,12 @@ export class Host {
   }
 
   private async waitDown(): Promise<void> {
-    for (let i = 0; i < 50 && (await this.health()) !== null; i++) await new Promise((r) => setTimeout(r, 100));
+    for (let i = 0; i < 50 && (await this.alive()); i++) await new Promise((r) => setTimeout(r, 100));
   }
 
   /** Runs the CLI as the owner: the token goes on its stdin (--owner-stdin), never in argv or the environment. */
   owner(args: string[], env: NodeJS.ProcessEnv, timeout: number, cb: (err: ExecFileException | null, stdout: string, stderr: string) => void): void {
-    const c = execFile(this.binary, ["--owner-stdin", ...args], { env, timeout }, cb);
+    const c = execFile(this.binary, ["--owner-stdin", "--host-pid", String(this.pid), ...args], { env, timeout }, cb);
     c.stdin?.end(`${this.token ?? ""}\n`);
   }
 
@@ -276,7 +282,7 @@ export class Host {
   /** Finishes the owner's Shut down: host.shutdown has stopped every session and is stopping the host.
    * Waits for it to go (300 probes, 100 ms apart), then stops whatever is left. */
   async shutdown(): Promise<void> {
-    for (let i = 0; i < 300 && (await this.health()) !== null; i++) await new Promise((r) => setTimeout(r, 100));
+    for (let i = 0; i < 300 && (await this.alive()); i++) await new Promise((r) => setTimeout(r, 100));
     await this.stop();
     await this.waitDown();
   }

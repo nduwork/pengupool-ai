@@ -18,7 +18,7 @@ func dialDaemon(ctx context.Context, dir string, kind protocol.ClientKind, name 
 	if err != nil {
 		return nil, fmt.Errorf("%w\nis the daemon running? start it with: pengupool daemon", err)
 	}
-	if _, err := c.Hello(); err != nil {
+	if _, err := replied(c.Hello()); err != nil {
 		c.Close()
 		return nil, err
 	}
@@ -27,7 +27,7 @@ func dialDaemon(ctx context.Context, dir string, kind protocol.ClientKind, name 
 
 // listSessions asks the daemon for every session it knows.
 func listSessions(ctx context.Context, c *client.Conn) ([]sessionRow, error) {
-	reply, err := c.Call(ctx, &protocol.Message{Type: protocol.TypeSessionList})
+	reply, err := replied(c.Call(ctx, &protocol.Message{Type: protocol.TypeSessionList}))
 	if err != nil {
 		return nil, err
 	}

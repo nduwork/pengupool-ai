@@ -15,16 +15,22 @@ import (
 	"github.com/nduwork/pengupool-ai/internal/term"
 )
 
+// The banner gives the signed-in link, says the token changes each time, and never asks to paste a
+// bare token where there is no field for one.
 func TestBannerGivesTheLinkTheAddressAndTheToken(t *testing.T) {
 	b := bannerText("PenguPool is running", "127.0.0.1:7787", "tok123", false, "me", "box")
 	for _, want := range []string{
 		"http://127.0.0.1:7787/#token=tok123",
-		"Or open http://127.0.0.1:7787/ and paste this token:\n\n    tok123",
+		"Settings → SSH hosts",
+		"changes each time this host starts",
 		"pengupool server stop 7787",
 	} {
 		if !strings.Contains(b, want) {
 			t.Errorf("banner lacks %q:\n%s", want, b)
 		}
+	}
+	if strings.Contains(b, "paste this token") || strings.Count(b, "tok123") != 1 {
+		t.Errorf("the banner shows the bare token or asks to paste it:\n%s", b)
 	}
 	if strings.Contains(b, "ssh -N -L") {
 		t.Errorf("a local banner shows a port forward:\n%s", b)

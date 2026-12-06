@@ -123,6 +123,8 @@ func (s *Server) handleRaw(w http.ResponseWriter, r *http.Request) {
 // and resolves the session it names.
 func (s *Server) owner(next func(http.ResponseWriter, *http.Request, store.Session)) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
+		// The token may be in the URL (a preview's ?token=): no answer here may be cached, refusals included.
+		w.Header().Set("Cache-Control", "no-store")
 		if r.Method != http.MethodGet {
 			http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
 			return

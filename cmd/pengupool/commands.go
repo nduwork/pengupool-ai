@@ -264,11 +264,6 @@ func runHost(name string, args []string, printLink bool) error {
 	if err != nil {
 		return err
 	}
-	if tokenFD > 0 {
-		if err := handOverToken(tokenFD, srv.Token()); err != nil {
-			return err
-		}
-	}
 	pool.HTTPAddr = srv.HTTPAddr
 	go pl.HealTailscaleServe(ctx)  // re-serve after a port change; owner's home only
 	go pl.WatchTailscaleServe(ctx) // then keep Serve and its name current, every minute
@@ -287,6 +282,13 @@ func runHost(name string, args []string, printLink bool) error {
 	go func() {
 		for range 200 {
 			if bound := srv.HTTPAddr(); bound != "" {
+				if tokenFD > 0 {
+					// The token and the address the host bound: the app trusts that address only, never
+					// the run directory's address file, which any process of this user can rewrite.
+					if err := handOverToken(tokenFD, srv.Token()+" "+bound); err != nil {
+						logf("%v", err)
+					}
+				}
 				os.WriteFile(filepath.Join(dir, "run", "hub.addr"), []byte(bound+"\n"), 0o600)
 				logf("host listening on %s", bound)
 				logf("unix socket %s", srv.SocketPath())
@@ -305,6 +307,9 @@ func runHost(name string, args []string, printLink bool) error {
 			time.Sleep(10 * time.Millisecond)
 		}
 		logf("warning: HTTP listener did not report a bound address")
+		if tokenFD > 0 {
+			os.NewFile(uintptr(tokenFD), "token-fd").Close() // the app sees the end: no host to sign in to
+		}
 	}()
 
 	select {
@@ -338,8 +343,8 @@ func lanInConfig(dir string) bool {
 	return err == nil && json.Unmarshal(b, &c) == nil && c.Network.LAN
 }
 
-// handOverToken writes the owner token once to the app's inherited pipe and closes it: the app that
-// started this host is the only one that ever gets it from the daemon.
+// handOverToken writes the owner token (and the bound address) once to the app's inherited socket
+// and closes it: the app that started this host is the only one that ever gets it from the daemon.
 func handOverToken(fd int, token string) error {
 	f := os.NewFile(uintptr(fd), "token-fd")
 	if f == nil {
@@ -399,8 +404,8 @@ func bannerText(headline, addr, token string, overSSH bool, user, host string) s
 		// Nothing more: without a terminal this text may be a log, and the forward line is no use there.
 		return b.String()
 	}
-	fmt.Fprintf(&b, "Open this link in a browser:\n\n    http://%s/#token=%s\n\n", addr, token)
-	fmt.Fprintf(&b, "Or open http://%s/ and paste this token:\n\n    %s\n\n", addr, token)
+	fmt.Fprintf(&b, "Open this link in a browser, or paste it in the PenguPool app (Settings → SSH hosts) to open this host from your Mac:\n\n    http://%s/#token=%s\n\n", addr, token)
+	b.WriteString("The token in it changes each time this host starts, and is shown only here.\n\n")
 	if overSSH {
 		_, port, _ := net.SplitHostPort(addr)
 		if user == "" {
@@ -539,12 +544,12 @@ func rawNew(store, name, cwd string, command []string) error {
 		return err
 	}
 	defer conn.Close()
-	reply, err := conn.Call(ctx, &protocol.Message{Type: protocol.TypeSessionCreate, Name: name, Cwd: cwd, Command: command, Cols: 80, Rows: 24})
+	reply, err := replied(conn.Call(ctx, &protocol.Message{Type: protocol.TypeSessionCreate, Name: name, Cwd: cwd, Command: command, Cols: 80, Rows: 24}))
 	if err != nil {
 		return err
 	}
-	if reply.Type == protocol.TypeError || len(reply.Sessions) != 1 {
-		return fmt.Errorf("create refused: %s: %s", reply.Code, reply.Message)
+	if len(reply.Sessions) != 1 {
+		return errors.New("the host started no session")
 	}
 	s := reply.Sessions[0]
 	fmt.Printf("%s\t%s\t%s\n", s.ID, s.Name, s.Cwd)
@@ -608,7 +613,7 @@ func cmdKill(args []string) error {
 	if err != nil {
 		return err
 	}
-	if _, err := c.Call(ctx, &protocol.Message{Type: protocol.TypeSessionKill, SessionID: s.ID}); err != nil {
+	if _, err := replied(c.Call(ctx, &protocol.Message{Type: protocol.TypeSessionKill, SessionID: s.ID})); err != nil {
 		return err
 	}
 	fmt.Printf("stopped %s (%s)\n", shortID(s.ID), s.Name)
