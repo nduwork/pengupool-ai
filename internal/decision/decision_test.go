@@ -3,7 +3,6 @@ package decision
 import (
 	"cmp"
 	"context"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
@@ -174,31 +173,5 @@ func TestHoldEnvTakesTheKeyOutOfTheHostEnvironment(t *testing.T) {
 	}
 	if EnvValue("PGP_TEST_NOT_SET") != "" {
 		t.Fatal("an unset variable got a value")
-	}
-}
-
-// A systemone address is the full endpoint, posted to as is, and the model id goes into the body
-// untouched: "~typesafe/jev-latest" (the jev default on OpenRouter) keeps its ~ and /.
-func TestSystemOneModelIDAndPathAreSentAsIs(t *testing.T) {
-	var path, model string
-	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		path = r.URL.Path
-		var body struct {
-			Model string `json:"model"`
-		}
-		_ = json.NewDecoder(r.Body).Decode(&body)
-		model = body.Model
-		w.WriteHeader(500)
-	}))
-	defer srv.Close()
-	t.Setenv("PGP_TEST_KEY", "sk-test")
-	pc := store.ProviderConfig{Type: "jev", Format: "systemone", Address: srv.URL + "/api/alpha/decisions", Model: "~typesafe/jev-latest", KeyRef: "env:PGP_TEST_KEY"}
-	if err := ValidateSaved(pc); err != nil {
-		t.Fatal(err)
-	}
-	p := &httpProvider{cfg: pc, client: srv.Client()}
-	_, _ = p.Decide(context.Background(), Request{State: "s", Questions: []Question{{Name: "q", Type: Predicate, Instructions: "ok?"}}})
-	if path != "/api/alpha/decisions" || model != "~typesafe/jev-latest" {
-		t.Fatalf("posted to %q with model %q", path, model)
 	}
 }

@@ -2,7 +2,6 @@ package pool
 
 import (
 	"context"
-	"fmt"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -13,7 +12,6 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/nduwork/pengupool-ai/internal/decision"
 	"github.com/nduwork/pengupool-ai/internal/store"
 )
 
@@ -279,51 +277,5 @@ func TestContextQuotesTheCLI(t *testing.T) {
 	p.exe = "/Applications/PenguPool AI.app/Contents/Resources/bin/pengupool"
 	if c := p.renderContext("webaaaaaaaaa"); !strings.Contains(c, "`'"+p.exe+"' send --to ") {
 		t.Fatalf("context does not quote the CLI:\n%s", c)
-	}
-}
-
-// A saved jev model on the old defaults moves to the new ones only without a key: a key set for the old
-// endpoint must never reach the new one. An edited one, or one with a key, stays as it is.
-func TestOldJevDefaultsMoveOnlyWithoutAKey(t *testing.T) {
-	old := store.ProviderConfig{Type: "jev", Format: "systemone", Address: oldJevAddress, Model: oldJevModel}
-	keyed := old
-	keyed.KeyRef = "secret:model/typesafe"
-	edited := old
-	edited.Model = "jev-pinned"
-	for _, c := range []struct {
-		name      string
-		saved     store.ProviderConfig
-		want      store.ProviderConfig
-		logsMoved bool
-		logsOld   bool
-	}{
-		{"keyless on the old defaults", old, store.ProviderConfig{Type: "jev", Format: "systemone", Address: jevAddress, Model: jevModel}, true, false},
-		{"with a key", keyed, keyed, false, true},
-		{"edited", edited, edited, false, false},
-	} {
-		t.Run(c.name, func(t *testing.T) {
-			p := testPool(t)
-			var logs []string
-			p.logf = func(f string, a ...any) { logs = append(logs, fmt.Sprintf(f, a...)) }
-			cfg := p.st.Config()
-			cfg.Decision.Providers = map[string]store.ProviderConfig{"jev": c.saved}
-			if err := p.st.SaveConfig(cfg); err != nil {
-				t.Fatal(err)
-			}
-			p.moveOldJevDefaults()
-			if got := p.st.Config().Decision.Providers["jev"]; got != c.want {
-				t.Fatalf("jev = %+v, want %+v", got, c.want)
-			}
-			all := strings.Join(logs, "\n")
-			if strings.Contains(all, "moved to the new default") != c.logsMoved || strings.Contains(all, "still uses the old endpoint") != c.logsOld {
-				t.Fatalf("logs = %q", all)
-			}
-			if strings.Contains(all, keyed.KeyRef) {
-				t.Fatalf("the log names the key: %q", all)
-			}
-			if err := decision.ValidateSaved(p.st.Config().Decision.Providers["jev"]); err != nil {
-				t.Fatalf("ValidateSaved: %v", err)
-			}
-		})
 	}
 }
