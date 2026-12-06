@@ -86,7 +86,7 @@ func (p *Pool) providers(_ context.Context, _ struct{}) (any, error) {
 	c := p.st.Config().Decision
 	defaults := map[string]store.ProviderConfig{
 		"ollama": {Type: "ollama", Format: "ollama-systemone", Address: "http://127.0.0.1:11434", Model: defaultOllamaModel},
-		"jev":    {Type: "jev", Format: "systemone", Address: "https://api.typesafe.ai/v1/systemone", Model: "jev-latest"},
+		"jev":    {Type: "jev", Format: "systemone", Address: "https://openrouter.ai/api/alpha/decisions", Model: "~typesafe/jev-latest"},
 	}
 	checked := []string{}
 	p.mu.Lock()
