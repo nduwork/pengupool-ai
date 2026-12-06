@@ -73,6 +73,8 @@ func (p *Pool) ghRunFor(ctx context.Context, limit time.Duration, dir string, ar
 	ctx, cancel := context.WithTimeout(ctx, limit)
 	defer cancel()
 	cmd := exec.CommandContext(ctx, bin, args...)
+	// A child gh leaves behind can hold stdout open past the kill; don't wait on it.
+	cmd.WaitDelay = time.Second
 	cmd.Dir, cmd.Env = dir, append(p.hostEnv(), "GH_PROMPT_DISABLED=1", "GH_NO_UPDATE_NOTIFIER=1", "NO_COLOR=1")
 	var out, errb bytes.Buffer
 	cmd.Stdout, cmd.Stderr = &out, &errb

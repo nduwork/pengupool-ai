@@ -85,6 +85,18 @@ func TestWaitHandshakeNamesTheExitCodeOfAProgramThatExitsAtOnce(t *testing.T) {
 		t.Fatalf("waitHandshake: %v", err)
 	}
 
+	// The poll can read the exit-code handshake before the exit itself is seen: still the same
+	// error, never a handshake for a session whose program already ended.
+	path = filepath.Join(t.TempDir(), "early.json")
+	code := 3
+	if err := session.WriteHandshake(path, session.Handshake{SessionID: "s", Pid: 4242, ExitCode: &code}); err != nil {
+		t.Fatal(err)
+	}
+	_, err = (&Hub{}).waitHandshake(context.Background(), path, 4242, make(chan error))
+	if err == nil || !strings.Contains(err.Error(), "it exited right after starting (exit code 3)") {
+		t.Fatalf("waitHandshake with the exit code already written: %v", err)
+	}
+
 	// No handshake at all, and a worker that exited cleanly: no "<nil>" in the message.
 	exited <- nil
 	_, err = (&Hub{}).waitHandshake(context.Background(), filepath.Join(t.TempDir(), "none.json"), 4242, exited)

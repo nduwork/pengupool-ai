@@ -12,6 +12,7 @@ import (
 	"sync"
 	"sync/atomic"
 	"syscall"
+	"time"
 
 	"github.com/nduwork/pengupool-ai/internal/protocol"
 	"github.com/nduwork/pengupool-ai/internal/term"
@@ -234,8 +235,21 @@ func cmdAttach(args []string) error {
 	// provoking an error, and takes the lease up again only through lease.changed (review K10).
 	resizes := make(chan os.Signal, 1)
 	signal.Notify(resizes, syscall.SIGWINCH)
-	defer signal.Stop(resizes)
+	// The goroutine is joined before returning: a SIGWINCH still buffered at detach must not run
+	// term.Size on a terminal the caller is about to close. Closing after Stop is safe: Stop
+	// guarantees no further sends. The wait is bounded so a resize write stuck on a stalled daemon
+	// cannot hold the detach.
+	resizeDone := make(chan struct{})
+	defer func() {
+		signal.Stop(resizes)
+		close(resizes)
+		select {
+		case <-resizeDone:
+		case <-time.After(time.Second):
+		}
+	}()
 	go func() {
+		defer close(resizeDone)
 		for range resizes {
 			if !leaseHeld.Load() {
 				continue

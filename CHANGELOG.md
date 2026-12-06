@@ -6,6 +6,8 @@ Every PenguPool AI release, newest first. Each entry describes that release as i
 
 - **Messages name the command to run on a Linux server.** `web` with no host running, the browser's **Shut down** hint and the daemon log's line for the browser app said `pengupool daemon` and `pengupool web`; on a Linux server they now say `pengupool-ai serve` and `pengupool-ai web`.
 - **The desktop app no longer restarts a current host by reading `run/host.version` mid-write.** The host wrote that file in place, so for a moment it was empty, and the app takes an empty version for another build. The host now writes a temp file and renames it into place, so the app always reads a whole line.
+- **A program that exits at once always fails the session start with its exit code.** The host sometimes read the worker's handshake after the program had already exited and recorded the session as started; it now reports "it exited right after starting (exit code N)" every time.
+- **Host GitHub CLI calls no longer wait on a process `gh` leaves behind.** A child still holding `gh`'s output open (a credential helper, say) kept an update check or release download waiting until it ended; the host now stops waiting a second after `gh` itself exits.
 
 ## 0.13.0
 

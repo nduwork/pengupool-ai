@@ -973,7 +973,8 @@ func TestWorkerResizeAppliesToPTY(t *testing.T) {
 	if resized.begin.Generation != attached.Generation+1 || resized.begin.Cols != 100 || resized.begin.Rows != 30 {
 		t.Fatalf("resize snapshot = %+v", resized.begin)
 	}
-	if text := c.readText("30 100"); !strings.Contains(string(text), "30 100") {
+	// stty's reply may land before the pump runs, inside the resize snapshot rather than after it.
+	if text := c.waitText(resized.data, "30 100"); !strings.Contains(string(text), "30 100") {
 		t.Fatalf("pty did not report the resized geometry: %q", text)
 	}
 }
@@ -1043,8 +1044,11 @@ func TestWorkerPausedClientFallsOutOfRing(t *testing.T) {
 	// A 64 KiB ring cannot hold what a paused client still owes itself, so resuming it must send a
 	// snapshot rather than a replay with a hole in it (docs/protocol/v1.md section 5).
 	// After the burst the program keeps printing, so live output exists to check after the resync
-	// however fast the burst drained while the client was paused.
-	trickle := strings.Replace(bigOutput, "sleep 30", "while :; do printf '0123456789\\n'; sleep 0.2; done", 1)
+	// however fast the burst drained while the client was paused. The program marks the burst's end
+	// so the ack waits for it: acked earlier (a slow -race runner), the pending offset is still in
+	// the ring and the worker rightly replays instead.
+	burstDone := filepath.Join(t.TempDir(), "burst-done")
+	trickle := strings.Replace(bigOutput, "sleep 30", "touch '"+burstDone+"'; while :; do printf '0123456789\\n'; sleep 0.2; done", 1)
 	tw := startWorkerRing(t, []string{"/bin/sh", "-c", trickle}, 64<<10)
 
 	c := dialWorker(t, tw.sock)
@@ -1068,7 +1072,16 @@ func TestWorkerPausedClientFallsOutOfRing(t *testing.T) {
 		t.Fatalf("flow control did not pause a %d byte client", received)
 	}
 
-	// Acknowledging resumes the client, whose pending offset has long fallen out of the ring.
+	// Acknowledging resumes the client, whose pending offset has long fallen out of the ring: the
+	// child only gets past the burst once the worker has read all but a PTY buffer of it.
+	for deadline := time.Now().Add(testTimeout); ; time.Sleep(20 * time.Millisecond) {
+		if _, err := os.Stat(burstDone); err == nil {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatal("the program never finished its burst")
+		}
+	}
 	c.sendFrame(protocol.FrameAck, 1, next, nil)
 	snap := c.readSnapshot()
 	if snap.begin.Generation != attached.Generation {
