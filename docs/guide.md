@@ -85,7 +85,7 @@ A decision model's **API key** picks one of:
 - **a saved key**, by name (or **Add a key…** to save one on the spot);
 - **Environment variable…**, a variable such as `OPENAI_API_KEY` read from the host's own environment
   at each call. The app starts the host with a clean environment, so this is for a host you start
-  yourself (`pengupool daemon` from a shell, systemd or a container). If the variable isn't set, the
+  yourself (`pengupool daemon` from a shell or a container, or `pengupool-ai serve` or the systemd unit on a Linux server). If the variable isn't set, the
   model shows *isn't set in the host's environment*. The variable is removed from every session's
   environment.
 

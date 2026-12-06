@@ -150,7 +150,7 @@ are files in the store's `secrets/` folder that only your account can read; ther
   binary and restarts a running host on the same address, and prints the new link in your terminal (or
   says to run `pengupool-ai web`). Agent sessions keep running. For a host run by systemd, see above.
 - **Restart host** in Settings → General is the desktop app's and is off in a browser. Stop the host with
-  Ctrl-C, `pengupool-ai server stop 7787` or `systemctl --user stop pengupool`, and start it again with
+  Ctrl-C, `pengupool-ai server stop <port>` (its port, as `pengupool-ai server list` shows) or `systemctl --user stop pengupool`, and start it again with
   `pengupool-ai serve` (or `systemctl --user start pengupool`); sessions keep running. **Shut down**
   stops every session too.
 

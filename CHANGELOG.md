@@ -4,7 +4,7 @@ Every PenguPool AI release, newest first. Each entry describes that release as i
 
 ## Unreleased
 
-- **Messages name the command to run on a Linux server.** `web` with no host running, the browser's **Shut down** hint and the daemon log's line for the browser app said `pengupool daemon` and `pengupool web`; through the installed link they now say `pengupool-ai serve` and `pengupool-ai web`.
+- **Messages name the command to run on a Linux server.** `web` with no host running, the browser's **Shut down** hint and the daemon log's line for the browser app said `pengupool daemon` and `pengupool web`; on a Linux server they now say `pengupool-ai serve` and `pengupool-ai web`.
 - **The desktop app no longer restarts a current host by reading `run/host.version` mid-write.** The host wrote that file in place, so for a moment it was empty, and the app takes an empty version for another build. The host now writes a temp file and renames it into place, so the app always reads a whole line.
 
 ## 0.13.0

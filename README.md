@@ -1,6 +1,6 @@
 <p align="center"><img src="assets/logo.svg" width="96" alt="PenguPool AI"></p>
 
-<p align="center">PenguPool brings your coding-agent team, your preferences and its waiting questions into one workspace. Run the agents you already use on your Mac as a team, say how you work once, and answer what waits on you from the Mac or your phone.</p>
+<p align="center">PenguPool brings your coding-agent team, your preferences and its waiting questions into one workspace. Run the agents you already use as a team, on your Mac or a Linux server, say how you work once, and answer what waits on you from the app or your phone.</p>
 
 <p align="center">
   <a href="https://github.com/nduwork/pengupool-ai/releases/latest">Download</a> ·
@@ -16,7 +16,7 @@
 browser. The host runs coding agents (Claude Code, Grok, Codex, pi, OMP), each in its own terminal session that outlives the app, and groups them into teams: a lead,
 builders that own a repository, and helpers from the Helper hub. Every agent gets the owner's
 recorded preferences (the Compass) in its context. Questions that need the owner are collected in one
-place and can be answered on the Mac or from the paired Muse app.
+place and can be answered in the app or from the paired Muse app.
 
 **Run it.** macOS on Apple Silicon. Download `PenguPool-AI-<version>-mac-arm64.dmg` from the
 [latest release](https://github.com/nduwork/pengupool-ai/releases/latest), drag the app onto

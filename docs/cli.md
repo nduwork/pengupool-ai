@@ -17,7 +17,7 @@ cover the common ones. The store is `~/.pengupool-ai` (override with
 | `ls [--json]` | List sessions |
 | `attach <session>` | Attach this terminal to a session |
 | `kill <session>` | Stop a session |
-| `web [--store DIR]` | Print the signed-in browser link for the running host (the token is in it, so it goes only to your terminal) |
+| `web [--store DIR]` | Print the signed-in browser link for the running host. The token is in it, so keep it out of logs and shared output |
 | `doctor [--fix [--yes]] [--restore [ID]]` | Check this machine: agent CLIs, the Keychain items left to clear after an upgrade (macOS), what reaches the Compass |
 | `experience export FILE` / `experience import FILE` | Back up or restore helpers' journals |
 | `daemon [--store DIR] [--http ADDR]` | Run the host yourself (the app normally does this; on a Linux server, a systemd user service can). `--http` takes a loopback address (`:PORT` means `127.0.0.1:PORT`); without it, `127.0.0.1:7787`, or a free port if that is taken |

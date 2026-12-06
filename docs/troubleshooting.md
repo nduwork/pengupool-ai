@@ -32,7 +32,8 @@ them again. A session that was already running may need a restart to pick the ru
 
 Settings → General → **Restart host**. Sessions keep running and are picked up again. If the app
 can't start the host at all, quit and reopen the app. In a browser (a Linux server), **Restart host** is
-off: stop the host with Ctrl-C or `pengupool-ai server stop 7787` and run `pengupool-ai serve` again.
+off: stop the host with Ctrl-C or `pengupool-ai server stop <port>` (its port, as `pengupool-ai server list` shows) and run
+`pengupool-ai serve` again.
 
 ## On a Linux server
 
