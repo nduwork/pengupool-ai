@@ -343,9 +343,10 @@ func TestAttachAcksLargeOutput(t *testing.T) {
 	waitFor(t, 5*time.Second, "the lease holder's query reply to be forwarded", func() bool {
 		return d.inputSeen("\x1b[?1;2c")
 	})
-	if !d.inputSeen("hi") {
-		t.Fatal("plain input was not forwarded while holding the lease")
-	}
+	// The two writes may reach the daemon as separate frames: wait for the second too.
+	waitFor(t, 5*time.Second, "plain input to be forwarded while holding the lease", func() bool {
+		return d.inputSeen("hi")
+	})
 
 	// Ctrl-\ detaches; the session keeps running.
 	if _, err := h.ptmx.Write([]byte{0x1c}); err != nil {

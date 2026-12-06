@@ -748,3 +748,19 @@ esac
 		t.Fatal("ghCred is empty with gh installed")
 	}
 }
+
+// A gh that exits but leaves a child holding stdout open must not hold the call until the child
+// ends: WaitDelay stops waiting for the pipe a second after gh itself exits.
+func TestGhRunForDoesNotWaitOnAChildHoldingStdout(t *testing.T) {
+	p := testPool(t)
+	dir := t.TempDir()
+	if err := os.WriteFile(filepath.Join(dir, "gh"), []byte("#!/bin/sh\necho ok\nsleep 30 &\nexit 0\n"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	p.env = agentEnv([]string{"PATH=" + dir + ":/usr/bin:/bin"})
+	start := time.Now()
+	_, _ = p.ghRunFor(context.Background(), 20*time.Second, "", "auth", "token")
+	if d := time.Since(start); d > 5*time.Second {
+		t.Fatalf("ghRunFor waited %s for a child holding stdout", d)
+	}
+}

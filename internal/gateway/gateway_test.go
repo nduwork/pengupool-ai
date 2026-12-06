@@ -540,6 +540,14 @@ func (p *workerPeer) expectFrame(t *testing.T) protocol.Frame {
 	case f := <-p.frames:
 		return f
 	case err := <-p.errs:
+		// The gateway closes the worker right after sending detach, so the peer can queue the
+		// frame and hit EOF before this select runs: a queued frame still wins.
+		select {
+		case f := <-p.frames:
+			p.errs <- err
+			return f
+		default:
+		}
 		t.Fatalf("worker peer closed: %v", err)
 	case <-time.After(5 * time.Second):
 		t.Fatal("timed out waiting for a frame for the worker")

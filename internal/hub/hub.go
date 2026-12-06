@@ -652,17 +652,23 @@ func (h *Hub) handshakes() (map[string]session.Handshake, error) {
 func (h *Hub) waitHandshake(ctx context.Context, path string, pid int, exited <-chan error) (session.Handshake, error) {
 	deadline := time.NewTimer(handshakeTimeout)
 	defer deadline.Stop()
+	// A child that exits at once takes its worker with it; the worker leaves its exit code in the
+	// handshake file first. The poll may read that file before the exit is seen: same error.
+	exitedAtOnce := func(hd session.Handshake) error {
+		return protocol.Errorf(protocol.CodeUnavailable, "it exited right after starting (exit code %d)", *hd.ExitCode)
+	}
 	for {
 		hd, err := session.ReadHandshake(path)
 		if err == nil && hd.Pid == pid {
+			if hd.ExitCode != nil {
+				return session.Handshake{}, exitedAtOnce(hd)
+			}
 			return hd, nil
 		}
 		select {
 		case werr := <-exited:
-			// A child that exits at once takes its worker with it; the worker leaves its exit code in
-			// the handshake file first.
 			if hd, err := session.ReadHandshake(path); err == nil && hd.Pid == pid && hd.ExitCode != nil {
-				return session.Handshake{}, protocol.Errorf(protocol.CodeUnavailable, "it exited right after starting (exit code %d)", *hd.ExitCode)
+				return session.Handshake{}, exitedAtOnce(hd)
 			}
 			if werr == nil {
 				return session.Handshake{}, protocol.Errorf(protocol.CodeUnavailable, "worker exited before its handshake")
