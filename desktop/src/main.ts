@@ -69,8 +69,21 @@ async function connect(): Promise<HostConnection | null> {
   } catch (e) {
     // A reconnect under the SSH host's page: no answer now (the renderer tries again), never this
     // machine's host in its place. Only a switch or a start falls back to this machine.
-    if (remoteShown) {
+    // A refused sign-in (the host restarted, so its token changed) is not retried: it can't succeed until
+    // the owner pastes the new link, which is done on this machine's page. Shown once, below.
+    const refused = /paste the signed-in link again/.test(String(e instanceof Error ? e.message : e));
+    if (remoteShown && !refused) {
       console.error(`environment ${envId}: reconnect failed:`, e);
+      return null;
+    }
+    if (remoteShown) {
+      console.error(`environment ${envId}: sign-in refused:`, e);
+      void dialog.showMessageBox({
+        type: "warning",
+        message: `${envName || "The SSH host"} no longer takes its sign-in`,
+        detail: "Its host restarted, so its link changed. PenguPool is showing this machine. Paste the new link that pengupool-ai serve printed there in Settings → SSH hosts, then open it again.",
+      });
+      switchTo(null); // this machine's page, reloaded: where the new link is pasted
       return null;
     }
     const failed = envId;
