@@ -208,6 +208,7 @@ func New(o Options) *Pool {
 	p.loadInboxes()
 	p.expireStaleApprovals()
 	p.dropRetiredProviders()
+	p.moveOldJevDefaults()
 	p.secretsSetup() // secrets v1's clean setup, once; then any temporary file a secret write left
 	p.refreshAgentPermissions()
 	p.readBranches()

@@ -78,6 +78,50 @@ func (p *Pool) dropRetiredProviders() {
 	p.logf("pool: removed decision models no longer supported: %s; set one in Settings → Decision model", strings.Join(gone, ", "))
 }
 
+// The jev defaults Settings offers. Before them, jev defaulted to oldJevAddress and oldJevModel.
+const (
+	jevAddress    = "https://openrouter.ai/api/alpha/decisions"
+	jevModel      = "~typesafe/jev-latest"
+	oldJevAddress = "https://api.typesafe.ai/v1/systemone"
+	oldJevModel   = "jev-latest"
+)
+
+// moveOldJevDefaults moves a saved jev model still on the old defaults to the new ones, only when it
+// has no key: a key set for api.typesafe.ai must never be sent to openrouter.ai, so a jev model with
+// one stays as it is and the log points to Settings. One the owner edited is never touched.
+func (p *Pool) moveOldJevDefaults() {
+	keyed, unchanged := false, errors.New("unchanged")
+	err := p.st.UpdateConfig(func(cfg *store.Config) error {
+		moved := false
+		keyed = false
+		for k, pc := range cfg.Decision.Providers {
+			if pc.Type != "jev" || pc.Address != oldJevAddress || pc.Model != oldJevModel {
+				continue
+			}
+			if pc.KeyRef != "" {
+				keyed = true
+				continue
+			}
+			pc.Address, pc.Model = jevAddress, jevModel
+			cfg.Decision.Providers[k] = pc
+			moved = true
+		}
+		if !moved {
+			return unchanged
+		}
+		return nil
+	})
+	switch {
+	case err == nil:
+		p.logf("pool: jev decision model moved to the new default, %s (%s)", jevAddress, jevModel)
+	case err != unchanged:
+		p.logf("pool: jev decision model: moving to the new default: %v", err)
+	}
+	if keyed {
+		p.logf("pool: the jev decision model still uses the old endpoint %s; to use %s, change it in Settings → Decision model and enter a key for it", oldJevAddress, jevAddress)
+	}
+}
+
 // defaultOllamaModel is the decision model Settings offers for Ollama; its model record (the registry's
 // config blob) says "requires": "0.40.4".
 const defaultOllamaModel = "tev1:0.8b"
@@ -86,7 +130,7 @@ func (p *Pool) providers(_ context.Context, _ struct{}) (any, error) {
 	c := p.st.Config().Decision
 	defaults := map[string]store.ProviderConfig{
 		"ollama": {Type: "ollama", Format: "ollama-systemone", Address: "http://127.0.0.1:11434", Model: defaultOllamaModel},
-		"jev":    {Type: "jev", Format: "systemone", Address: "https://api.typesafe.ai/v1/systemone", Model: "jev-latest"},
+		"jev":    {Type: "jev", Format: "systemone", Address: jevAddress, Model: jevModel},
 	}
 	checked := []string{}
 	p.mu.Lock()
