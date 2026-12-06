@@ -5,7 +5,7 @@
 // The app works in one environment at a time: this machine's host, or the host on one SSH host,
 // reached through a port this machine's host forwards over SSH. The UI is then entirely that host's.
 import { BrowserWindow, Menu, Notification, app, dialog, ipcMain, net, protocol, screen, shell } from "electron";
-import { execFile, spawn } from "node:child_process";
+import { spawn } from "node:child_process";
 import { accessSync, constants, existsSync, lstatSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { basename, dirname, extname, join, normalize } from "node:path";
@@ -85,7 +85,7 @@ async function firstRunDoctor(): Promise<void> {
   if (existsSync(marker)) return;
   const env = await userEnv();
   const run = (args: string[]): Promise<{ out: string; ok: boolean }> =>
-    new Promise((resolve) => execFile(host.cli, ["doctor", ...args], { env, timeout: 90_000 }, (e, out) => resolve({ out: String(out ?? ""), ok: e === null })));
+    new Promise((resolve) => host.owner(["doctor", ...args], env, 90_000, (e, out) => resolve({ out: String(out ?? ""), ok: e === null })));
   const first = await run([]);
   if (first.ok) {
     try {
@@ -105,6 +105,7 @@ async function firstRunDoctor(): Promise<void> {
     defaultId: 0,
   });
   if (v1 && r.response === 0) {
+    await host.ensure(); // the fix records what it removes with the host, as the owner
     const fixed = await run(["--fix", "--yes"]);
     const done = fixed.out.split("\n").filter((l) => l.startsWith("done"));
     void dialog.showMessageBox(
@@ -367,13 +368,6 @@ function menu(): void {
         { label: "Switch to This machine", click: () => switchTo(null) },
         { label: "Show Data Folder", click: () => void shell.openPath(storeDir()) },
         { label: "Show Host Log", click: () => void shell.openPath(join(storeDir(), "logs", "daemon.log")) },
-        {
-          label: "Open in Browser",
-          click: async () => {
-            const c = current ?? (await host.probe());
-            if (c !== null) void shell.openExternal(`${c.url}/#token=${c.token}`);
-          },
-        },
       ],
     },
     { role: "windowMenu" },

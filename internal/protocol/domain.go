@@ -299,6 +299,8 @@ type NodeView struct {
 	// this hub's (a newer host is reported as status "newer" and never downgraded).
 	Version  string `json:"version,omitempty"`
 	Outdated bool   `json:"outdated,omitempty"`
+	// SignedIn: this daemon holds the host's owner token, pasted by the owner (in memory only).
+	SignedIn bool `json:"signed_in,omitempty"`
 }
 
 // HostConnection is where the app reaches a PenguPool host: its address on this machine and token.

@@ -197,15 +197,10 @@ func TestAnAgentSessionCannotStopTheHost(t *testing.T) {
 	}
 }
 
-// serve's banner carries the token only to a terminal: written to a file (a log, systemd's journal)
-// it's the address and the pointer to pengupool web.
+// serve's banner carries the token only to a terminal: written to a file (a log, a journal) it's the
+// address and how to get a token.
 func TestServeBannerToAFileHoldsNoToken(t *testing.T) {
-	dir := t.TempDir()
-	os.MkdirAll(filepath.Join(dir, "run"), 0o700)
 	const canary = "canary-token-0123456789"
-	if err := os.WriteFile(tokenPath(dir), []byte(canary+"\n"), 0o600); err != nil {
-		t.Fatal(err)
-	}
 	f, err := os.Create(filepath.Join(t.TempDir(), "out"))
 	if err != nil {
 		t.Fatal(err)
@@ -222,12 +217,12 @@ func TestServeBannerToAFileHoldsNoToken(t *testing.T) {
 	}
 	old := os.Stdout
 	os.Stdout = f
-	b := serveBanner("PenguPool is running", dir, "127.0.0.1:7787")
+	b := serveBanner("PenguPool is running", "127.0.0.1:7787", canary)
 	os.Stdout = old
 	if strings.Contains(b, canary) || strings.Contains(b, "#token=") {
 		t.Fatalf("banner to a file holds the token:\n%s", b)
 	}
-	if !strings.Contains(b, "http://127.0.0.1:7787/") || !strings.Contains(b, " web in your own terminal") {
-		t.Fatalf("banner lacks the address or the web pointer:\n%s", b)
+	if !strings.Contains(b, "http://127.0.0.1:7787/") || !strings.Contains(b, "only in the terminal that started this host") {
+		t.Fatalf("banner lacks the address or how to get a token:\n%s", b)
 	}
 }

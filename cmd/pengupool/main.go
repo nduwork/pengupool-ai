@@ -6,12 +6,14 @@
 package main
 
 import (
+	"bufio"
 	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
 	"time"
 
+	"github.com/nduwork/pengupool-ai/internal/client"
 	"github.com/nduwork/pengupool-ai/internal/harness"
 	"github.com/nduwork/pengupool-ai/internal/node"
 	"github.com/nduwork/pengupool-ai/internal/store"
@@ -30,19 +32,21 @@ const help = `usage: pengupool <command> [options]
         the host in the foreground for a browser with no desktop app (a Linux server): once it
         listens it prints the signed-in link, the address and the token to this terminal, never
         the log; inside an SSH login also the ssh -N -L line that forwards the port. When a host
-        already runs on the store, prints its link instead.
+        already runs on the store, prints its address only: the token is shown once, in the
+        terminal that started the host (run serve in tmux to keep it).
   server list [--json] | server stop PORT|ADDRESS|--store DIR
         list the hosts running for this user (any store), or stop one; its sessions keep running.
   new [--name N] [--cwd DIR] [--harness claude|grok|codex|pi|omp] [--model M]
-        start an agent session (Claude Code by default) in that directory.
+        start an agent session (Claude Code by default) in that directory. Refused since 0.13.1:
+        starting and stopping sessions is the owner's, in the PenguPool app.
   ls [--json]
         list sessions.
   attach <session> [--no-claim] [--detach-key ctrl-\\|none]
         attach this terminal to a session, raw, no status bar.
   kill <session>
-        stop a session and its worker.
+        stop a session and its worker. Refused since 0.13.1, like new: use the app.
   web [--store DIR]
-        print the signed-in browser app URL for the running host.
+        print the running host's browser app address (never a token).
   send --to MEMBER [--type tell|task|ask|done|blocked] [--reply-to ASK_ID] TEXT
         message another member of this session's team (from inside a team session). An ask stays
         open until the member answers; without --type, a first line starting Task:, Done:, Ask: or
@@ -75,13 +79,13 @@ const help = `usage: pengupool <command> [options]
         (inside a session asked to) word up to 3 new lasting preferences from the owner's last
         words, or say they hold none. Only the session PenguPool asked, once.
   experience import FILE
-        (the owner's terminal only) add journal entries from a JSON file (- for stdin), an array of
+        (the app's only since 0.13.1; refused from a terminal) add journal entries from a JSON file (- for stdin), an array of
         {"helper": NAME, "at": RFC3339, "title": "...", "body": "..."}. An entry already there
         (same helper, at and title), or deleted before, is skipped; nothing is written if any is refused.
         The file may instead be {"entries": [...], "drop": [{"id": N, "reason": "..."}]}: the dropped
         entries are deleted first, in the same run.
   experience export FILE
-        (the owner's terminal only) write every helper's journal entries, bodies and ids included,
+        (the app's only since 0.13.1; refused from a terminal) write every helper's journal entries, bodies and ids included,
         to FILE in the import format: the source for a rebuild.
   decide [--file PACK.json]
         (inside a helper session) ask the owner's decision model typed questions: JSON
@@ -92,7 +96,8 @@ const help = `usage: pengupool <command> [options]
         temporary database; prints aggregates against the plan's bars for autonomy by default.
   doctor [--fix [--yes]] [--restore [ID]]
         check this machine: PenguPool v1 left in Claude's settings (--fix removes it, after asking, and
-        keeps what it removed in PenguPool's record; --restore lists those and puts one back), the
+        keeps what it removed in PenguPool's record; --restore lists those and puts one back; both are the
+        app's since 0.13.1), the
         Keychain items left to clear after an upgrade, the agent CLIs, what reaches the Compass. Changes nothing without --fix or --restore.
   rpc TYPE ['JSON']
         send one pool request to the daemon and print the result.
@@ -124,6 +129,13 @@ func main() {
 	// Run by ssh as SSH_ASKPASS for a password node: the prompt is the only argument.
 	if fifo := os.Getenv(node.AskpassEnv); fifo != "" {
 		os.Exit(node.Askpass(fifo, args))
+	}
+	// The desktop app's own calls (rpc, doctor) pass the owner token on stdin, one line, never in argv
+	// or the environment.
+	if len(args) > 0 && args[0] == "--owner-stdin" {
+		line, _ := bufio.NewReader(os.Stdin).ReadString('\n')
+		client.OwnerToken = strings.TrimSpace(line)
+		args = args[1:]
 	}
 	if len(args) == 0 {
 		fmt.Println(help)
@@ -203,9 +215,6 @@ func storeDir(override string) string {
 
 // hubSocket is the daemon's unix socket, derived from the store directory.
 func hubSocket(dir string) string { return filepath.Join(dir, "run", "hub.sock") }
-
-// tokenPath is the daemon's browser bootstrap token.
-func tokenPath(dir string) string { return filepath.Join(dir, "run", "hub.token") }
 
 func selfPath() string {
 	exe, err := os.Executable()

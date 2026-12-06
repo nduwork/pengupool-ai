@@ -13,15 +13,15 @@ cover the common ones. The store is `~/.pengupool-ai` (override with
 
 | Command | Does |
 | --- | --- |
-| `new [--name N] [--cwd DIR] [--harness claude\|grok\|codex\|pi\|omp] [--model M]` | Start an agent session (Claude Code by default) |
+| `new [--name N] [--cwd DIR] [--harness claude\|grok\|codex\|pi\|omp] [--model M]` | Refused since 0.13.1: start sessions in the app |
 | `ls [--json]` | List sessions |
 | `attach <session>` | Attach this terminal to a session |
-| `kill <session>` | Stop a session |
-| `web [--store DIR]` | Print the signed-in browser link for the running host. The token is in it, so keep it out of logs and shared output |
-| `doctor [--fix [--yes]] [--restore [ID]]` | Check this machine: agent CLIs, the Keychain items left to clear after an upgrade (macOS), what reaches the Compass |
-| `experience export FILE` / `experience import FILE` | Back up or restore helpers' journals |
-| `daemon [--store DIR] [--http ADDR]` | Run the host yourself (the app normally does this; on a Linux server, a systemd user service can). `--http` takes a loopback address (`:PORT` means `127.0.0.1:PORT`); without it, `127.0.0.1:7787`, or a free port if that is taken |
-| `serve [--store DIR] [--http ADDR]` | Run the host in the foreground for a browser (a [Linux server](install.md#linux-server)): prints the signed-in link, and inside SSH the tunnel line, to this terminal only |
+| `kill <session>` | Refused since 0.13.1: stop sessions in the app |
+| `web [--store DIR]` | Print the running host's browser address. Never a token: only `serve` shows one, once, in its terminal |
+| `doctor [--fix [--yes]] [--restore [ID]]` | Check this machine: agent CLIs, the Keychain items left to clear after an upgrade (macOS), what reaches the Compass. `--fix` and `--restore` are the app's since 0.13.1 |
+| `experience export FILE` / `experience import FILE` | Back up or restore helpers' journals. Refused from a terminal since 0.13.1 |
+| `daemon [--store DIR] [--http ADDR]` | Run the host yourself (the app normally does this). `--http` takes a loopback address (`:PORT` means `127.0.0.1:PORT`); without it, `127.0.0.1:7787`, or a free port if that is taken |
+| `serve [--store DIR] [--http ADDR]` | Run the host in the foreground for a browser (a [Linux server](install.md#linux-server)): prints the signed-in link, and inside SSH the tunnel line, to this terminal only; the token is kept nowhere else |
 | `server list [--json]` | List the hosts running for your account, on any store |
 | `server stop PORT\|ADDRESS\|--store DIR` | Stop one host; its sessions keep running |
 | `version` | Print the version |

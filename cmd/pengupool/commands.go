@@ -144,15 +144,27 @@ func loginShellPath(shell string) string {
 func cmdDaemon(args []string) error { return runHost("daemon", args, false) }
 
 // cmdServe is the daemon for a browser with no desktop app (a Linux server): once it listens it
-// prints the signed-in link to stdout, the owner's terminal, never to the log.
+// prints the signed-in link to stdout, the owner's terminal, never to the log. The token is in this
+// process's memory only; nothing else can print it later.
 func cmdServe(args []string) error { return runHost("serve", args, true) }
 
 func runHost(name string, args []string, printLink bool) error {
 	fs := flag.NewFlagSet(name, flag.ContinueOnError)
 	storeFlag := fs.String("store", "", "store directory")
 	httpAddr := fs.String("http", "127.0.0.1:7787", "loopback HTTP address for the browser app (\":PORT\" means 127.0.0.1:PORT)")
+	tokenFD := 0
+	if !printLink {
+		fs.IntVar(&tokenFD, "token-fd", 0, "write the owner token once to this inherited file descriptor (the desktop app's pipe)")
+	}
 	if err := fs.Parse(args); err != nil {
 		return err
+	}
+	// The app's pipe must not leak into anything this host starts: close-on-exec at once, before a
+	// worker or agent can be spawned, and closed for good once the token is written.
+	if tokenFD > 2 {
+		syscall.CloseOnExec(tokenFD)
+	} else if tokenFD != 0 {
+		return fmt.Errorf("--token-fd: %d is a standard stream", tokenFD)
 	}
 	addr, err := gateway.LoopbackAddr(*httpAddr) // ":PORT" means 127.0.0.1:PORT
 	if err != nil {
@@ -185,7 +197,7 @@ func runHost(name string, args []string, printLink bool) error {
 		// host. pengupool daemon never prints a link.
 		if printLink {
 			if running, ok := runningHostAddr(dir, 15*time.Second); ok {
-				fmt.Print(serveBanner("PenguPool is already running", dir, running))
+				fmt.Print(serveBanner("PenguPool is already running", running, ""))
 				return nil
 			}
 		}
@@ -252,6 +264,11 @@ func runHost(name string, args []string, printLink bool) error {
 	if err != nil {
 		return err
 	}
+	if tokenFD > 0 {
+		if err := handOverToken(tokenFD, srv.Token()); err != nil {
+			return err
+		}
+	}
 	pool.HTTPAddr = srv.HTTPAddr
 	go pl.HealTailscaleServe(ctx)  // re-serve after a port change; owner's home only
 	go pl.WatchTailscaleServe(ctx) // then keep Serve and its name current, every minute
@@ -281,7 +298,7 @@ func runHost(name string, args []string, printLink bool) error {
 					unrecord <- done
 				}
 				if printLink {
-					fmt.Print(serveBanner("PenguPool is running", dir, bound))
+					fmt.Print(serveBanner("PenguPool is running", bound, srv.Token()))
 				}
 				return
 			}
@@ -321,14 +338,21 @@ func lanInConfig(dir string) bool {
 	return err == nil && json.Unmarshal(b, &c) == nil && c.Network.LAN
 }
 
-// browserURL builds the app URL with the bootstrap token. The app takes the token from the URL
-// fragment and sends it on the WebSocket; the fragment is never sent to a server as a header.
-func browserURL(dir, addr string) string {
-	tok, err := os.ReadFile(tokenPath(dir))
-	if err != nil {
-		return "http://" + addr + "/"
+// handOverToken writes the owner token once to the app's inherited pipe and closes it: the app that
+// started this host is the only one that ever gets it from the daemon.
+func handOverToken(fd int, token string) error {
+	f := os.NewFile(uintptr(fd), "token-fd")
+	if f == nil {
+		return fmt.Errorf("--token-fd: %d is not open", fd)
 	}
-	return "http://" + addr + "/#token=" + string(trimSpace(tok))
+	_, err := f.WriteString(token + "\n")
+	if cerr := f.Close(); err == nil {
+		err = cerr
+	}
+	if err != nil {
+		return fmt.Errorf("--token-fd: %w", err)
+	}
+	return nil
 }
 
 // runningHostAddr waits for the address the store's running host published after it took the lock,
@@ -352,14 +376,13 @@ func runningHostAddr(dir string, wait time.Duration) (string, bool) {
 	}
 }
 
-// serveBanner is what pengupool serve prints once it listens: to stdout, never the log.
-// The token only goes to a terminal: serve's stdout in a file, a pipe or systemd's journal gets the
-// address and the pointer to pengupool web instead.
-func serveBanner(headline, dir, addr string) string {
+// serveBanner is what pengupool serve prints once it listens: to stdout, never the log. The token
+// comes from this process's memory and only goes to a terminal: serve's stdout in a file, a pipe or a
+// journal gets the address alone. A serve that finds a host already running has no token to give.
+func serveBanner(headline, addr, token string) string {
 	tok := ""
 	if term.IsTerminal(os.Stdout) { // a tty, not /dev/null or another character device
-		b, _ := os.ReadFile(tokenPath(dir))
-		tok = string(trimSpace(b))
+		tok = token
 	}
 	host, _ := os.Hostname()
 	return bannerText(headline, addr, tok, os.Getenv("SSH_CONNECTION") != "", os.Getenv("USER"), host)
@@ -372,7 +395,7 @@ func bannerText(headline, addr, token string, overSSH bool, user, host string) s
 	var b strings.Builder
 	fmt.Fprintf(&b, "\n%s.\n\n", headline)
 	if token == "" {
-		fmt.Fprintf(&b, "    http://%s/\n\nRun %s web in your own terminal for a signed-in link.\n\n", addr, cli)
+		fmt.Fprintf(&b, "    http://%s/\n\nThe sign-in token is shown only in the terminal that started this host. For a new one, stop it (%s server stop %s) and run %s serve in a terminal; tmux keeps it running.\n\n", addr, cli, stopTarget(addr), cli)
 		// Nothing more: without a terminal this text may be a log, and the forward line is no use there.
 		return b.String()
 	}
@@ -388,7 +411,6 @@ func bannerText(headline, addr, token string, overSSH bool, user, host string) s
 		}
 		fmt.Fprintf(&b, "From your own machine, forward the port first, then open the link there:\n\n    ssh -N -L %s:%s %s@%s\n\n", port, addr, user, host)
 	}
-	b.WriteString("Print the link again: " + cli + " web\n")
 	b.WriteString("List running hosts: " + cli + " server list. Stop this one: Ctrl-C, or " + cli + " server stop " + stopTarget(addr) + "\n\n")
 	return b.String()
 }
@@ -404,9 +426,9 @@ func stopTarget(addr string) string {
 }
 
 // browserAppLine is the daemon log's line for the browser app: the address only. The owner token
-// never goes into a log; `<cli> web` prints the signed-in link.
+// never goes into a log.
 func browserAppLine(addr string) string {
-	return "browser app: http://" + addr + "/ (signed-in link: " + cli + " web)"
+	return "browser app: http://" + addr + "/"
 }
 
 // startCommand is the command that starts a host by hand: serve on a server (Linux), daemon on a Mac,
@@ -593,7 +615,8 @@ func cmdKill(args []string) error {
 	return nil
 }
 
-// cmdWeb prints the browser app URL of the running host.
+// cmdWeb prints the browser app's address of the running host. Never the token: only the app or
+// terminal that started the host has it.
 func cmdWeb(args []string) error {
 	fs := flag.NewFlagSet("web", flag.ContinueOnError)
 	storeFlag := fs.String("store", "", "store directory")
@@ -605,7 +628,7 @@ func cmdWeb(args []string) error {
 	if err != nil {
 		return fmt.Errorf("the host has not published an address (%v); start it with: %s", err, startCommand())
 	}
-	fmt.Println(browserURL(dir, string(trimSpace(addr))))
+	fmt.Println("http://" + string(trimSpace(addr)) + "/")
 	return nil
 }
 

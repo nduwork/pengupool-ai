@@ -85,7 +85,7 @@ A decision model's **API key** picks one of:
 - **a saved key**, by name (or **Add a key…** to save one on the spot);
 - **Environment variable…**, a variable such as `OPENAI_API_KEY` read from the host's own environment
   at each call. The app starts the host with a clean environment, so this is for a host you start
-  yourself (`pengupool daemon` from a shell or a container, or `pengupool-ai serve` or the systemd unit on a Linux server). If the variable isn't set, the
+  yourself (`pengupool daemon` from a shell or a container, or `pengupool-ai serve` on a Linux server). If the variable isn't set, the
   model shows *isn't set in the host's environment*. The variable is removed from every session's
   environment.
 
@@ -95,6 +95,12 @@ Agents can't list, read, add or delete secrets; only you can, from the app or th
 PenguPool keeps it in `secrets/ssh` in your store, in a file only your account can read; it no longer
 uses the Keychain, so saving works on Linux too. **Forget password** removes it. A key in your ssh-agent
 (`ssh-add <key>`) needs no saved password.
+
+**Opening an SSH host.** PenguPool must already run there: install it, run `pengupool-ai serve` in
+`tmux` on the host, and paste the signed-in link it prints into Settings → **SSH hosts** → **Paste
+sign-in link**. The app keeps the link's token in memory only, never on disk on either machine, so
+after either host restarts you paste the link again. The app never installs, updates or restarts
+PenguPool on an SSH host.
 
 **After an upgrade to 0.13.0.** Earlier releases kept these secrets in the macOS Keychain or in key
 files. On its first start 0.13.0 clears them instead of moving them: a decision model's `keychain:`

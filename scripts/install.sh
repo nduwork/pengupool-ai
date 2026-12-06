@@ -70,7 +70,7 @@ fetch() {
 
 # The host that owns $STORE: the pid in its lock, when that process is a pengupool daemon or serve and
 # holds the store's very lock open (as scripts/lib/stop-host.sh decides). Stopped, its --http kept,
-# and noted in HOST so restore starts it again.
+# and noted in HOST so restore says how to start it again.
 stop_host() {
   [ -d "$STORE" ] || return 0
   _dir=$(cd "$STORE" && pwd -P)
@@ -98,37 +98,13 @@ stop_host() {
   HOST=$_pid
 }
 
-# Bring back the host that was running: as `pengupool-ai daemon` (serve would print its token into
-# the log), same store and address. A new host means a new token: the fresh link goes to this terminal,
-# and only to a terminal (an installer run by a script or a service gets the pointer to web).
+# The host that was running is not started again: since 0.13.1 no token is kept on disk, so only a
+# serve the owner runs in a terminal can show one. Say how to start it, on the address it had.
 restore() {
-  [ -n "$HOST" ] && [ -x "$BIN" ] || return 0
-  mkdir -p "$STORE/logs"
-  if [ -n "$HOST_HTTP" ]; then
-    nohup "$BIN" daemon --store "$STORE" --http "$HOST_HTTP" >>"$STORE/logs/daemon.log" 2>&1 </dev/null &
-  else
-    nohup "$BIN" daemon --store "$STORE" >>"$STORE/logs/daemon.log" 2>&1 </dev/null &
-  fi
-  step "started the host again (log: $STORE/logs/daemon.log)"
-  if [ ! -t 1 ]; then
-    step "run 'pengupool-ai web' in your terminal for a fresh browser link"
-    return 0
-  fi
-  _i=0
-  while [ "$_i" -lt 40 ]; do
-    _now=$(head -n 1 "$STORE/daemon.lock" 2>/dev/null | tr -cd '0-9') || true
-    if [ -n "$_now" ] && [ "$_now" != "$HOST" ] && kill -0 "$_now" 2>/dev/null; then
-      _link=$("$BIN" web --store "$STORE" 2>/dev/null) || _link=
-      case "$_link" in *"#token="*)
-        step "open PenguPool in your browser again: $_link"
-        return 0
-        ;;
-      esac
-    fi
-    _i=$((_i + 1))
-    sleep 0.5
-  done
-  step "run 'pengupool-ai web' for a fresh browser link once the host is up"
+  [ -n "$HOST" ] || return 0
+  _how="$NAME serve"
+  [ -z "$HOST_HTTP" ] || _how="$_how --http $HOST_HTTP"
+  step "the host is stopped; its sessions keep running. Start it again in a terminal (tmux keeps it running): $_how"
 }
 
 # When ~/.local/bin is not on PATH: one marked line in the login shell's file, once.

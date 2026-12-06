@@ -57,6 +57,7 @@ type NodeManager interface {
 	ForgetPassword(id string) error
 	Keys() []protocol.SSHKey
 	KeySetup(ctx context.Context, id, key string) ([]protocol.KeySetupStep, error)
+	SignIn(id, link string) error
 	Connect(ctx context.Context, id string) (protocol.HostConnection, error)
 }
 
@@ -342,21 +343,14 @@ func (p *Pool) RPC(ctx context.Context, c gateway.Caller, typ string, params jso
 	// as the owner, so no agent can decide an approval, change the Compass or the team, or reconfigure
 	// the host, whatever it sends.
 	// A paired device is never an agent: its own requests only.
-	if !c.Owner && !(c.Phone && (typ == "muse.pair" || c.Device != "" && museAllowed[typ])) && !(c.Terminal && terminalAllowed[typ]) && !(agentAllowed[typ] && !c.Phone) {
-		return nil, protocol.Errorf(protocol.CodeForbidden, "%s is for the owner, in the PenguPool app", typ)
+	if !c.Owner && !(c.Phone && (typ == "muse.pair" || c.Device != "" && museAllowed[typ])) && !(agentAllowed[typ] && !c.Phone) {
+		return nil, protocol.Errorf(protocol.CodeForbidden, "this is for the owner, in the PenguPool app")
 	}
 	if err := p.bindSession(c, params); err != nil {
 		return nil, err
 	}
 	return h(ctx, c, params)
 }
-
-// terminalAllowed are the owner's terminal requests (the CLI outside any agent session, with the
-// host's token): `pengupool new` and the desktop app's environment menu,
-// which lists and opens the owner's SSH hosts through the CLI, and `pengupool experience import` and `export`. Never an approval, Compass or team
-// decision: those stay in the app.
-var terminalAllowed = map[string]bool{"session.launch": true, "node.list": true, "node.connect": true, "experience.import": true, "experience.export": true,
-	"doctor.record": true, "doctor.removed": true}
 
 // agentAllowed are the requests an agent makes for itself, through the CLI. Each one checks the
 // session it acts for, and none of them decides anything for the owner: a team change is only
@@ -528,6 +522,7 @@ func (p *Pool) handlers() map[string]handler {
 		"node.keys":             bind(p.nodeKeys),
 		"node.key_setup":        bind(p.nodeKeySetup),
 		"node.connect":          bind(p.nodeConnect),
+		"node.signin":           bind(p.nodeSignIn),
 		"node.list":             bind(p.nodeList),
 		"github.login":          bind(p.githubLogin),
 		"github.status":         bind(p.githubStatusRPC),

@@ -128,7 +128,7 @@ export class Connection {
     if (await this.probeUnauthorized()) {
       this.setInfo({
         status: "unauthorized",
-        detail: "not authorized: the daemon's bootstrap token is missing or wrong",
+        detail: "not signed in: open the link the host printed in the terminal that started it",
         nodeID: "",
         connectionID: "",
         capabilities: [],
@@ -233,7 +233,7 @@ export class Connection {
     const abort = new AbortController();
     const timeout = window.setTimeout(() => abort.abort(), 3000);
     try {
-      const res = await fetch(url.toString(), { method: "GET", signal: abort.signal });
+      const res = await fetch(url.toString(), { method: "GET", cache: "no-store", signal: abort.signal }); // the token is in the URL: never cached
       return res.status === 401;
     } catch {
       return false;
@@ -386,7 +386,7 @@ export class Connection {
       this.gen++;
       this.setInfo({
         status: "unauthorized",
-        detail: "not authorized: the daemon's bootstrap token is missing or wrong",
+        detail: "not signed in: open the link the host printed in the terminal that started it",
         nodeID: "",
         connectionID: "",
         capabilities: [],

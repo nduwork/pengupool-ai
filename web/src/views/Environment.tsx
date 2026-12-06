@@ -252,7 +252,7 @@ export function KeyPicker({
         </Select>
       </Label>
       {c.mode === "env" && !adding ? (
-        <Label hint="Read from the host's own environment at each call. The app starts the host with a clean environment, so this is for a host you start yourself (a shell, systemd, a container).">
+        <Label hint="Read from the host's own environment at each call. The app starts the host with a clean environment, so this is for a host you start yourself (a shell, tmux, a container).">
           Variable name
           <Input
             value={c.variable}

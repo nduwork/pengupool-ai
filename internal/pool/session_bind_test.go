@@ -57,7 +57,7 @@ func TestBindSession(t *testing.T) {
 	if err := p.bindSession(me, req("webaaaaaaaaa")); err != nil { // no pid recorded: cannot tell
 		t.Errorf("session without a pid refused: %v", err)
 	}
-	for _, c := range []gateway.Caller{{PeerPID: os.Getpid(), Owner: true}, {PeerPID: os.Getpid(), Terminal: true}, {PeerPID: os.Getpid(), Phone: true}, {}} {
+	for _, c := range []gateway.Caller{{PeerPID: os.Getpid(), Owner: true}, {PeerPID: os.Getpid(), Owner: true, Unix: true}, {PeerPID: os.Getpid(), Phone: true}, {}} {
 		if err := p.bindSession(c, req("leadaaaaaaaa")); err != nil {
 			t.Errorf("%+v refused: %v", c, err)
 		}

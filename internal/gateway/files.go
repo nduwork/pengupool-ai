@@ -135,7 +135,9 @@ func (s *Server) owner(next func(http.ResponseWriter, *http.Request, store.Sessi
 			http.Error(w, "unauthorized", http.StatusUnauthorized)
 			return
 		}
-		if !originAllowed(r) {
+		// A preview loads as <img>/<iframe> src, which browsers send without an Origin: only one that
+		// is present is checked here (/ws refuses a missing one).
+		if r.Header.Get("Origin") != "" && !originAllowed(r) {
 			http.Error(w, "forbidden origin", http.StatusForbidden)
 			return
 		}

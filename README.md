@@ -86,7 +86,7 @@ pengupool-ai serve
 ```
 
 `serve` prints a signed-in link and, inside an SSH login, the `ssh -N -L …` tunnel to run on your own
-machine; then open the link there. Running it as a service, updating and uninstalling:
+machine; then open the link there. Keeping it running (in `tmux`), updating and uninstalling:
 [Linux server](docs/install.md#linux-server).
 
 ## Your first session

@@ -4,14 +4,17 @@
 //
 // Every connection goes through the system's OpenSSH, so the user's ssh config, ProxyJump, agents
 // and host-key checks all apply, and no remote listener is opened: Connect logs in (keys, or a
-// password through PenguPool's askpass, see auth.go), makes sure the host runs this version of
-// PenguPool (install.go), and forwards a local port to its host over the master connection.
+// password through PenguPool's askpass, see auth.go) and forwards a local port to its host over the
+// master connection. It never installs, starts or restarts PenguPool there: the owner runs serve on
+// the host and pastes the signed-in link it prints, whose token this daemon keeps in memory only.
 package node
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"net"
 	"net/http"
 	"net/url"
@@ -35,18 +38,22 @@ type Manager struct {
 	logf func(string, ...any)
 	hub  string // this host's node id
 	exe  string // this executable, ssh's askpass program for password nodes
-	bin  string // the macOS executable Install copies to a node: this one
-	// Version is this build's `version` line; Connect brings a node to the same one.
+	// Version is this build's `version` line; a node on an older one is shown as outdated.
 	Version string
 
 	mu     sync.Mutex
 	status map[string]protocol.NodeView
 	pw     map[string]string // passwords held in memory, by node id
+	// signin holds the owner token of each SSH host, from the signed-in link the owner pasted: in
+	// memory only, never on disk, in the secret store, argv or the environment.
+	signin map[string]signin
 }
+
+type signin struct{ port, token string }
 
 // New loads the SSH hosts. A remote host's sessions are seen by switching to it.
 func New(st *store.Store, exe string, logf func(string, ...any)) *Manager {
-	return &Manager{st: st, logf: logf, hub: st.NodeID(), exe: exe, bin: exe, status: map[string]protocol.NodeView{}, pw: map[string]string{}}
+	return &Manager{st: st, logf: logf, hub: st.NodeID(), exe: exe, status: map[string]protocol.NodeView{}, pw: map[string]string{}, signin: map[string]signin{}}
 }
 
 var addrRe = regexp.MustCompile(`^[A-Za-z0-9_.@:\[\]-]+$`)
@@ -86,6 +93,7 @@ func (m *Manager) Status() []protocol.NodeView {
 		}
 		m.mu.Lock()
 		v, ok := m.status[n.ID]
+		_, signedIn := m.signin[n.ID]
 		m.mu.Unlock()
 		if !ok {
 			v = view(n, "unknown", "", m.hub)
@@ -93,6 +101,7 @@ func (m *Manager) Status() []protocol.NodeView {
 		// Login details come from the store, so a change shows before the next check.
 		v.Name, v.Address, v.IdentityFile, v.SavedPassword = n.Name, n.Address, n.IdentityFile, n.SavedPassword
 		v.Auth = view(n, "", "", "").Auth
+		v.SignedIn = signedIn
 		out = append(out, v)
 	}
 	return out
@@ -160,6 +169,7 @@ func (m *Manager) Remove(id string) error {
 	n, ok := m.node(id)
 	m.mu.Lock()
 	delete(m.status, id)
+	delete(m.signin, id)
 	m.mu.Unlock()
 	if ok && n.Kind == "ssh" {
 		m.forget(n)
@@ -223,9 +233,9 @@ func (m *Manager) probe(ctx context.Context, np *store.Node) protocol.NodeView {
 		return v
 	}
 	v.Version = strings.TrimSpace(string(out))
-	// Only an older host is brought to this build: a host that runs a newer release (its own app
-	// was updated) is never downgraded by an older app connecting to it. Builds whose version lines
-	// do not parse are replaced whenever they differ, as before.
+	// An older host is shown as outdated, for the owner to update there; a host that runs a newer
+	// release (its own app was updated) needs this app updated. Builds whose version lines do not
+	// parse are outdated whenever they differ.
 	var newer bool
 	v.Outdated, newer = versusApp(v.Version, m.Version)
 	v.Status = "up"
@@ -352,18 +362,42 @@ func (m *Manager) node(id string) (store.Node, bool) {
 	return store.Node{}, false
 }
 
-// Connect readies an SSH host as the app's environment: log in, bring PenguPool there to this
-// version and start its host, then forward a port on this machine's loopback to it over the master
-// connection. The forward lives as long as the master, which outlives this daemon.
+// SignIn keeps the owner token from the signed-in link that serve printed on an SSH host
+// (http://127.0.0.1:PORT/#token=…), in memory only, for Connect. The link comes from the owner's app
+// over the owner's own connection, never through argv.
+func (m *Manager) SignIn(id, link string) error {
+	if n, ok := m.node(id); !ok || n.Kind != "ssh" {
+		return protocol.Errorf(protocol.CodeNotFound, "no ssh host %s", id)
+	}
+	u, err := url.Parse(strings.TrimSpace(link))
+	if err != nil || u.Scheme != "http" || u.Port() == "" || !strings.HasPrefix(u.Fragment, "token=") || len(u.Fragment) == len("token=") {
+		return protocol.Errorf(protocol.CodeInvalidArgument, "not a signed-in link: paste the http://127.0.0.1:PORT/#token=… line that serve printed on that host")
+	}
+	m.mu.Lock()
+	m.signin[id] = signin{port: u.Port(), token: strings.TrimPrefix(u.Fragment, "token=")}
+	m.mu.Unlock()
+	return nil
+}
+
+// errNotOwner: the host answers, but not to the token held for it (it was restarted, or the link was
+// another host's).
+var errNotOwner = errors.New("the host does not take this sign-in")
+
+// Connect readies an SSH host as the app's environment: log in, check PenguPool runs there, then
+// forward a port on this machine's loopback to its host over the master connection and sign in with
+// the token the owner pasted. The forward lives as long as the master, which outlives this daemon.
 func (m *Manager) Connect(ctx context.Context, id string) (protocol.HostConnection, error) {
 	n, ok := m.node(id)
 	if !ok || n.Kind != "ssh" {
 		return protocol.HostConnection{}, protocol.Errorf(protocol.CodeNotFound, "no ssh host %s", id)
 	}
-	ctx, cancel := context.WithTimeout(ctx, 5*time.Minute)
+	ctx, cancel := context.WithTimeout(ctx, 2*time.Minute)
 	defer cancel()
 	unavailable := func(format string, a ...any) (protocol.HostConnection, error) {
 		return protocol.HostConnection{}, protocol.Errorf(protocol.CodeUnavailable, "%s: "+format, append([]any{n.Name}, a...)...)
+	}
+	pasteAgain := func() (protocol.HostConnection, error) {
+		return protocol.HostConnection{}, protocol.Errorf(protocol.CodeUnauthorized, "%s: paste the signed-in link again: run %s serve there (in tmux) and paste the link it prints in Settings → SSH hosts", n.Name, DefaultCommand)
 	}
 	// A key host gets a master connection too, to carry the forward.
 	if n.Auth != "password" && !m.masterUp(ctx, n) {
@@ -376,37 +410,30 @@ func (m *Manager) Connect(ctx context.Context, id string) (protocol.HostConnecti
 	switch {
 	case v.Status == "locked":
 		return unavailable("enter its password in Settings → SSH hosts (%s)", v.Reason)
-	case v.Status == "not_installed" || v.Outdated:
-		if err := m.install(ctx, &n); err != nil {
-			return unavailable("%v", err)
-		}
-		if err := m.restartDaemon(ctx, n); err != nil {
-			return unavailable("%v", err)
-		}
+	case v.Status == "not_installed":
+		return unavailable("PenguPool is not installed there: install it (docs/install.md), run %s serve there in tmux and paste the signed-in link it prints", DefaultCommand)
 	case v.Status != "up":
 		return unavailable("%s", v.Reason)
 	}
-	if err := m.startDaemon(ctx, n); err != nil {
-		return unavailable("%v", err)
+	m.mu.Lock()
+	s, ok := m.signin[id]
+	m.mu.Unlock()
+	if !ok {
+		return pasteAgain()
 	}
-	out, err := exec.CommandContext(ctx, "ssh", m.args(n, shellQuote(cmdOf(n)), "web")...).Output()
-	if err != nil {
-		return unavailable("reading its host address: %v", err)
-	}
-	remote, err := url.Parse(strings.TrimSpace(string(out)))
-	if err != nil || remote.Port() == "" {
-		return unavailable("unexpected host address %q", strings.TrimSpace(string(out)))
-	}
-	port, err := m.forward(ctx, n, remote.Port())
+	port, err := m.forward(ctx, n, s.port)
 	if err != nil {
 		return unavailable("%v", err)
 	}
-	c := protocol.HostConnection{URL: "http://127.0.0.1:" + port, Token: strings.TrimPrefix(remote.Fragment, "token=")}
-	if err := healthy(ctx, c); err != nil {
-		return unavailable("its host does not answer through the forward: %v", err)
+	c := protocol.HostConnection{URL: "http://127.0.0.1:" + port, Token: s.token}
+	if err := healthy(ctx, c); errors.Is(err, errNotOwner) {
+		m.mu.Lock()
+		delete(m.signin, id)
+		m.mu.Unlock()
+		return pasteAgain()
+	} else if err != nil {
+		return unavailable("its host does not answer on port %s (is %s serve running there?): %v", s.port, DefaultCommand, err)
 	}
-	v.Status, v.Reason, v.Version, v.Outdated = "up", "", m.Version, false
-	m.setStatus(v)
 	return c, nil
 }
 
@@ -442,7 +469,8 @@ func (m *Manager) forward(ctx context.Context, n store.Node, remotePort string) 
 	return free, nil
 }
 
-// healthy asks the forwarded host for its health with the token, as the app's own probe does.
+// healthy asks the forwarded host for its health with the token, as the app's own probe does: a host
+// that answers but not as the token's owner is errNotOwner.
 func healthy(ctx context.Context, c protocol.HostConnection) error {
 	var last error
 	for range 20 {
@@ -450,8 +478,15 @@ func healthy(ctx context.Context, c protocol.HostConnection) error {
 		req.Header.Set("X-PenguPool-Token", c.Token)
 		res, err := http.DefaultClient.Do(req)
 		if err == nil {
+			var h struct {
+				Owner bool `json:"owner"`
+			}
+			derr := json.NewDecoder(io.LimitReader(res.Body, 1<<16)).Decode(&h)
 			res.Body.Close()
-			if res.StatusCode == http.StatusOK {
+			if res.StatusCode == http.StatusOK && derr == nil {
+				if !h.Owner {
+					return errNotOwner
+				}
 				return nil
 			}
 			err = fmt.Errorf("status %d", res.StatusCode)

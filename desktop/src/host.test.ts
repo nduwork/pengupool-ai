@@ -1,6 +1,6 @@
 // node --test src/host.test.ts (npm test): the version check is pure and read-only, never run against a host.
 import assert from "node:assert/strict";
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
@@ -144,6 +144,39 @@ test("storeDir: ~/.pengupool-ai for a new install, v2 when a store is there, PEN
       if (v === undefined) delete process.env[k];
       else process.env[k] = v;
     }
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+// The owner token is never at rest: the daemon the app starts hands it over its pipe (fd 3), and the
+// app's own CLI calls pass it on stdin, never in argv. A stand-in binary and a throwaway store.
+test("Host: the token comes from the daemon's pipe and goes to the CLI on stdin only", async () => {
+  const { buildSync } = await import("esbuild");
+  const dir = mkdtempSync(join(tmpdir(), "pp-token-"));
+  const prevHome = process.env.PENGUPOOL_HOME;
+  try {
+    const out = join(dir, "host.mjs");
+    buildSync({ entryPoints: [join(import.meta.dirname, "host.ts")], bundle: true, platform: "node", format: "esm", outfile: out, logLevel: "silent" });
+    const { Host } = (await import(out)) as typeof import("./host.ts");
+    const seen = join(dir, "seen");
+    const bin = join(dir, "pengupool");
+    writeFileSync(
+      bin,
+      `#!/bin/sh\ncase "$1" in daemon) [ "$4 $5" = "--token-fd 3" ] && printf 'tok-canary\\n' >&3;; --owner-stdin) echo "argv: $*" > '${seen}'; read -r t; echo "stdin: $t" >> '${seen}'; echo '{}';; esac\n`,
+      { mode: 0o755 },
+    );
+    process.env.PENGUPOOL_HOME = join(dir, "home");
+    const h = new Host(bin) as any;
+    await h.start();
+    assert.equal(h.token, "tok-canary");
+    await h.rpc("run.restorable", {});
+    const got = readFileSync(seen, "utf8");
+    assert.match(got, /^argv: --owner-stdin rpc --store \S+ run\.restorable \{\}$/m);
+    assert.match(got, /^stdin: tok-canary$/m);
+    assert.doesNotMatch(got.split("\n")[0], /tok-canary/);
+  } finally {
+    if (prevHome === undefined) delete process.env.PENGUPOOL_HOME;
+    else process.env.PENGUPOOL_HOME = prevHome;
     rmSync(dir, { recursive: true, force: true });
   }
 });

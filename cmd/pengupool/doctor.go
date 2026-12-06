@@ -78,7 +78,7 @@ func cmdDoctor(args []string) error {
 		_, err = rpc(ctx, poolStore(), "doctor.record", map[string]any{"file": name, "entries": forRecord(removed, h)})
 		cancel()
 		if err != nil {
-			show([]doctorCheck{{"Claude settings", fmt.Sprintf("%s not changed: PenguPool could not keep a record of what it removes (%v); start PenguPool and run this again", path, err), true}})
+			show([]doctorCheck{{"Claude settings", fmt.Sprintf("%s not changed: PenguPool could not keep a record of what it removes (%v); start PenguPool and run this again (since 0.13.1, from the app: its first launch offers the fix)", path, err), true}})
 			continue
 		}
 		if err := writeSettings(path, cleaned); err != nil {

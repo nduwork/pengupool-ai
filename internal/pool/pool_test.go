@@ -891,16 +891,13 @@ func TestOwnerActionsAreTheOwners(t *testing.T) {
 			t.Errorf("an agent's own %s was refused", typ)
 		}
 	}
-	terminal := gateway.Caller{Kind: protocol.KindCLI, Terminal: true}
-	if forbidden(terminal, "session.launch") || !forbidden(terminal, "approval.decide") {
-		t.Error("the owner's terminal: new is allowed, approvals are the app's")
-	}
-	// The desktop app's environment menu lists and opens SSH hosts through the CLI.
-	if forbidden(terminal, "node.list") || forbidden(terminal, "node.connect") || !forbidden(agent, "node.connect") {
-		t.Error("the app's environment menu: the owner's terminal opens SSH hosts, an agent never does")
-	}
-	if forbidden(terminal, "experience.import") {
-		t.Error("the owner's terminal may import experience")
+	// The CLI without the owner token (an agent's, or one an agent detached from its session) gets none
+	// of what the owner's terminal used to: those are the app's now.
+	cli := gateway.Caller{Kind: protocol.KindCLI, Unix: true}
+	for _, typ := range []string{"session.launch", "node.list", "node.connect", "experience.import", "experience.export", "doctor.record", "doctor.removed"} {
+		if !forbidden(cli, typ) {
+			t.Errorf("the CLI without the owner token may call %s", typ)
+		}
 	}
 	phone := gateway.Caller{Kind: protocol.KindIOS, Phone: true}
 	if !forbidden(phone, "compass.save") {

@@ -14,7 +14,6 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
-	"runtime"
 	"slices"
 	"strings"
 	"testing"
@@ -377,124 +376,101 @@ func TestAskpassRefusesAnythingButAPassword(t *testing.T) {
 	}
 }
 
-// remoteHost serves the host's HTTP side for Connect: healthz answers only the token.
-// writeBin is the host binary the manager installs on the fake remote host. The fake host runs this
-// machine's own uname, so on Linux (CI) it is the bundled Linux executable that gets installed.
-func writeBin(t *testing.T, m *Manager, content string) {
-	t.Helper()
-	dir := t.TempDir()
-	m.bin = filepath.Join(dir, "pengupool")
-	paths := []string{m.bin}
-	if runtime.GOOS == "linux" {
-		arch := map[string]string{"amd64": "amd64", "arm64": "arm64"}[runtime.GOARCH]
-		paths = append(paths, filepath.Join(dir, "linux", "pengupool-"+arch))
-		if err := os.MkdirAll(filepath.Join(dir, "linux"), 0o755); err != nil {
-			t.Fatal(err)
-		}
-	}
-	for _, p := range paths {
-		if err := os.WriteFile(p, []byte(content), 0o755); err != nil {
-			t.Fatal(err)
-		}
-	}
-}
-
-func remoteHost(t *testing.T, home string) {
+// remoteHost serves the host's HTTP side for Connect: healthz says owner only to tok. It returns
+// the signed-in link that host's serve would print.
+func remoteHost(t *testing.T, tok string) string {
 	t.Helper()
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if r.URL.Path != "/api/healthz" || r.Header.Get("X-PenguPool-Token") != "tok" {
-			http.Error(w, "no", http.StatusUnauthorized)
+		if r.URL.Path != "/api/healthz" {
+			http.NotFound(w, r)
 			return
 		}
-		_, _ = io.WriteString(w, `{"owner":true}`)
+		fmt.Fprintf(w, `{"owner":%v}`, r.Header.Get("X-PenguPool-Token") == tok)
 	}))
 	t.Cleanup(srv.Close)
-	if err := os.WriteFile(filepath.Join(home, ".webaddr"), []byte(srv.URL+"/#token=tok\n"), 0o644); err != nil {
-		t.Fatal(err)
-	}
+	return srv.URL + "/#token=" + tok
 }
 
-func TestConnectInstallsStartsAndForwards(t *testing.T) {
-	home := sshHostWith(t, false)
-	remoteHost(t, home)
+// Connect signs in with the link the owner pasted, kept in memory only, and never installs, starts
+// or restarts PenguPool on the host nor asks it for a token.
+func TestConnectSignsInWithThePastedLink(t *testing.T) {
+	home := sshHost(t)
+	const tok = "canary-node-token-5f1e"
+	link := remoteHost(t, tok)
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
 	m := testManager(t, ctx)
 	m.Version = "pengupool test (protocol v1)"
-	writeBin(t, m, fakePenguPool)
 	v, err := m.Add(ctx, protocol.NodeAdd{Address: "testhost", Auth: "password", Password: testPassword, TrustHostKey: true})
-	if err != nil || v.Status != "not_installed" {
-		t.Fatalf("add without PenguPool: %+v %v", v, err)
+	if err != nil || v.Status != "up" {
+		t.Fatalf("add: %+v %v", v, err)
+	}
+	if _, err := m.Connect(ctx, v.ID); protocol.CodeOf(err) != protocol.CodeUnauthorized || !strings.Contains(err.Error(), "paste the signed-in link again") {
+		t.Fatalf("connect before a sign-in: %v", err)
+	}
+	for _, bad := range []string{"http://127.0.0.1:7787/", "http://127.0.0.1/#token=x", "https://127.0.0.1:7787/#token=", "not a link"} {
+		if err := m.SignIn(v.ID, bad); protocol.CodeOf(err) != protocol.CodeInvalidArgument {
+			t.Fatalf("sign-in with %q: %v", bad, err)
+		}
+	}
+	if err := m.SignIn(v.ID, "  "+link+"\n"); err != nil {
+		t.Fatal(err)
+	}
+	if got := m.Status(); len(got) != 2 || !got[1].SignedIn {
+		t.Fatalf("status = %+v", got)
 	}
 	c, err := m.Connect(ctx, v.ID)
 	if err != nil {
 		t.Fatalf("connect: %v", err)
 	}
-	if c.Token != "tok" || !strings.HasPrefix(c.URL, "http://127.0.0.1:") {
+	if c.Token != tok || !strings.HasPrefix(c.URL, "http://127.0.0.1:") {
 		t.Fatalf("connection = %+v", c)
 	}
-	if b, err := os.ReadFile(filepath.Join(home, ".local", "bin", "pengupool-ai")); err != nil || string(b) != fakePenguPool {
-		t.Fatalf("installed = %q %v", b, err)
+	if _, err := os.Stat(filepath.Join(home, ".daemon")); err == nil {
+		t.Fatal("connect started a daemon on the host")
 	}
-	if _, err := os.Stat(filepath.Join(home, ".daemon")); err != nil {
-		t.Fatal("connect did not start the host's daemon")
-	}
-	// The forward reaches the host's HTTP side.
-	req, _ := http.NewRequest(http.MethodGet, c.URL+"/api/healthz", nil)
-	req.Header.Set("X-PenguPool-Token", c.Token)
-	res, err := http.DefaultClient.Do(req)
-	if err != nil || res.StatusCode != 200 {
-		t.Fatalf("through the forward: %v %v", res, err)
-	}
-	res.Body.Close()
-	// Connecting again reuses the same forward.
 	if c2, err := m.Connect(ctx, v.ID); err != nil || c2.URL != c.URL {
 		t.Fatalf("reconnect = %+v %v", c2, err)
 	}
+	// The token is never written to disk: not in this daemon's store, nor anywhere on the host.
+	for _, root := range []string{m.st.Dir(), home} {
+		_ = filepath.WalkDir(root, func(path string, d os.DirEntry, err error) error {
+			if err != nil || d.IsDir() {
+				return nil
+			}
+			if b, _ := os.ReadFile(path); bytes.Contains(b, []byte(tok)) {
+				t.Errorf("%s holds the token", path)
+			}
+			return nil
+		})
+	}
+	// The host was restarted with a new token: the held one is dropped, and the owner pastes again.
+	if err := m.SignIn(v.ID, strings.Replace(link, tok, "old-token", 1)); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := m.Connect(ctx, v.ID); protocol.CodeOf(err) != protocol.CodeUnauthorized {
+		t.Fatalf("connect with a stale token: %v", err)
+	}
+	if got := m.Status(); got[1].SignedIn {
+		t.Fatal("a refused token is still held")
+	}
 }
 
-func TestConnectUpdatesOutdatedHost(t *testing.T) {
-	home := sshHost(t)
-	remoteHost(t, home)
+// A host without PenguPool is refused with how to set it up; nothing is copied there.
+func TestConnectNeverInstalls(t *testing.T) {
+	home := sshHostWith(t, false)
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
 	m := testManager(t, ctx)
-	m.Version = "pengupool newer (protocol v1)"
-	newer := strings.Replace(fakePenguPool, "pengupool test", "pengupool newer", 1)
-	writeBin(t, m, newer)
-	// A key host: its master connection is opened for the forward.
-	if err := os.MkdirAll(filepath.Join(home, ".ssh"), 0o700); err != nil {
-		t.Fatal(err)
-	}
-	key := filepath.Join(t.TempDir(), "id")
-	if err := createKey(key); err != nil {
-		t.Fatal(err)
-	}
-	pub, _ := os.ReadFile(key + ".pub")
-	if err := os.WriteFile(filepath.Join(home, ".ssh", "authorized_keys"), pub, 0o600); err != nil {
-		t.Fatal(err)
-	}
-	// Added with a password, which records the host key, then moved to the key.
 	v, err := m.Add(ctx, protocol.NodeAdd{Address: "testhost", Auth: "password", Password: testPassword, TrustHostKey: true})
-	if err != nil {
-		t.Fatal(err)
+	if err != nil || v.Status != "not_installed" {
+		t.Fatalf("add without PenguPool: %+v %v", v, err)
 	}
-	n, _ := m.node(v.ID)
-	m.forget(n)
-	if err := m.setLogin(v.ID, "", key, false); err != nil {
-		t.Fatal(err)
-	}
-	if got := m.Check(ctx, v.ID); !got.Outdated {
-		t.Fatalf("check = %+v", got)
-	}
-	if _, err := m.Connect(ctx, v.ID); err != nil {
+	if _, err := m.Connect(ctx, v.ID); protocol.CodeOf(err) != protocol.CodeUnavailable || !strings.Contains(err.Error(), "not installed") {
 		t.Fatalf("connect: %v", err)
 	}
-	if b, _ := os.ReadFile(filepath.Join(home, ".local", "bin", "pengupool-ai")); string(b) != newer {
-		t.Fatal("the outdated PenguPool was not replaced")
-	}
-	if got := m.Check(ctx, v.ID); got.Outdated || got.Status != "up" {
-		t.Fatalf("after connect = %+v", got)
+	if _, err := os.Stat(filepath.Join(home, ".local", "bin", "pengupool-ai")); err == nil {
+		t.Fatal("connect installed PenguPool")
 	}
 }
 

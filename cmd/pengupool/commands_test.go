@@ -1,7 +1,9 @@
 package main
 
 import (
+	"bufio"
 	"encoding/json"
+	"errors"
 	"flag"
 	"net"
 	"os"
@@ -127,13 +129,26 @@ func TestHostOffersLostSessionsForRestore(t *testing.T) {
 	}
 	env := append(os.Environ(), "PENGUPOOL_HOME="+filepath.Join(dir, "h"), "PENGUPOOL_SESSION_ID=", "PENGUPOOL_APP=test")
 	store := filepath.Join(dir, "h", "v2")
+	token := "" // the owner token, as the app gets it: once, on the daemon's inherited pipe
 	host := func() *exec.Cmd {
 		_ = os.Remove(filepath.Join(store, "run", "hub.sock"))
-		d := exec.Command(bin, "daemon", "--http", "127.0.0.1:0")
+		r, w, err := os.Pipe()
+		if err != nil {
+			t.Fatal(err)
+		}
+		d := exec.Command(bin, "daemon", "--http", "127.0.0.1:0", "--token-fd", "3")
 		d.Env = env
+		d.ExtraFiles = []*os.File{w}
 		if err := d.Start(); err != nil {
 			t.Fatal(err)
 		}
+		w.Close()
+		line, err := bufio.NewReader(r).ReadString('\n')
+		r.Close()
+		if err != nil {
+			t.Fatalf("no owner token on the pipe: %v", err)
+		}
+		token = strings.TrimSpace(line)
 		for range 400 {
 			if c, err := net.Dial("unix", filepath.Join(store, "run", "hub.sock")); err == nil {
 				c.Close()
@@ -145,8 +160,9 @@ func TestHostOffersLostSessionsForRestore(t *testing.T) {
 		return nil
 	}
 	session := func(name string) string {
-		nw := exec.Command(bin, "new", "--raw", "--name", name, "--cwd", dir, "--", "/bin/sh", "-c", "sleep 300")
+		nw := exec.Command(bin, "--owner-stdin", "new", "--raw", "--name", name, "--cwd", dir, "--", "/bin/sh", "-c", "sleep 300")
 		nw.Env = env
+		nw.Stdin = strings.NewReader(token + "\n")
 		out, err := nw.CombinedOutput()
 		if err != nil {
 			t.Fatalf("new: %v\n%s", err, out)
@@ -170,6 +186,16 @@ func TestHostOffersLostSessionsForRestore(t *testing.T) {
 	}
 
 	d := host()
+	// A terminal's new without the token is refused: what an agent gets detached from its session
+	// (`( cmd & )`), with no token file in the store to read.
+	nw := exec.Command(bin, "new", "--raw", "--name", "x", "--cwd", dir, "--", "/bin/sh", "-c", "sleep 300")
+	nw.Env = env
+	if out, err := nw.CombinedOutput(); err == nil || !strings.Contains(string(out), "for the owner, in the PenguPool app") {
+		t.Fatalf("new without the token: %v\n%s", err, out)
+	}
+	if _, err := os.Stat(filepath.Join(store, "run", "hub.token")); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("the store holds a token file: %v", err)
+	}
 	lost, kept := session("lost"), session("kept")
 	_ = d.Process.Signal(syscall.SIGTERM) // the host stops; its workers keep running
 	_ = d.Wait()

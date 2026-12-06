@@ -41,11 +41,11 @@ off: stop the host with Ctrl-C or `pengupool-ai server stop <port>` (its port, a
   (or the file the installer named) so your shell finds `~/.local/bin`.
 - **"the new pengupool-ai does not run in …; is your home folder mounted noexec?"**: the binary can't
   run from your home folder. Nothing was installed; ask an administrator.
-- **The link stopped working**: the token changes each time the host starts. Run `pengupool-ai web` for
-  the current link.
+- **The link stopped working**: the token changes each time the host starts, and only the `serve` that
+  started it shows it. Stop the host (`pengupool-ai server stop 7787`) and run `pengupool-ai serve` again,
+  in `tmux`.
 - **The host isn't on port 7787**: another host had it, so this one took a free port.
-  `pengupool-ai server list` shows the address; use its port in your tunnel. A systemd unit with
-  `--http 127.0.0.1:7787` fails instead (see `journalctl --user -u pengupool`).
+  `pengupool-ai server list` shows the address; use its port in your tunnel.
 
 ## My phone can't connect
 

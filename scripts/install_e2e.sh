@@ -3,8 +3,9 @@
 # non-root user): install.sh from a release folder (the tarball for this machine, its .sha256 and
 # install.sh, from scripts/package-linux.sh), then `pengupool-ai serve`, an update while it serves, and
 # `pengupool-ai server stop`. Asserts nothing is written outside $HOME, one PATH line, serve on
-# 127.0.0.1:7787 within 10 s, the host restarted by the update, and the token (taken from
-# `pengupool-ai web`, a canary) in no log or output file: serve's stdout here is a file, not a terminal.
+# 127.0.0.1:7787 within 10 s, the host stopped by the update with how to start it again, and no token
+# at rest: none in any log or output file (serve's stdout here is a file, not a terminal), none in the
+# store, and web prints the address only.
 #   scripts/install_e2e.sh RELEASE_DIR
 set -eu
 REL=$1
@@ -30,30 +31,31 @@ until grep -q 'http://127.0.0.1:7787/' "$HOME/serve.out" 2>/dev/null; do
   [ "$i" -lt 100 ] || { cat "$HOME/serve.err"; fail "serve printed no address on 127.0.0.1:7787 within 10 s"; }
   sleep 0.1
 done
-grep -q 'pengupool-ai web' "$HOME/serve.out" || fail "serve to a file does not point to pengupool-ai web"
-# canary: the token as web prints it, looked for in everything written so far.
-canary() {
-  tok=$("$BIN" web | sed -n 's/.*#token=//p')
-  [ -n "$tok" ] || fail "pengupool-ai web printed no signed-in link"
-  if grep -rlF -- "$tok" "$HOME/serve.out" "$HOME/serve.err" "$HOME/install.out" "$HOME/update.out" "$HOME/.pengupool-ai/logs" 2>/dev/null; then
-    fail "the token is in the file(s) above"
+grep -q 'only in the terminal that started this host' "$HOME/serve.out" || fail "serve to a file does not say where the token is shown"
+[ "$("$BIN" web)" = "http://127.0.0.1:7787/" ] || fail "web printed more than the address"
+# No token at rest: no signed-in link in anything written, and no token file in the store.
+notoken() {
+  if grep -rlF -- '#token=' "$HOME/serve.out" "$HOME/serve.err" "$HOME/install.out" "$HOME/update.out" "$HOME/.pengupool-ai" 2>/dev/null; then
+    fail "a signed-in link is in the file(s) above"
   fi
+  [ ! -e "$HOME/.pengupool-ai/run/hub.token" ] || fail "the store holds a token file"
 }
 : >"$HOME/update.out"
-canary
+notoken
 
 install >"$HOME/update.out" 2>&1 || { cat "$HOME/update.out"; fail "update failed"; }
 grep -q 'stopping the host' "$HOME/update.out" || fail "the update did not stop the host"
-grep -q 'started the host again' "$HOME/update.out" || { cat "$HOME/update.out"; fail "the update did not restart the host"; }
-grep -q "run 'pengupool-ai web'" "$HOME/update.out" || fail "the update, not in a terminal, did not point to pengupool-ai web"
-old=$tok # the restarted host has a new token: wait for it, then look for it everywhere
+grep -q 'Start it again in a terminal (tmux keeps it running): pengupool-ai serve' "$HOME/update.out" || { cat "$HOME/update.out"; fail "the update did not say how to start the host again"; }
+"$BIN" server list | grep -q 'No PenguPool host is running' || fail "the update started a host"
+notoken
+nohup "$BIN" serve >"$HOME/serve.out" 2>"$HOME/serve.err" &
 i=0
-until now=$("$BIN" web 2>/dev/null | sed -n 's/.*#token=//p') && [ -n "$now" ] && [ "$now" != "$old" ]; do
+until grep -q 'http://127.0.0.1:7787/' "$HOME/serve.out" 2>/dev/null; do
   i=$((i + 1))
-  [ "$i" -lt 100 ] || fail "the restarted host gave no new link within 10 s"
+  [ "$i" -lt 100 ] || { cat "$HOME/serve.err"; fail "serve after the update printed no address within 10 s"; }
   sleep 0.1
 done
-canary
+notoken
 "$BIN" server list | grep -q 'http://127.0.0.1:7787/' || fail "server list does not show the host"
 "$BIN" server stop 7787 || fail "server stop failed"
 "$BIN" server list | grep -q 'No PenguPool host is running' || fail "the host still runs"
