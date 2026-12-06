@@ -10,7 +10,7 @@ Tailscale Serve.
 ## Set it up
 
 1. **Tailscale.** Settings → **Tailscale** walks the setup: Tailscale installed and logged in, HTTPS
-   on, Serve on, and the address reachable. Your Mac is then at `https://<machine>.<tailnet>.ts.net`.
+   on, Serve on, and the address reachable. The host's machine is then at `https://<machine>.<tailnet>.ts.net`.
 2. **Pair a device.** Settings → **Muse app** → **Pair a Muse device** shows the API URL and a 6-digit
    code that works once, for 5 minutes. Give both to the Muse app's agent; it receives a device token.
 3. **Answer.** The Muse app shows the oldest waiting item as a card. Answer it, and the next one comes.
@@ -26,7 +26,7 @@ Tailscale Serve.
 - Ask for a member to join or leave a team. The request waits for your approval, like a Lead's.
 
 **Agents' tool-permission dialogs stay in the terminal.** They are listed in the app, but you answer
-them in the agent's own terminal, on your Mac.
+them in the agent's own terminal, on the host's machine.
 
 It can't change settings or the Compass, change a team without your approval, start new sessions or
 read a session's screen, and the app's own token doesn't work on the phone API.
@@ -56,7 +56,7 @@ Settings → Muse app → **Muse devices** lists each device with when it was la
 effect on its next request. **Re-pair…** gives a device that lost its token a new one under the same
 name: enter the new code in the Muse app, and the old token stops working.
 
-The same page says whether devices can reach this Mac and lists the last requests it refused (a
+The same page says whether devices can reach this host and lists the last requests it refused (a
 wrong address, a revoked device, an unknown token), so you can see why a phone isn't connecting.
 PenguPool checks Tailscale Serve every minute and fixes its own route after Tailscale restarts.
 

@@ -12,6 +12,7 @@ import (
 	"os/exec"
 	"os/signal"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"sync/atomic"
 	"syscall"
@@ -403,9 +404,18 @@ func stopTarget(addr string) string {
 }
 
 // browserAppLine is the daemon log's line for the browser app: the address only. The owner token
-// never goes into a log; `pengupool web` prints the signed-in link.
+// never goes into a log; `<cli> web` prints the signed-in link.
 func browserAppLine(addr string) string {
-	return "browser app: http://" + addr + "/ (signed-in link: pengupool web)"
+	return "browser app: http://" + addr + "/ (signed-in link: " + cli + " web)"
+}
+
+// startCommand is the command that starts a host by hand: serve on a server (Linux), daemon on a Mac,
+// where the app normally starts it.
+func startCommand() string {
+	if runtime.GOOS == "darwin" {
+		return cli + " daemon"
+	}
+	return cli + " serve"
 }
 
 func trimSpace(b []byte) []byte {
@@ -593,7 +603,7 @@ func cmdWeb(args []string) error {
 	dir := storeDir(*storeFlag)
 	addr, err := os.ReadFile(filepath.Join(dir, "run", "hub.addr"))
 	if err != nil {
-		return fmt.Errorf("the host has not published an address (%v); start it with: pengupool daemon", err)
+		return fmt.Errorf("the host has not published an address (%v); start it with: %s", err, startCommand())
 	}
 	fmt.Println(browserURL(dir, string(trimSpace(addr))))
 	return nil

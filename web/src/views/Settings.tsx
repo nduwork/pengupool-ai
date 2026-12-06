@@ -1331,9 +1331,14 @@ function Cmd({ text }: { text: string }): ReactElement {
 function ShutDown(): ReactElement | null {
   const app = useApp();
   const [down, setDown] = useState(false);
+  const hostMac = useHostIsMac();
   if (desktop !== undefined && localDesktop?.shutdown === undefined) return null; // an SSH host, or an app too old
+  // Started by hand: daemon on a Mac (the app normally starts it); serve, through the installed link, on a server.
+  const where = hostMac ? "this Mac" : "this server";
+  const start = hostMac ? "pengupool daemon" : "pengupool-ai serve";
+  const link = hostMac ? "pengupool web" : "pengupool-ai web";
   const go = async (): Promise<void> => {
-    if (!window.confirm("Shut down PenguPool? Every session on this Mac stops, then the host and this window. A stopped session can be resumed later from its transcript.")) return;
+    if (!window.confirm(`Shut down PenguPool? Every session on ${where} stops, then the host and this window. A stopped session can be resumed later from its transcript.`)) return;
     if ((await app.call("host.shutdown")) === undefined) return; // refused: the host's toast says why
     if (localDesktop?.shutdown !== undefined) return localDesktop.shutdown();
     setDown(true);
@@ -1342,7 +1347,7 @@ function ShutDown(): ReactElement | null {
     <>
       <Row
         title="Shut down"
-        hint={localDesktop !== undefined ? "Stop this Mac's sessions and the host, and quit the app. Closing or quitting the app leaves them running." : "Stop this Mac's sessions and the host. Start it again with: pengupool daemon"}
+        hint={localDesktop !== undefined ? "Stop this Mac's sessions and the host, and quit the app. Closing or quitting the app leaves them running." : `Stop ${where}'s sessions and the host. Start it again with: ${start}`}
       >
         <Button size="sm" onClick={() => void go()}>
           Shut down
@@ -1351,7 +1356,7 @@ function ShutDown(): ReactElement | null {
       {down ? (
         <div role="alert" className="fixed inset-0 z-[1000] flex flex-col items-center justify-center gap-2 bg-background p-6 text-center">
           <p className="text-title font-medium">PenguPool has shut down.</p>
-          <p className="max-w-md text-label text-muted-foreground">The sessions on this Mac are stopped. Start it again with pengupool daemon, then open the link pengupool web prints.</p>
+          <p className="max-w-md text-label text-muted-foreground">The sessions on {where} are stopped. Start it again with {start}, then open the link {link} prints.</p>
         </div>
       ) : null}
     </>

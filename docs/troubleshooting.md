@@ -31,7 +31,20 @@ them again. A session that was already running may need a restart to pick the ru
 ## The app can't reach its host, or sessions look stuck
 
 Settings → General → **Restart host**. Sessions keep running and are picked up again. If the app
-can't start the host at all, quit and reopen the app.
+can't start the host at all, quit and reopen the app. In a browser (a Linux server), **Restart host** is
+off: stop the host with Ctrl-C or `pengupool-ai server stop 7787` and run `pengupool-ai serve` again.
+
+## On a Linux server
+
+- **`pengupool-ai: command not found`** after installing: open a new terminal, or run `. ~/.profile`
+  (or the file the installer named) so your shell finds `~/.local/bin`.
+- **"the new pengupool-ai does not run in …; is your home folder mounted noexec?"**: the binary can't
+  run from your home folder. Nothing was installed; ask an administrator.
+- **The link stopped working**: the token changes each time the host starts. Run `pengupool-ai web` for
+  the current link.
+- **The host isn't on port 7787**: another host had it, so this one took a free port.
+  `pengupool-ai server list` shows the address; use its port in your tunnel. A systemd unit with
+  `--http 127.0.0.1:7787` fails instead (see `journalctl --user -u pengupool`).
 
 ## My phone can't connect
 
@@ -42,6 +55,6 @@ device has to pair again.
 ## Reporting a bug
 
 Open an [issue](https://github.com/nduwork/pengupool-ai/issues/new/choose) with the app version
-(Settings → General), your macOS version, the agent and its version, what you did, and what happened
+(Settings → General), your OS and its version, the agent and its version, what you did, and what happened
 instead. Leave out API keys, tokens, customer data and private paths; trim logs to the relevant lines.
 The host's logs are in `~/.pengupool-ai/logs` (`~/.pengupool-ai/v2/logs` for a store made before 0.12.4).
