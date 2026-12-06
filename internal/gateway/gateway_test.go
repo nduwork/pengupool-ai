@@ -856,6 +856,8 @@ func TestWSAnswersAreNotCached(t *testing.T) {
 		{"GET", "/api/files", srv.Token(), "http://evil.example"},
 		{"POST", "/api/files", srv.Token(), ""},
 		{"GET", "/api/files", srv.Token(), ""},
+		{"GET", "/api/raw/s/wrong-cap/a.txt", "", ""},
+		{"POST", "/api/raw/s/wrong-cap/a.txt", "", ""},
 	} {
 		req, _ := http.NewRequest(c.method, "http://"+srv.HTTPAddr()+c.path+"?"+TokenQuery+"="+c.tok, nil)
 		if c.origin != "" {

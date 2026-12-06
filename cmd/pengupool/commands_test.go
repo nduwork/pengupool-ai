@@ -2,6 +2,7 @@ package main
 
 import (
 	"bufio"
+	"context"
 	"encoding/json"
 	"errors"
 	"flag"
@@ -193,6 +194,26 @@ func TestHostOffersLostSessionsForRestore(t *testing.T) {
 		return st.Restore
 	}
 
+	// A --token-fd that isn't the app's pipe or socket is refused before the token exists: a regular
+	// file would keep it on disk, and an unopened fd may be the runtime's poller.
+	reg, err := os.Create(filepath.Join(dir, "not-a-pipe"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, extra := range [][]*os.File{{reg}, nil} {
+		ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+		defer cancel()
+		bad := exec.CommandContext(ctx, bin, "daemon", "--http", "127.0.0.1:0", "--token-fd", "3")
+		bad.Env = env
+		bad.ExtraFiles = extra
+		if out, err := bad.CombinedOutput(); err == nil || !strings.Contains(string(out), "--token-fd: 3 is not") {
+			t.Fatalf("daemon took a --token-fd that isn't a pipe (err %v): %s", err, out)
+		}
+	}
+	if b, _ := os.ReadFile(reg.Name()); len(b) != 0 {
+		t.Fatal("the token was written to a regular file")
+	}
+	reg.Close()
 	d := host()
 	// A terminal's new without the token is refused: what an agent gets detached from its session
 	// (`( cmd & )`), with no token file in the store to read.

@@ -63,13 +63,17 @@ export const EXIT_UNAUTHORIZED = 4;
 
 /** The connection for the current environment: this machine's host, or the SSH host's through its forward. */
 async function connect(): Promise<HostConnection | null> {
+  const id = envId;
   const local = await host.ensure();
-  if (envId === null || local === null) return local;
+  if (envId !== id) return null; // switched meanwhile: that switch's page connects for itself
+  if (id === null || local === null) return local;
   try {
-    const c = await host.rpc<HostConnection>("node.connect", { id: envId });
+    const c = await host.rpc<HostConnection>("node.connect", { id });
+    if (envId !== id) return null;
     remoteShown = true;
     return c;
   } catch (e) {
+    if (envId !== id) return null;
     // A reconnect under the SSH host's page: no answer now (the renderer tries again), never this
     // machine's host in its place. Only a switch or a start falls back to this machine.
     // A refused sign-in (the host restarted, so its token changed) is not retried: it can't succeed until
@@ -83,8 +87,8 @@ async function connect(): Promise<HostConnection | null> {
       console.error(`environment ${envId}: sign-in refused:`, e);
       void dialog.showMessageBox({
         type: "warning",
-        message: `${envName || "The SSH host"} no longer takes its sign-in`,
-        detail: "Its host restarted, so its link changed. PenguPool is showing this machine. Paste the new link that pengupool-ai serve printed there in Settings → SSH hosts, then open it again.",
+        message: `${envName || "The SSH host"} needs its sign-in link again`,
+        detail: "Its host or this machine's host restarted, and a sign-in lasts only as long as both. PenguPool is showing this machine. Paste the link that pengupool-ai serve printed there in Settings → SSH hosts, then open it again.",
       });
       switchTo(null); // this machine's page, reloaded: where the new link is pasted
       return null;

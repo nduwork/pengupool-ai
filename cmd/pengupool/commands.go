@@ -162,6 +162,15 @@ func runHost(name string, args []string, printLink bool) error {
 	// The app's pipe must not leak into anything this host starts: close-on-exec at once, before a
 	// worker or agent can be spawned, and closed for good once the token is written.
 	if tokenFD > 2 {
+		// Only the app's pipe or socket: an fd that isn't open may already be the runtime's poller, and a
+		// regular file would put the token on disk.
+		var st syscall.Stat_t
+		if err := syscall.Fstat(tokenFD, &st); err != nil {
+			return fmt.Errorf("--token-fd: %d is not open", tokenFD)
+		}
+		if m := st.Mode & syscall.S_IFMT; m != syscall.S_IFSOCK && m != syscall.S_IFIFO {
+			return fmt.Errorf("--token-fd: %d is not a pipe or socket", tokenFD)
+		}
 		syscall.CloseOnExec(tokenFD)
 	} else if tokenFD != 0 {
 		return fmt.Errorf("--token-fd: %d is a standard stream", tokenFD)
@@ -347,9 +356,6 @@ func lanInConfig(dir string) bool {
 // and closes it: the app that started this host is the only one that ever gets it from the daemon.
 func handOverToken(fd int, token string) error {
 	f := os.NewFile(uintptr(fd), "token-fd")
-	if f == nil {
-		return fmt.Errorf("--token-fd: %d is not open", fd)
-	}
 	_, err := f.WriteString(token + "\n")
 	if cerr := f.Close(); err == nil {
 		err = cerr

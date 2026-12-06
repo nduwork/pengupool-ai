@@ -28,7 +28,7 @@ export interface ConnectionInfo {
 export interface ConnectionOptions {
   /** Path of the WebSocket endpoint; the bootstrap token is appended as `?token=`. */
   path?: string;
-  /** The daemon's bootstrap token from `<store>/run/hub.token`, if the page was given one. */
+  /** The host's owner token, if the page was given one: the app gets it from the host it started, a browser from the link's `#token=`. */
   token?: string;
   /** The host's HTTP origin (`http://127.0.0.1:7787`) when the page is not served by the host. */
   baseURL?: string;

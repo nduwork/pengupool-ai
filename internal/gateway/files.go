@@ -59,6 +59,7 @@ func (s *Server) rawCap(sessionID string) string {
 // handleRaw serves one workspace file's bytes at /api/raw/<session>/<cap>/<path>: read through
 // os.Root like every workspace read, never a directory, sandboxed when it is a document.
 func (s *Server) handleRaw(w http.ResponseWriter, r *http.Request) {
+	w.Header().Set("Cache-Control", "no-store") // the URL holds the capability, refusals included
 	if r.Method != http.MethodGet && r.Method != http.MethodHead {
 		http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
 		return
@@ -103,7 +104,6 @@ func (s *Server) handleRaw(w http.ResponseWriter, r *http.Request) {
 	h := w.Header()
 	h.Set("Content-Type", ct)
 	h.Set("X-Content-Type-Options", "nosniff")
-	h.Set("Cache-Control", "no-store")
 	// A document opened from a preview cannot reach the app and runs no scripts, except an HTML page
 	// the owner turned scripts on for (?run=1): it runs them in an opaque origin, which cannot read
 	// the host's answers (CORS allows only the app), though it can load the workspace's other files as
