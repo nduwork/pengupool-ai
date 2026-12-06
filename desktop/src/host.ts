@@ -260,7 +260,8 @@ export class Host {
     return new Promise((resolve, reject) => {
       this.owner(["rpc", "--store", storeDir(), type, JSON.stringify(params)], process.env, 6 * 60_000, (err, stdout, stderr) => {
         if (err !== null) {
-          reject(new Error(stderr.trim().replace(/^pengupool: /, "") || err.message));
+          // The exit status goes with it: 4 is a refused sign-in (cmd/pengupool ExitUnauthorized).
+          reject(Object.assign(new Error(stderr.trim().replace(/^pengupool[^:]*: /, "") || err.message), { exitCode: typeof err.code === "number" ? err.code : undefined }));
           return;
         }
         try {

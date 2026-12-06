@@ -58,6 +58,9 @@ function saveEnv(): void {
   }
 }
 
+/** The CLI's exit status for a sign-in the host refused (cmd/pengupool ExitUnauthorized). */
+export const EXIT_UNAUTHORIZED = 4;
+
 /** The connection for the current environment: this machine's host, or the SSH host's through its forward. */
 async function connect(): Promise<HostConnection | null> {
   const local = await host.ensure();
@@ -71,7 +74,7 @@ async function connect(): Promise<HostConnection | null> {
     // machine's host in its place. Only a switch or a start falls back to this machine.
     // A refused sign-in (the host restarted, so its token changed) is not retried: it can't succeed until
     // the owner pastes the new link, which is done on this machine's page. Shown once, below.
-    const refused = /paste the signed-in link again/.test(String(e instanceof Error ? e.message : e));
+    const refused = (e as { exitCode?: number }).exitCode === EXIT_UNAUTHORIZED;
     if (remoteShown && !refused) {
       console.error(`environment ${envId}: reconnect failed:`, e);
       return null;

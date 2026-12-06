@@ -200,3 +200,26 @@ test("Host: the token comes from the daemon's pipe and goes only to that host", 
     rmSync(dir, { recursive: true, force: true });
   }
 });
+
+// A refused sign-in reaches main.ts as exit status 4 (cmd/pengupool ExitUnauthorized), not as English
+// text: rewording the host's message can't turn the one-time notice back into endless retries.
+test("Host.rpc: the CLI's exit status goes with its error", async () => {
+  const { buildSync } = await import("esbuild");
+  const dir = mkdtempSync(join(tmpdir(), "pp-exit-"));
+  const prevHome = process.env.PENGUPOOL_HOME;
+  try {
+    const out = join(dir, "host.mjs");
+    buildSync({ entryPoints: [join(import.meta.dirname, "host.ts")], bundle: true, platform: "node", format: "esm", outfile: out, logLevel: "silent" });
+    const { Host } = (await import(out)) as typeof import("./host.ts");
+    const bin = join(dir, "pengupool");
+    writeFileSync(bin, "#!/bin/sh\necho 'pengupool rpc: box: paste the signed-in link again' >&2\nexit 4\n", { mode: 0o755 });
+    process.env.PENGUPOOL_HOME = join(dir, "home");
+    const err = (await new Host(bin).rpc("node.connect", { id: "x" }).catch((e: unknown) => e)) as Error & { exitCode?: number };
+    assert.equal(err.exitCode, 4);
+    assert.equal(err.message, "box: paste the signed-in link again");
+  } finally {
+    if (prevHome === undefined) delete process.env.PENGUPOOL_HOME;
+    else process.env.PENGUPOOL_HOME = prevHome;
+    rmSync(dir, { recursive: true, force: true });
+  }
+});

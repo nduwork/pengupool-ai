@@ -61,7 +61,13 @@ func replied(reply *protocol.Message, err error) (*protocol.Message, error) {
 // exit status is made from.
 type rpcError struct{ code, msg string }
 
-func (e *rpcError) Error() string { return e.msg }
+// Error is the host's words alone: the wire message starts with the code ("forbidden: …"), which is
+// for programs, not people.
+func (e *rpcError) Error() string { return strings.TrimPrefix(e.msg, e.code+": ") }
+
+// ExitUnauthorized is the exit status for a sign-in the host refused (an SSH host's token, after it
+// restarted): desktop/src/main.ts reads it to show the refusal once instead of retrying.
+const ExitUnauthorized = 4
 
 // exitCode is the CLI's exit status for a failed command: 3 when no decision model is set (the
 // caller of `decide` falls back to its own rules), 1 otherwise.
@@ -69,6 +75,9 @@ func exitCode(err error) int {
 	var re *rpcError
 	if errors.As(err, &re) && re.code == protocol.CodeNoDecider {
 		return 3
+	}
+	if errors.As(err, &re) && re.code == protocol.CodeUnauthorized {
+		return ExitUnauthorized
 	}
 	return 1
 }
