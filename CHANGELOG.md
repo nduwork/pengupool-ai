@@ -2,6 +2,10 @@
 
 Every PenguPool AI release, newest first. Each entry describes that release as it shipped; later releases may have changed or removed what it describes. Downloads are on [GitHub Releases](https://github.com/nduwork/pengupool-ai/releases).
 
+## Unreleased
+
+- **The desktop app no longer restarts a current host by reading `run/host.version` mid-write.** The host wrote that file in place, so for a moment it was empty, and the app takes an empty version for another build. The host now writes a temp file and renames it into place, so the app always reads a whole line.
+
 ## 0.13.0
 
 - **PenguPool runs on a Linux server.** `curl -fsSL https://github.com/nduwork/pengupool-ai/releases/latest/download/install.sh | sh` installs the host on x86_64 or arm64 into `~/.local/share/pengupool-ai/<version>`, linked as `~/.local/bin/pengupool-ai`, as you, never with `sudo`, writing only under your home folder. The installer is POSIX `sh`. It checks the tarball against its `.sha256` and refuses one with an absolute, `..` or link member. It swaps the link in one rename, restarts a running host on the same address, and adds one marked `PATH` line (zsh: `~/.zprofile`; bash: `~/.bash_profile` or `~/.profile`). Each release now carries `PenguPool-AI-<version>-linux-{amd64,arm64}.tar.gz`, their `.sha256` and `install.sh`. To keep it running, the systemd `--user` unit in the docs runs `pengupool-ai daemon` (it never prints a token to the journal); `pengupool-ai web` prints the signed-in link, and the SSH tunnel line reaches it from your own machine. Stop the service before updating. See [Linux server](docs/install.md#linux-server).

@@ -39,12 +39,27 @@ func logf(format string, args ...any) {
 // own build.
 const hostVersionFile = "run/host.version"
 
-// writeHostVersion records the running host's build for the desktop app.
+// writeHostVersion records the running host's build for the desktop app. It writes a temp file and
+// renames it into place, so a reader sees the old line or the new one, never an empty file: the app
+// would take an empty one for another build and restart a current host.
 func writeHostVersion(dir, line string) error {
-	if err := os.MkdirAll(filepath.Join(dir, "run"), 0o700); err != nil {
+	run := filepath.Join(dir, "run")
+	if err := os.MkdirAll(run, 0o700); err != nil {
 		return err
 	}
-	return os.WriteFile(filepath.Join(dir, hostVersionFile), []byte(line+"\n"), 0o600)
+	f, err := os.CreateTemp(run, ".host.version-*") // mode 0600
+	if err != nil {
+		return err
+	}
+	defer os.Remove(f.Name()) // after the rename, nothing is left to remove
+	_, err = f.WriteString(line + "\n")
+	if cerr := f.Close(); err == nil {
+		err = cerr
+	}
+	if err != nil {
+		return err
+	}
+	return os.Rename(f.Name(), filepath.Join(dir, hostVersionFile))
 }
 
 // runningIDs are the sessions the record says are running.
