@@ -12,7 +12,6 @@ import (
 	"sync"
 	"sync/atomic"
 	"syscall"
-	"time"
 
 	"github.com/nduwork/pengupool-ai/internal/protocol"
 	"github.com/nduwork/pengupool-ai/internal/term"
@@ -235,26 +234,33 @@ func cmdAttach(args []string) error {
 	// provoking an error, and takes the lease up again only through lease.changed (review K10).
 	resizes := make(chan os.Signal, 1)
 	signal.Notify(resizes, syscall.SIGWINCH)
-	// The goroutine is joined before returning: a SIGWINCH still buffered at detach must not run
-	// term.Size on a terminal the caller is about to close. Closing after Stop is safe: Stop
-	// guarantees no further sends. The wait is bounded so a resize write stuck on a stalled daemon
-	// cannot hold the detach.
-	resizeDone := make(chan struct{})
+	// A SIGWINCH still buffered at detach must not run term.Size on a terminal the caller is about to
+	// close: term.Size runs under sizeMu and only while attach hasn't returned. The deferred stop sets
+	// returned under the same lock, so return never waits on the goroutine (or its Send). Closing after
+	// Stop is safe: Stop guarantees no further sends.
+	var (
+		sizeMu   sync.Mutex
+		returned bool
+	)
 	defer func() {
 		signal.Stop(resizes)
+		sizeMu.Lock()
+		returned = true
 		close(resizes)
-		select {
-		case <-resizeDone:
-		case <-time.After(time.Second):
-		}
+		sizeMu.Unlock()
 	}()
 	go func() {
-		defer close(resizeDone)
 		for range resizes {
 			if !leaseHeld.Load() {
 				continue
 			}
+			sizeMu.Lock()
+			if returned {
+				sizeMu.Unlock()
+				return
+			}
 			cols, rows, err := term.Size(in)
+			sizeMu.Unlock()
 			if err != nil {
 				continue
 			}
