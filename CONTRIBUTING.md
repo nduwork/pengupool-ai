@@ -12,6 +12,7 @@ make install    # build PenguPool AI.app (Electron, with the Go host inside), in
 make app        # build the app into desktop/dist/mac-arm64 without installing it
 make dist       # the disk image, build/PenguPool-AI-<version>-mac-arm64.dmg
 make web        # the browser app, into internal/webapp/dist (embedded in the host)
+make linux      # the Linux server host: build/PenguPool-AI-<version>-linux-{amd64,arm64}.tar.gz, their .sha256 and build/install.sh (needs only Go)
 make uninstall  # remove the app and the CLI link; your data in ~/.pengupool-ai stays
 ```
 
@@ -48,8 +49,9 @@ keychain, and published by nduworker:
 
 1. Bump `Version` in `cmd/pengupool/main.go`, add the release's entry to `CHANGELOG.md`, and merge to main.
 2. In the Actions tab, open **release** and choose **Run workflow** on main. On the maintainer's Mac runner the
-   job builds the disk image (`make dist`), checks that it is stapled and accepted by Gatekeeper, and only then
-   publishes it (`make publish`, the one step given a token). Only nduworker can start it, and only on main;
+   job builds the disk image (`make dist`), checks that it is stapled and accepted by Gatekeeper, builds the
+   Linux tarballs (`make linux`, each checked against its `.sha256`), and only then publishes them with
+   `install.sh` (`make publish`, the one step given a token). Only nduworker can start it, and only on main;
    the runner refuses any other job before its first step (`scripts/release-runner-gate.sh`, checked by
    `scripts/release-runner-gate_test.sh`). The gate knows the account, not the person: anything holding
    nduworker's GitHub login can start a release, so an agent asks the maintainer before it does.
@@ -59,12 +61,15 @@ keychain, and published by nduworker:
 
 `make release` still works by hand, notarizing with the keychain profile `pengupool` unless all three
 `ASC_*` variables are set: on a clean checkout of the latest main (it refuses another commit or
-uncommitted changes), it builds the disk image (`make dist`), then `make publish` creates release `v<version>`
-at that commit (or uses it if it already exists) and attaches the image. Re-running replaces the image. When the
-new release is the latest, older releases lose their disk images; a prerelease or a backport keeps them.
+uncommitted changes), it builds the disk image (`make dist`) and the Linux tarballs (`make linux`), then `make publish` creates release
+`v<version>` at that commit (or uses it if it already exists) and attaches the image, the Linux tarballs with their
+`.sha256` and `install.sh` (it refuses if any is missing). Re-running replaces them. When the
+new release is the latest, older releases lose their disk images and Linux tarballs; a prerelease or a backport
+keeps them.
 
-Pull requests and pushes to main are tested on the maintainer's Mac (`test.yml`). Pull requests from forks run
-no CI: the test runner refuses them before their first step, even when a run is approved
+Pull requests and pushes to main are tested on the maintainer's Mac (`test.yml`), and on GitHub-hosted Ubuntu
+runners: the whole Go suite (`go-linux`), and the Linux install end to end in Debian and busybox
+(`linux-install`). Pull requests from forks never run on the maintainer's Mac: the test runner refuses them before their first step, even when a run is approved
 (`scripts/test-runner-gate.sh`, checked by `scripts/test-runner-gate_test.sh`), and no pull request reaches the
 release runner. To merge a fork's pull request, a maintainer reads its changes, then pushes its commits to a
 branch here, and the tests run on that branch's pull request: they run on the maintainer's Mac.

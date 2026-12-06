@@ -71,7 +71,7 @@ The installer is POSIX `sh` (dash and busybox work) and needs `curl`, `tar` and 
 never with `sudo`, and writes only under your home folder:
 
 1. It downloads this machine's tarball and checks it against its `.sha256`. It refuses a tarball with a
-   member that is absolute, climbs out with `..`, or is a link. Nothing is installed on a refusal.
+   member that is absolute, climbs out with `..`, or is not a plain file or folder (a link, say). Nothing is installed on a refusal.
 2. It puts the host in `~/.local/share/pengupool-ai/<version>/pengupool-ai` and links it as
    `~/.local/bin/pengupool-ai`. The link is swapped in one rename, so the command always resolves.
    Earlier versions are removed.
@@ -88,7 +88,9 @@ never with `sudo`, and writes only under your home folder:
 pengupool-ai serve
 ```
 
-The host listens on `127.0.0.1:7787` only. Once it's up, `serve` prints a signed-in link, plus the
+The host listens on `127.0.0.1:7787` only, or on a free port if another host (another user's, say)
+already has 7787: `pengupool-ai server list` shows the address, and the tunnel line `serve` prints uses
+it. Once it's up, `serve` prints a signed-in link, plus the
 address and a token to paste on the sign-in page. They go to your terminal only: when `serve`'s output
 is a file, a pipe or a service's journal, it prints the address and says to run `pengupool-ai web`
 instead. Inside an SSH login it also prints the tunnel to run on your own machine:
@@ -99,7 +101,7 @@ ssh -N -L 7787:127.0.0.1:7787 you@server
 
 Then open the link on your own machine. The token changes each time the host starts: `pengupool-ai web`
 prints the current link. `pengupool-ai server list` shows the hosts running for your account, and
-`pengupool-ai server stop 7787` (or Ctrl-C) stops one; agent sessions keep running either way. Running
+`pengupool-ai server stop 7787` (its port) or Ctrl-C stops one; agent sessions keep running either way. Running
 `serve` again while a host runs on the store prints that host's link instead of starting a second.
 
 To keep the host running after you log out, run it in `tmux`, or as a systemd user service in
@@ -110,7 +112,7 @@ To keep the host running after you log out, run it in `tmux`, or as a systemd us
 Description=PenguPool AI host
 
 [Service]
-ExecStart=%h/.local/bin/pengupool-ai daemon
+ExecStart=%h/.local/bin/pengupool-ai daemon --http 127.0.0.1:7787
 Restart=on-failure
 
 [Install]
@@ -123,7 +125,9 @@ systemctl --user enable --now pengupool
 pengupool-ai web   # the signed-in link, in your terminal
 ```
 
-The unit runs `daemon`, which never prints the token, so none reaches the journal. Before updating a
+The unit runs `daemon`, which never prints the token, so none reaches the journal. Its `--http` pins the
+port: if 7787 is taken, the service fails and says so in the journal (`journalctl --user -u pengupool`)
+instead of moving to a port your tunnel doesn't know. Pick another port there and in your tunnel. Before updating a
 host the service runs, stop it, run the install line, then start it again (`systemctl --user stop
 pengupool`, the install line, `systemctl --user start pengupool`); otherwise the installer restarts the
 host outside the service.
@@ -136,19 +140,26 @@ are files in the store's `secrets/` folder that only your account can read; ther
 
 ### What works differently on Linux
 
-- **Open in Terminal, Move to Trash and Reveal in Finder** are macOS-only and hidden. For a terminal,
-  run `pengupool-ai attach <session>` in your own.
+- **Open in Terminal, Move to Trash and every Reveal** (Reveal in Finder, Reveal session folder, the
+  Data folder's Reveal in Settings → General and an agent's Reveal in the Helper hub) are macOS-only and
+  hidden. For a terminal, run `pengupool-ai attach <session>` in your own.
 - **GitHub sign-in** shows the code and a link to open on any device; the server opens no browser.
   Install the [GitHub CLI](https://cli.github.com) with your package manager.
-- **Updates**: the update pill shows the install line. Run it again on the server: it replaces the
+- **Updates** need the GitHub CLI signed in (Settings → GitHub); without it the host doesn't check. The
+  update pill shows the install line. Run it again on the server: it replaces the
   binary and restarts a running host on the same address, and prints the new link in your terminal (or
   says to run `pengupool-ai web`). Agent sessions keep running. For a host run by systemd, see above.
+- **Restart host** in Settings → General is the desktop app's and is off in a browser. Stop the host with
+  Ctrl-C, `pengupool-ai server stop <port>` (its port, as `pengupool-ai server list` shows) or `systemctl --user stop pengupool`, and start it again with
+  `pengupool-ai serve` (or `systemctl --user start pengupool`); sessions keep running. **Shut down**
+  stops every session too.
 
 ### Uninstall
 
 From a checkout of the repository, `scripts/uninstall.sh` stops the host, removes the link,
 `~/.local/share/pengupool-ai` and the marked `PATH` line, and keeps your store. `--purge` deletes the
-store too. Without a checkout, stop the host and remove the same three by hand:
+store too. It refuses while sessions are running: stop them first. If you set up the systemd service,
+run `systemctl --user disable --now pengupool` and delete `~/.config/systemd/user/pengupool.service` first. Without a checkout, stop the host and remove the same three by hand:
 
 ```sh
 pengupool-ai server stop 7787
@@ -192,8 +203,9 @@ Settings → General → **About PenguPool** → **Check for updates**.
 live in Settings → **Environment**, and nothing is carried over from the Keychain or the old key files.
 The first start clears a decision model's `keychain:` or `keyfile:` key and every saved SSH password,
 removes the old `keys/` folder, deletes the Keychain items this store's records name, and lists what to
-re-enter at the top of Settings. Other PenguPool Keychain items stay; you can delete
-them in Keychain Access. A key named by environment variable (`env:`) is kept. See
+re-enter at the top of Settings. Other PenguPool Keychain items stay; to delete
+them, open Keychain Access, search for `PenguPool`, and delete the passwords named `PenguPool` or
+`PenguPool SSH`. A key named by environment variable (`env:`) is kept. See
 [Environment and API keys](guide.md#environment-and-api-keys).
 
 If the update fails, PenguPool puts the installed app back and reopens it, and keeps the download so you

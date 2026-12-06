@@ -1,6 +1,6 @@
 # Agents (harnesses)
 
-PenguPool runs the coding agents installed on your Mac. It does not install them or sign you in:
+PenguPool runs the coding agents installed on the host's machine (your Mac, or a Linux server). It does not install them or sign you in:
 install each one and sign in to it the way its maker says. New session offers only the agents it
 finds installed. Source of truth: the agent list in `internal/harness`.
 

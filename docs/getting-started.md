@@ -2,7 +2,8 @@
 
 ## What you need
 
-- A Mac with Apple Silicon.
+- A Mac with Apple Silicon, or a Linux server (x86_64 or arm64) used from a browser
+  ([Linux server](install.md#linux-server)).
 - At least one coding agent installed and signed in on its own: Claude Code, Grok, Codex, pi or OMP. This
   walkthrough uses **Claude Code**. PenguPool runs the agents it finds on your login `PATH`; it never
   installs or signs in to them.
@@ -12,8 +13,8 @@
 
 ## Install or update
 
-Install the app from the latest release, and update it from the title bar's update pill:
-[Install and update](install.md). Your sessions, settings and record live in `~/.pengupool-ai`
+Install the app from the latest release, and update it from the title bar's update pill (on a Linux
+server, the pill shows the install line to run again): [Install and update](install.md). Your sessions, settings and record live in `~/.pengupool-ai`
 (set `PENGUPOOL_HOME` to move it) and are kept across updates. An install from before 0.12.4 keeps its
 store in `~/.pengupool-ai/v2`.
 

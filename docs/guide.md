@@ -85,7 +85,7 @@ A decision model's **API key** picks one of:
 - **a saved key**, by name (or **Add a key…** to save one on the spot);
 - **Environment variable…**, a variable such as `OPENAI_API_KEY` read from the host's own environment
   at each call. The app starts the host with a clean environment, so this is for a host you start
-  yourself (`pengupool daemon` from a shell, systemd or a container). If the variable isn't set, the
+  yourself (`pengupool daemon` from a shell or a container, or `pengupool-ai serve` or the systemd unit on a Linux server). If the variable isn't set, the
   model shows *isn't set in the host's environment*. The variable is removed from every session's
   environment.
 
@@ -102,8 +102,8 @@ and `keyfile:` keys, every saved SSH password and the old `keys/` folder. A bann
 Settings page lists what to enter again, until you dismiss it. Keys named by environment variable are kept.
 On a Mac it also deletes the Keychain items this store's own records name, by exact name: the account
 of each `keychain:` key, and the `PenguPool SSH` item of each host that had a saved password. If one
-couldn't be deleted (a locked keychain, say), `pengupool doctor` names it and the next start tries
-again. Any other PenguPool item stays in the Keychain (one this store's records don't name, such as another
+couldn't be deleted (a locked keychain, or a host started from an SSH login), `pengupool doctor` names it
+and the next start from the desktop app tries again. Any other PenguPool item stays in the Keychain (one this store's records don't name, such as another
 store's or an older install's). To remove one, open **Keychain Access**, search for `PenguPool`, and delete the
 items whose kind is *application password* and whose name is `PenguPool` or `PenguPool SSH`.
 

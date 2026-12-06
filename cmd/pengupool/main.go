@@ -41,8 +41,8 @@ const help = `usage: pengupool <command> [options]
         attach this terminal to a session, raw, no status bar.
   kill <session>
         stop a session and its worker.
-  web
-        print the browser app URL for the running daemon.
+  web [--store DIR]
+        print the signed-in browser app URL for the running host.
   send --to MEMBER [--type tell|task|ask|done|blocked] [--reply-to ASK_ID] TEXT
         message another member of this session's team (from inside a team session). An ask stays
         open until the member answers; without --type, a first line starting Task:, Done:, Ask: or

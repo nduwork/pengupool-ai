@@ -1,6 +1,6 @@
 <p align="center"><img src="assets/logo.svg" width="96" alt="PenguPool AI"></p>
 
-<p align="center">PenguPool brings your coding-agent team, your preferences and its waiting questions into one workspace. Run the agents you already use on your Mac as a team, say how you work once, and answer what waits on you from the Mac or your phone.</p>
+<p align="center">PenguPool brings your coding-agent team, your preferences and its waiting questions into one workspace. Run the agents you already use as a team, on your Mac or a Linux server, say how you work once, and answer what waits on you from the app or your phone.</p>
 
 <p align="center">
   <a href="https://github.com/nduwork/pengupool-ai/releases/latest">Download</a> ·
@@ -12,16 +12,17 @@
 
 ## At a glance
 
-**What it is.** A macOS desktop app with a Go host. The host runs coding agents (Claude Code, Codex, pi,
-OMP), each in its own terminal session that outlives the app, and groups them into teams: a lead,
+**What it is.** A macOS desktop app with a Go host, or the host alone on a Linux server, used from a
+browser. The host runs coding agents (Claude Code, Grok, Codex, pi, OMP), each in its own terminal session that outlives the app, and groups them into teams: a lead,
 builders that own a repository, and helpers from the Helper hub. Every agent gets the owner's
 recorded preferences (the Compass) in its context. Questions that need the owner are collected in one
-place and can be answered on the Mac or from the paired Muse app.
+place and can be answered in the app or from the paired Muse app.
 
 **Run it.** macOS on Apple Silicon. Download `PenguPool-AI-<version>-mac-arm64.dmg` from the
 [latest release](https://github.com/nduwork/pengupool-ai/releases/latest), drag the app onto
-Applications and open it. Details are in [Install and update](docs/install.md); building from source is in
-[CONTRIBUTING.md](CONTRIBUTING.md#build-from-source).
+Applications and open it. On a Linux server (x86_64 or arm64), the host runs alone and you use it in a
+browser over an SSH tunnel: see [Install](#install). Details are in [Install and update](docs/install.md);
+building from source is in [CONTRIBUTING.md](CONTRIBUTING.md#build-from-source).
 
 **Architecture.**
 
@@ -56,7 +57,7 @@ hands a member and picks who does it; the sender can keep its own pick with a re
 
 ## What you can do
 
-- **Run agents side by side.** Claude Code, Codex, pi and OMP, plus Claude Code through
+- **Run agents side by side.** Claude Code, Grok, Codex, pi and OMP, plus Claude Code through
   Ollama, each in its own terminal session. Sessions keep running when the app or its host restarts.
 - **Start a team.** Welcome's *Start with a helper* starts a team led by team-lead-agent with the
   helpers you pick (research, PR review, security, …), or start one agent in a folder and grow a team
@@ -76,6 +77,17 @@ Download `PenguPool-AI-<version>-mac-arm64.dmg` from the
 **PenguPool AI.app** onto Applications. The app is notarized by Apple. Then install and sign in to at
 least one coding agent (Claude Code, Grok, Codex, pi or OMP). Checking the download, updating and
 uninstalling: [Install and update](docs/install.md).
+
+On a Linux server (x86_64 or arm64), install the host as yourself, with no `sudo`, then start it:
+
+```sh
+curl -fsSL https://github.com/nduwork/pengupool-ai/releases/latest/download/install.sh | sh
+pengupool-ai serve
+```
+
+`serve` prints a signed-in link and, inside an SSH login, the `ssh -N -L …` tunnel to run on your own
+machine; then open the link there. Running it as a service, updating and uninstalling:
+[Linux server](docs/install.md#linux-server).
 
 ## Your first session
 
