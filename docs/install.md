@@ -112,6 +112,8 @@ this since 0.13.1: a host started without a terminal has no way to give you its 
 before, remove it (`systemctl --user disable --now pengupool`, then delete
 `~/.config/systemd/user/pengupool.service`) and use `tmux`.
 
+**Accepted risk.** Anything shown in a terminal or `tmux`, including the sign-in link `pengupool-ai serve` prints, is readable by agents and other programs running as you, and the link stays good until the host restarts. A browser keeps its sign-in in the tab's `sessionStorage`, which Chromium writes to its profile on disk, so a browser on the machine where your agents run is readable to them too.
+
 Your store is `~/.pengupool-ai` (or `$PENGUPOOL_HOME/v2`), as on a Mac. API keys and saved SSH passwords
 are files in the store's `secrets/` folder that only your account can read; there is no Keychain.
 

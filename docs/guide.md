@@ -100,7 +100,7 @@ uses the Keychain, so saving works on Linux too. **Forget password** removes it.
 `tmux` on the host, and paste the signed-in link it prints into Settings → **SSH hosts** → **Paste
 sign-in link**. The app keeps the link's token in memory only, never on disk on either machine, so
 after either host restarts you paste the link again. The app never installs, updates or restarts
-PenguPool on an SSH host.
+PenguPool on an SSH host. Anything shown in a terminal or `tmux`, including the sign-in link `pengupool-ai serve` prints, is readable by agents and other programs running as you, and the link stays good until the host restarts. A browser keeps its sign-in in the tab's `sessionStorage`, which Chromium writes to its profile on disk, so a browser on the machine where your agents run is readable to them too.
 
 **After an upgrade to 0.13.0.** Earlier releases kept these secrets in the macOS Keychain or in key
 files. On its first start 0.13.0 clears them instead of moving them: a decision model's `keychain:`
