@@ -59,6 +59,7 @@ func (s *Server) rawCap(sessionID string) string {
 // handleRaw serves one workspace file's bytes at /api/raw/<session>/<cap>/<path>: read through
 // os.Root like every workspace read, never a directory, sandboxed when it is a document.
 func (s *Server) handleRaw(w http.ResponseWriter, r *http.Request) {
+	w.Header().Set("Cache-Control", "no-store") // the URL holds the capability, refusals included
 	if r.Method != http.MethodGet && r.Method != http.MethodHead {
 		http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
 		return
@@ -103,7 +104,6 @@ func (s *Server) handleRaw(w http.ResponseWriter, r *http.Request) {
 	h := w.Header()
 	h.Set("Content-Type", ct)
 	h.Set("X-Content-Type-Options", "nosniff")
-	h.Set("Cache-Control", "no-store")
 	// A document opened from a preview cannot reach the app and runs no scripts, except an HTML page
 	// the owner turned scripts on for (?run=1): it runs them in an opaque origin, which cannot read
 	// the host's answers (CORS allows only the app), though it can load the workspace's other files as
@@ -123,6 +123,8 @@ func (s *Server) handleRaw(w http.ResponseWriter, r *http.Request) {
 // and resolves the session it names.
 func (s *Server) owner(next func(http.ResponseWriter, *http.Request, store.Session)) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
+		// The token may be in the URL (a preview's ?token=): no answer here may be cached, refusals included.
+		w.Header().Set("Cache-Control", "no-store")
 		if r.Method != http.MethodGet {
 			http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
 			return
@@ -135,7 +137,9 @@ func (s *Server) owner(next func(http.ResponseWriter, *http.Request, store.Sessi
 			http.Error(w, "unauthorized", http.StatusUnauthorized)
 			return
 		}
-		if !originAllowed(r) {
+		// A preview loads as <img>/<iframe> src, which browsers send without an Origin: only one that
+		// is present is checked here (/ws refuses a missing one).
+		if r.Header.Get("Origin") != "" && !originAllowed(r) {
 			http.Error(w, "forbidden origin", http.StatusForbidden)
 			return
 		}

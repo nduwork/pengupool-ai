@@ -1146,6 +1146,24 @@ func (p *Pool) nodeKeys(_ context.Context, _ struct{}) (any, error) {
 }
 
 // nodeConnect readies an SSH host as the app's environment and returns where to reach its host.
+type nodeSignInIn struct {
+	ID   string `json:"id"`
+	Link string `json:"link"`
+}
+
+// nodeSignIn keeps an SSH host's owner token, from the signed-in link the owner pasted in the app, in
+// this daemon's memory for node.connect. The owner's own: it comes over the app's /ws, never argv.
+func (p *Pool) nodeSignIn(_ context.Context, in nodeSignInIn) (any, error) {
+	if p.nodes == nil {
+		return nil, protocol.Errorf(protocol.CodeUnavailable, "SSH nodes are not available")
+	}
+	if err := p.nodes.SignIn(in.ID, in.Link); err != nil {
+		return nil, err
+	}
+	p.refreshNodes()
+	return map[string]bool{"signed_in": true}, nil
+}
+
 func (p *Pool) nodeConnect(ctx context.Context, in idIn) (any, error) {
 	if p.nodes == nil {
 		return nil, protocol.Errorf(protocol.CodeUnavailable, "SSH nodes are not available")

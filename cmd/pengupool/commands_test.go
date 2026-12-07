@@ -1,13 +1,18 @@
 package main
 
 import (
+	"bufio"
+	"context"
 	"encoding/json"
+	"errors"
 	"flag"
+	"fmt"
 	"net"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"slices"
+	"strconv"
 	"strings"
 	"syscall"
 	"testing"
@@ -127,13 +132,32 @@ func TestHostOffersLostSessionsForRestore(t *testing.T) {
 	}
 	env := append(os.Environ(), "PENGUPOOL_HOME="+filepath.Join(dir, "h"), "PENGUPOOL_SESSION_ID=", "PENGUPOOL_APP=test")
 	store := filepath.Join(dir, "h", "v2")
+	token := "" // the owner token, as the app gets it: once, on the daemon's inherited pipe
+	hostPID := 0
 	host := func() *exec.Cmd {
 		_ = os.Remove(filepath.Join(store, "run", "hub.sock"))
-		d := exec.Command(bin, "daemon", "--http", "127.0.0.1:0")
+		r, w, err := os.Pipe()
+		if err != nil {
+			t.Fatal(err)
+		}
+		d := exec.Command(bin, "daemon", "--http", "127.0.0.1:0", "--token-fd", "3")
 		d.Env = env
+		d.ExtraFiles = []*os.File{w}
 		if err := d.Start(); err != nil {
 			t.Fatal(err)
 		}
+		w.Close()
+		line, err := bufio.NewReader(r).ReadString('\n')
+		r.Close()
+		if err != nil {
+			t.Fatalf("no owner token on the pipe: %v", err)
+		}
+		var addr string
+		token, addr, _ = strings.Cut(strings.TrimSpace(line), " ")
+		if !strings.HasPrefix(addr, "127.0.0.1:") || token == "" {
+			t.Fatalf("the pipe gave no token and bound address (address %q)", addr)
+		}
+		hostPID = d.Process.Pid
 		for range 400 {
 			if c, err := net.Dial("unix", filepath.Join(store, "run", "hub.sock")); err == nil {
 				c.Close()
@@ -145,8 +169,9 @@ func TestHostOffersLostSessionsForRestore(t *testing.T) {
 		return nil
 	}
 	session := func(name string) string {
-		nw := exec.Command(bin, "new", "--raw", "--name", name, "--cwd", dir, "--", "/bin/sh", "-c", "sleep 300")
+		nw := exec.Command(bin, "--owner-stdin", "--host-pid", strconv.Itoa(hostPID), "new", "--raw", "--name", name, "--cwd", dir, "--", "/bin/sh", "-c", "sleep 300")
 		nw.Env = env
+		nw.Stdin = strings.NewReader(token + "\n")
 		out, err := nw.CombinedOutput()
 		if err != nil {
 			t.Fatalf("new: %v\n%s", err, out)
@@ -169,7 +194,62 @@ func TestHostOffersLostSessionsForRestore(t *testing.T) {
 		return st.Restore
 	}
 
+	// A --token-fd that isn't the app's pipe or socket is refused before the token exists: a regular
+	// file would keep it on disk, and an unopened fd may be the runtime's poller.
+	reg, err := os.Create(filepath.Join(dir, "not-a-pipe"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, extra := range [][]*os.File{{reg}, nil} {
+		ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+		defer cancel()
+		bad := exec.CommandContext(ctx, bin, "daemon", "--http", "127.0.0.1:0", "--token-fd", "3")
+		bad.Env = env
+		bad.ExtraFiles = extra
+		if out, err := bad.CombinedOutput(); err == nil || !strings.Contains(string(out), "--token-fd: 3 is not") {
+			t.Fatalf("daemon took a --token-fd that isn't a pipe (err %v): %s", err, out)
+		}
+	}
+	if b, _ := os.ReadFile(reg.Name()); len(b) != 0 {
+		t.Fatal("the token was written to a regular file")
+	}
+	reg.Close()
 	d := host()
+	// A terminal's new without the token is refused: what an agent gets detached from its session
+	// (`( cmd & )`), with no token file in the store to read.
+	nw := exec.Command(bin, "new", "--raw", "--name", "x", "--cwd", dir, "--", "/bin/sh", "-c", "sleep 300")
+	nw.Env = env
+	if out, err := nw.CombinedOutput(); err == nil || !strings.Contains(string(out), "for the owner, in the PenguPool app") {
+		t.Fatalf("new without the token: %v\n%s", err, out)
+	}
+	if _, err := os.Stat(filepath.Join(store, "run", "hub.token")); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("the store holds a token file: %v", err)
+	}
+	// The same, detached from this process tree as an agent would (`( cmd & )`): every owner-only request
+	// is refused, since there is no token to send.
+	for i, args := range [][]string{
+		{"new", "--raw", "--name", "x", "--cwd", dir, "--", "/bin/sh", "-c", "sleep 300"},
+		{"rpc", "session.launch", "{}"},
+		{"rpc", "node.connect", `{"id":"x"}`},
+		{"experience", "export", filepath.Join(dir, "exported.json")},
+	} {
+		out := filepath.Join(dir, fmt.Sprintf("detached-%d.out", i))
+		sh := exec.Command("/bin/sh", append([]string{"-c", `( ( "$0" "$@" >"$OUT" 2>&1; echo "exit=$?" >>"$OUT" ) & )`, bin}, args...)...)
+		sh.Env = append(env, "OUT="+out)
+		if err := sh.Run(); err != nil {
+			t.Fatal(err)
+		}
+		var b []byte
+		for range 200 {
+			if b, _ = os.ReadFile(out); strings.Contains(string(b), "exit=") {
+				break
+			}
+			time.Sleep(25 * time.Millisecond)
+		}
+		if !strings.Contains(string(b), "for the owner, in the PenguPool app") || strings.Contains(string(b), "exit=0") {
+			t.Errorf("detached %s: %s", args[0], b)
+		}
+	}
 	lost, kept := session("lost"), session("kept")
 	_ = d.Process.Signal(syscall.SIGTERM) // the host stops; its workers keep running
 	_ = d.Wait()

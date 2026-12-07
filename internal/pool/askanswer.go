@@ -244,7 +244,7 @@ func (p *Pool) askAnswerForRPC(ctx context.Context, c gateway.Caller, raw json.R
 
 // callerVerified: the request provably comes from session id's own process tree on this host.
 func (p *Pool) callerVerified(c gateway.Caller, id string) bool {
-	if c.Owner || c.Phone || c.Terminal || !c.Unix || c.PeerPID <= 0 || !procTreeReadable {
+	if c.Owner || c.Phone || !c.Unix || c.PeerPID <= 0 || !procTreeReadable {
 		return false
 	}
 	s, ok := p.session(id)

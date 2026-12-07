@@ -28,7 +28,7 @@ export interface ConnectionInfo {
 export interface ConnectionOptions {
   /** Path of the WebSocket endpoint; the bootstrap token is appended as `?token=`. */
   path?: string;
-  /** The daemon's bootstrap token from `<store>/run/hub.token`, if the page was given one. */
+  /** The host's owner token, if the page was given one: the app gets it from the host it started, a browser from the link's `#token=`. */
   token?: string;
   /** The host's HTTP origin (`http://127.0.0.1:7787`) when the page is not served by the host. */
   baseURL?: string;
@@ -79,6 +79,10 @@ export class Connection {
   private stopped = false;
   /** Bumped whenever a socket is superseded, so a stale socket's events are ignored. */
   private gen = 0;
+  /** In the desktop app: asks for the host's address and token again before each reconnect, so a
+   * dropped connection is never retried blindly at an address another process may have taken (an SSH
+   * host's forwarded port). Null: the host is not reachable now; try again later. */
+  refresh: (() => Promise<{ url: string; token: string } | null>) | undefined;
 
   constructor(opts: ConnectionOptions = {}) {
     this.opts = {
@@ -128,7 +132,7 @@ export class Connection {
     if (await this.probeUnauthorized()) {
       this.setInfo({
         status: "unauthorized",
-        detail: "not authorized: the daemon's bootstrap token is missing or wrong",
+        detail: "not signed in: open the link the host printed in the terminal that started it",
         nodeID: "",
         connectionID: "",
         capabilities: [],
@@ -233,7 +237,7 @@ export class Connection {
     const abort = new AbortController();
     const timeout = window.setTimeout(() => abort.abort(), 3000);
     try {
-      const res = await fetch(url.toString(), { method: "GET", signal: abort.signal });
+      const res = await fetch(url.toString(), { method: "GET", cache: "no-store", signal: abort.signal }); // the token is in the URL: never cached
       return res.status === 401;
     } catch {
       return false;
@@ -382,11 +386,21 @@ export class Connection {
 
   private async reconnect(): Promise<void> {
     if (this.stopped) return;
+    if (this.refresh !== undefined) {
+      const c = await this.refresh().catch(() => null);
+      if (this.stopped) return;
+      if (c === null) {
+        this.scheduleReconnect("the host is not available");
+        return;
+      }
+      this.opts.baseURL = c.url;
+      this.opts.token = c.token;
+    }
     if (await this.probeUnauthorized()) {
       this.gen++;
       this.setInfo({
         status: "unauthorized",
-        detail: "not authorized: the daemon's bootstrap token is missing or wrong",
+        detail: "not signed in: open the link the host printed in the terminal that started it",
         nodeID: "",
         connectionID: "",
         capabilities: [],

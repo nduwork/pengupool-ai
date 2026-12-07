@@ -20,7 +20,7 @@ import (
 )
 
 // serverInfo is what a running host records about itself so `pengupool server list` and `stop` find it,
-// whichever store it runs on. It never holds a token: `pengupool web` reads that from the store.
+// whichever store it runs on. It never holds a token.
 type serverInfo struct {
 	PID       int       `json:"pid"`
 	Addr      string    `json:"addr"`
@@ -188,7 +188,6 @@ func serverList(args []string, w io.Writer) error {
 		fmt.Fprintf(tw, "http://%s/\t%d\t%s\t%s\t%s\t%s\n", s.Addr, s.PID, s.Store, strings.TrimPrefix(s.Version, "pengupool "), time.Since(s.StartedAt).Round(time.Second), state)
 	}
 	tw.Flush()
-	fmt.Fprintln(w, "\nA signed-in link: "+cli+" web [--store DIR]")
 	return nil
 }
 

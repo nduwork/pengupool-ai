@@ -30,3 +30,25 @@ describe("Connection.request", () => {
     vi.unstubAllGlobals();
   });
 });
+
+describe("Connection reconnect", () => {
+  it("asks refresh for the address and token before retrying, never the old one blindly", async () => {
+    vi.stubGlobal("WebSocket", { OPEN: 1 });
+    vi.stubGlobal("window", { setTimeout, clearTimeout });
+    const c = new Connection({ baseURL: "http://127.0.0.1:1", token: "old" });
+    const internals = c as unknown as { reconnect(): Promise<void>; probeUnauthorized(): Promise<boolean>; open(): void; opts: { baseURL: string; token: string }; timer: unknown };
+    const probed: string[] = [];
+    internals.probeUnauthorized = async () => (probed.push(`${internals.opts.baseURL} ${internals.opts.token}`), false);
+    internals.open = () => {};
+    c.refresh = async () => ({ url: "http://127.0.0.1:2", token: "new" });
+    await internals.reconnect();
+    expect(probed).toEqual(["http://127.0.0.1:2 new"]);
+    // Not reachable now: nothing is sent anywhere, and it tries again later.
+    c.refresh = async () => null;
+    await internals.reconnect();
+    expect(probed).toHaveLength(1);
+    expect(internals.timer).toBeDefined();
+    c.stop();
+    vi.unstubAllGlobals();
+  });
+});

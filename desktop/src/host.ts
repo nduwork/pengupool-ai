@@ -3,10 +3,16 @@
 // old daemon still runs, and the new renderer asks it for requests it does not know), or start
 // the bundled binary with the user's login-shell PATH. The host is never tied to the app's
 // lifetime: quitting the app leaves it, and every session, running.
-import { execFile, spawn } from "node:child_process";
+//
+// The owner token is never at rest: the daemon this app starts writes it once to an inherited pipe
+// (--token-fd 3) and the app keeps it in memory. A host the app did not start (or started before it
+// was relaunched) is replaced by one it starts, so the app always holds its host's token; the app's
+// own CLI calls pass it on stdin (--owner-stdin), never in argv or the environment.
+import { execFile, spawn, type ExecFileException } from "node:child_process";
 import { chmodSync, existsSync, mkdirSync, openSync, readFileSync, statSync } from "node:fs";
 import { homedir } from "node:os";
 import { join } from "node:path";
+import type { Readable } from "node:stream";
 
 import { hostOutdated, isStoreDaemon, readHostVersion } from "./hostversion";
 
@@ -74,29 +80,40 @@ export async function userEnv(): Promise<NodeJS.ProcessEnv> {
 export class Host {
   constructor(private readonly binary: string) {}
 
+  /** The owner token of the host this app started, from its pipe; in memory only. */
+  private token: string | null = null;
+  /** That host's address and process id, from the same pipe and spawn: the token goes nowhere else. The
+   * run directory's address file and socket are any same-user process's to replace, so neither is
+   * trusted with the token. */
+  private addr: string | null = null;
+  private pid = 0;
+
   get cli(): string {
     return this.binary;
   }
 
-  /** The running host's address and token, if it answers its health check. */
-  async probe(): Promise<HostConnection | null> {
+  /** Whether a host answers at the address the store names (the run directory's file): sent no token. */
+  private async alive(): Promise<boolean> {
     const out = await run(this.binary, ["web", "--store", storeDir()], process.env, 3000);
-    if (out === null) return null;
-    let u: URL;
+    if (out === null) return false;
     try {
-      u = new URL(out);
+      return (await fetch(`${new URL(out).origin}/api/healthz`, { signal: AbortSignal.timeout(1500) })).ok;
     } catch {
-      return null;
+      return false;
     }
-    const token = new URLSearchParams(u.hash.slice(1)).get("token") ?? "";
+  }
+
+  /** The host this app started, if it answers at the address it handed over and takes its token. */
+  async probe(): Promise<HostConnection | null> {
+    if (this.token === null || this.addr === null) return null;
+    const url = `http://${this.addr}`;
     try {
-      const res = await fetch(`${u.origin}/api/healthz`, { headers: { "X-PenguPool-Token": token }, signal: AbortSignal.timeout(1500) });
-      // A host of another store can answer on the same port; only ours accepts our token.
+      const res = await fetch(`${url}/api/healthz`, { headers: { "X-PenguPool-Token": this.token }, signal: AbortSignal.timeout(1500) });
       if (!res.ok || ((await res.json()) as { owner?: boolean }).owner !== true) return null;
     } catch {
       return null;
     }
-    return { url: u.origin, token };
+    return { url, token: this.token };
   }
 
   /** Starts the host detached from the app; its output goes to logs/daemon.log. */
@@ -113,12 +130,35 @@ export class Host {
         // best effort: the host tightens the store again when it opens it
       }
     }
-    const child = spawn(this.binary, ["daemon", "--store", dir], {
+    this.token = this.addr = null;
+    const child = spawn(this.binary, ["daemon", "--store", dir, "--token-fd", "3"], {
       env: await userEnv(),
       detached: true,
-      stdio: ["ignore", log, log],
+      stdio: ["ignore", log, log, "pipe"],
     });
     child.unref();
+    this.pid = child.pid ?? 0;
+    // The daemon writes the token and its bound address once, then closes its end; one that cannot start closes it unwritten.
+    // Node's "pipe" is a Unix socketpair, which another process can't reopen through /proc/<pid>/fd.
+    const pipe = child.stdio[3] as Readable;
+    const line = await new Promise<string | null>((resolve) => {
+      let buf = "";
+      const done = (t: string | null): void => {
+        clearTimeout(timer);
+        pipe.destroy();
+        resolve(t !== null && t !== "" ? t : null);
+      };
+      const timer = setTimeout(() => done(null), 20_000);
+      pipe.on("data", (b: Buffer) => {
+        buf += b.toString();
+        const i = buf.indexOf("\n");
+        if (i >= 0) done(buf.slice(0, i).trim());
+      });
+      pipe.on("end", () => done(null));
+      pipe.on("error", () => done(null));
+    });
+    const [token, addr] = (line ?? "").split(" ");
+    if (token && addr && /^127\.0\.0\.1:\d+$/.test(addr)) [this.token, this.addr] = [token, addr];
   }
 
   /**
@@ -128,7 +168,8 @@ export class Host {
    * does not answer (one run from a disk image since ejected cannot load its own code) is stopped
    * first, or the new one could never take the lock: only after a second miss 3 s later, so a host
    * that is slow or still starting is left to answer. One ensure runs at a time; a second caller
-   * gets the first one's answer instead of stopping the host it is starting.
+   * gets the first one's answer instead of stopping the host it is starting. A host that answers
+   * but not to the token this app holds (none yet after a relaunch) is replaced by one this app starts.
    */
   ensure(): Promise<HostConnection | null> {
     this.pending ??= this.ensureOnce().finally(() => (this.pending = undefined));
@@ -141,7 +182,7 @@ export class Host {
     let found = await this.probe();
     if (found === null) {
       if (!existsSync(this.binary)) throw new Error(`the bundled host is missing at ${this.binary}`);
-      if ((await this.hostPids()).length > 0) {
+      if (this.token !== null && (await this.hostPids()).length > 0) {
         await new Promise((r) => setTimeout(r, 3000));
         found = await this.probe();
       }
@@ -205,15 +246,22 @@ export class Host {
   }
 
   private async waitDown(): Promise<void> {
-    for (let i = 0; i < 50 && (await this.probe()) !== null; i++) await new Promise((r) => setTimeout(r, 100));
+    for (let i = 0; i < 50 && (await this.alive()); i++) await new Promise((r) => setTimeout(r, 100));
+  }
+
+  /** Runs the CLI as the owner: the token goes on its stdin (--owner-stdin), never in argv or the environment. */
+  owner(args: string[], env: NodeJS.ProcessEnv, timeout: number, cb: (err: ExecFileException | null, stdout: string, stderr: string) => void): void {
+    const c = execFile(this.binary, ["--owner-stdin", "--host-pid", String(this.pid), ...args], { env, timeout }, cb);
+    c.stdin?.end(`${this.token ?? ""}\n`);
   }
 
   /** Runs a pool request on this machine's host through the CLI; it rejects with the host's message. */
   rpc<T>(type: string, params: unknown): Promise<T> {
     return new Promise((resolve, reject) => {
-      execFile(this.binary, ["rpc", "--store", storeDir(), type, JSON.stringify(params)], { env: process.env, timeout: 6 * 60_000 }, (err, stdout, stderr) => {
+      this.owner(["rpc", "--store", storeDir(), type, JSON.stringify(params)], process.env, 6 * 60_000, (err, stdout, stderr) => {
         if (err !== null) {
-          reject(new Error(stderr.trim().replace(/^pengupool: /, "") || err.message));
+          // The exit status goes with it: 4 is a refused sign-in (cmd/pengupool ExitUnauthorized).
+          reject(Object.assign(new Error(stderr.trim().replace(/^pengupool[^:]*: /, "") || err.message), { exitCode: typeof err.code === "number" ? err.code : undefined }));
           return;
         }
         try {
@@ -235,7 +283,7 @@ export class Host {
   /** Finishes the owner's Shut down: host.shutdown has stopped every session and is stopping the host.
    * Waits for it to go (300 probes, 100 ms apart), then stops whatever is left. */
   async shutdown(): Promise<void> {
-    for (let i = 0; i < 300 && (await this.probe()) !== null; i++) await new Promise((r) => setTimeout(r, 100));
+    for (let i = 0; i < 300 && (await this.alive()); i++) await new Promise((r) => setTimeout(r, 100));
     await this.stop();
     await this.waitDown();
   }

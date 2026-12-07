@@ -58,11 +58,16 @@ func TestExitCodes(t *testing.T) {
 		{&rpcError{protocol.CodeNoDecider, "no decision model: set one in Settings → Models & agents"}, 3},
 		{fmt.Errorf("decide: %w", &rpcError{protocol.CodeNoDecider, "x"}), 3},
 		{&rpcError{protocol.CodeInvalidArgument, "bad"}, 1},
+		{&rpcError{protocol.CodeUnauthorized, "unauthorized: box: paste the signed-in link again"}, 4}, // desktop/src/main.ts
+		{fmt.Errorf("rpc: %w", &rpcError{protocol.CodeUnauthorized, "x"}), 4},
 		{errors.New("dial: no daemon"), 1},
 	} {
 		if got := exitCode(c.err); got != c.want {
 			t.Errorf("exitCode(%v) = %d, want %d", c.err, got, c.want)
 		}
+	}
+	if e := (&rpcError{protocol.CodeForbidden, "forbidden: this is for the owner, in the PenguPool app"}); e.Error() != "this is for the owner, in the PenguPool app" {
+		t.Errorf("a refusal keeps the code word: %q", e.Error())
 	}
 	if e := (&rpcError{protocol.CodeConflict, "decision limit reached (30 an hour)"}); e.Error() != "decision limit reached (30 an hour)" {
 		t.Errorf("message %q", e.Error())

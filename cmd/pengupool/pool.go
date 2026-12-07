@@ -31,28 +31,43 @@ func rpc(ctx context.Context, dir, typ string, params any) (json.RawMessage, err
 		return nil, err
 	}
 	defer c.Close()
-	if _, err := c.Call(ctx, c.HelloMessage()); err != nil {
+	if _, err := replied(c.Call(ctx, c.HelloMessage())); err != nil {
 		return nil, err
 	}
 	raw, err := json.Marshal(params)
 	if err != nil {
 		return nil, err
 	}
-	reply, err := c.Call(ctx, &protocol.Message{Type: typ, Params: raw})
+	reply, err := replied(c.Call(ctx, &protocol.Message{Type: typ, Params: raw}))
+	if err != nil {
+		return nil, err
+	}
+	return reply.Result, nil
+}
+
+// replied turns the host's error reply into an error: Conn.Call returns one as a message, with a
+// nil error, so every reply goes through here before it is taken as done.
+func replied(reply *protocol.Message, err error) (*protocol.Message, error) {
 	if err != nil {
 		return nil, err
 	}
 	if reply.Type == protocol.TypeError {
 		return nil, &rpcError{reply.Code, reply.Message}
 	}
-	return reply.Result, nil
+	return reply, nil
 }
 
 // rpcError is the daemon's error reply: the message is what a person reads, the code what the
 // exit status is made from.
 type rpcError struct{ code, msg string }
 
-func (e *rpcError) Error() string { return e.msg }
+// Error is the host's words alone: the wire message starts with the code ("forbidden: …"), which is
+// for programs, not people.
+func (e *rpcError) Error() string { return strings.TrimPrefix(e.msg, e.code+": ") }
+
+// ExitUnauthorized is the exit status for a sign-in the host refused (an SSH host's token, after it
+// restarted): desktop/src/main.ts reads it to show the refusal once instead of retrying.
+const ExitUnauthorized = 4
 
 // exitCode is the CLI's exit status for a failed command: 3 when no decision model is set (the
 // caller of `decide` falls back to its own rules), 1 otherwise.
@@ -60,6 +75,9 @@ func exitCode(err error) int {
 	var re *rpcError
 	if errors.As(err, &re) && re.code == protocol.CodeNoDecider {
 		return 3
+	}
+	if errors.As(err, &re) && re.code == protocol.CodeUnauthorized {
+		return ExitUnauthorized
 	}
 	return 1
 }

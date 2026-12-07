@@ -90,55 +90,38 @@ pengupool-ai serve
 
 The host listens on `127.0.0.1:7787` only, or on a free port if another host (another user's, say)
 already has 7787: `pengupool-ai server list` shows the address, and the tunnel line `serve` prints uses
-it. Once it's up, `serve` prints a signed-in link, plus the
-address and a token to paste on the sign-in page. They go to your terminal only: when `serve`'s output
-is a file, a pipe or a service's journal, it prints the address and says to run `pengupool-ai web`
-instead. Inside an SSH login it also prints the tunnel to run on your own machine:
+it. Once it's up, `serve` prints a signed-in link: open it in a browser, or paste it into the Mac app's
+Settings → SSH hosts to open this server from your Mac. It goes to your terminal only, and its token is
+kept nowhere else: not on disk, not in a log, and no command prints it again. When `serve`'s output is a
+file or a pipe, it prints the address alone. Inside an SSH login it also prints the tunnel to run on
+your own machine:
 
 ```sh
 ssh -N -L 7787:127.0.0.1:7787 you@server
 ```
 
-Then open the link on your own machine. The token changes each time the host starts: `pengupool-ai web`
-prints the current link. `pengupool-ai server list` shows the hosts running for your account, and
-`pengupool-ai server stop 7787` (its port) or Ctrl-C stops one; agent sessions keep running either way. Running
-`serve` again while a host runs on the store prints that host's link instead of starting a second.
+Then open the link on your own machine. The token changes each time the host starts.
+`pengupool-ai server list` shows the hosts running for your account, and `pengupool-ai server stop 7787`
+(its port) or Ctrl-C stops one; agent sessions keep running either way. Running `serve` again while a
+host runs on the store prints that host's address, not a token: to sign in again, stop the host and run
+`serve` again.
 
-To keep the host running after you log out, run it in `tmux`, or as a systemd user service in
-`~/.config/systemd/user/pengupool.service`:
+To keep the host running after you log out, run `serve` in `tmux` (`tmux new -s pengupool
+'pengupool-ai serve'`; `tmux attach -t pengupool` shows the link again). A systemd service can't do
+this since 0.13.1: a host started without a terminal has no way to give you its token. If you set one up
+before, remove it (`systemctl --user disable --now pengupool`, then delete
+`~/.config/systemd/user/pengupool.service`) and use `tmux`.
 
-```ini
-[Unit]
-Description=PenguPool AI host
-
-[Service]
-ExecStart=%h/.local/bin/pengupool-ai daemon --http 127.0.0.1:7787
-Restart=on-failure
-
-[Install]
-WantedBy=default.target
-```
-
-```sh
-systemctl --user daemon-reload
-systemctl --user enable --now pengupool
-pengupool-ai web   # the signed-in link, in your terminal
-```
-
-The unit runs `daemon`, which never prints the token, so none reaches the journal. Its `--http` pins the
-port: if 7787 is taken, the service fails and says so in the journal (`journalctl --user -u pengupool`)
-instead of moving to a port your tunnel doesn't know. Pick another port there and in your tunnel. Before updating a
-host the service runs, stop it, run the install line, then start it again (`systemctl --user stop
-pengupool`, the install line, `systemctl --user start pengupool`); otherwise the installer restarts the
-host outside the service.
-
-A user service stops when you log out unless lingering is on (`loginctl enable-linger $USER`). Some
-distributions let only an administrator turn that on.
+**Accepted risk.** Anything shown in a terminal or `tmux`, including the sign-in link `pengupool-ai serve` prints, is readable by agents and other programs running as you, and the link stays good until the host restarts. A browser keeps its sign-in in the tab's `sessionStorage`, which Chromium writes to its profile on disk, so a browser on the machine where your agents run is readable to them too.
 
 Your store is `~/.pengupool-ai` (or `$PENGUPOOL_HOME/v2`), as on a Mac. API keys and saved SSH passwords
 are files in the store's `secrets/` folder that only your account can read; there is no Keychain.
 
 ### What works differently on Linux
+
+- **SSH hosts need `lsof` where the opening host runs.** Before an SSH host's token goes through the
+  forward, PenguPool checks with `lsof` that the forwarded port belongs to its own ssh connection.
+  macOS has it; a Linux host that opens SSH hosts needs it installed (your package manager's `lsof`).
 
 - **Open in Terminal, Move to Trash and every Reveal** (Reveal in Finder, Reveal session folder, the
   Data folder's Reveal in Settings → General and an agent's Reveal in the Helper hub) are macOS-only and
@@ -146,20 +129,20 @@ are files in the store's `secrets/` folder that only your account can read; ther
 - **GitHub sign-in** shows the code and a link to open on any device; the server opens no browser.
   Install the [GitHub CLI](https://cli.github.com) with your package manager.
 - **Updates** need the GitHub CLI signed in (Settings → GitHub); without it the host doesn't check. The
-  update pill shows the install line. Run it again on the server: it replaces the
-  binary and restarts a running host on the same address, and prints the new link in your terminal (or
-  says to run `pengupool-ai web`). Agent sessions keep running. For a host run by systemd, see above.
+  update pill shows the install line. Run it again on the server: it replaces the binary and stops a
+  running host, then says how to start it again (`pengupool-ai serve`, in `tmux`) for a new link. Agent
+  sessions keep running.
 - **Restart host** in Settings → General is the desktop app's and is off in a browser. Stop the host with
-  Ctrl-C, `pengupool-ai server stop <port>` (its port, as `pengupool-ai server list` shows) or `systemctl --user stop pengupool`, and start it again with
-  `pengupool-ai serve` (or `systemctl --user start pengupool`); sessions keep running. **Shut down**
+  Ctrl-C or `pengupool-ai server stop <port>` (its port, as `pengupool-ai server list` shows), and start it
+  again with `pengupool-ai serve`; sessions keep running. **Shut down**
   stops every session too.
 
 ### Uninstall
 
 From a checkout of the repository, `scripts/uninstall.sh` stops the host, removes the link,
 `~/.local/share/pengupool-ai` and the marked `PATH` line, and keeps your store. `--purge` deletes the
-store too. It refuses while sessions are running: stop them first. If you set up the systemd service,
-run `systemctl --user disable --now pengupool` and delete `~/.config/systemd/user/pengupool.service` first. Without a checkout, stop the host and remove the same three by hand:
+store too. It refuses while sessions are running: stop them first. If you set up a systemd service
+before 0.13.1, run `systemctl --user disable --now pengupool` and delete `~/.config/systemd/user/pengupool.service` first. Without a checkout, stop the host and remove the same three by hand:
 
 ```sh
 pengupool-ai server stop 7787

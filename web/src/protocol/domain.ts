@@ -255,6 +255,8 @@ export interface NodeView {
   saved_password?: boolean;
   version?: string;
   outdated?: boolean;
+  /** The host daemon holds this SSH host's owner token, pasted by the owner (in memory only). */
+  signed_in?: boolean;
 }
 
 export interface Domain {

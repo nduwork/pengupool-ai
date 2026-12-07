@@ -34,10 +34,12 @@ import (
 	"github.com/nduwork/pengupool-ai/internal/store"
 )
 
-// TokenFile is the per-daemon bootstrap token inside the store's run directory.
+// TokenFile is where an earlier version kept the owner token, in the store's run directory. The
+// token is no longer written anywhere: any process of the owner's account (an agent included) could
+// read the file. New removes one left behind.
 const TokenFile = "hub.token"
 
-// TokenQuery is the /ws query parameter that must carry that token.
+// TokenQuery is the /ws query parameter that must carry the owner token.
 const TokenQuery = "token"
 
 // CreateRequest is a session.create request as the gateway maps it off the wire.
@@ -110,16 +112,15 @@ type Caller struct {
 	ConnectionID string
 	Kind         protocol.ClientKind
 	Remote       string
-	// Owner: the connection presented this host's token on /ws (the owner's app). A unix-socket
-	// connection, where agents' CLI calls arrive, never is, whatever kind it claims.
+	// Owner: the connection presented the owner token, which only the app that started the host
+	// holds: on /ws, or in hello on the unix socket from outside every agent's process tree (the
+	// app's own CLI calls). Agents' CLI calls arrive on the unix socket without it.
 	Owner bool
 	// Phone: a paired device on /api/muse/v1 (see Device).
 	Phone bool
 	// Device: the paired Muse device name, when Phone came with a valid
 	// device token on /api/muse/v1. Empty otherwise.
 	Device string
-	// Terminal: the owner's CLI on the unix socket (it sent the daemon's token in hello).
-	Terminal bool
 	// PeerPID is the process on the other end of a unix-socket connection (0 if unknown or not a
 	// unix socket). An agent's CLI call is a descendant of its session's worker.
 	PeerPID int
@@ -155,8 +156,8 @@ type Server struct {
 	conns  map[io.Closer]struct{}
 }
 
-// New validates the options, mints this daemon's epoch and bootstrap token, and writes the token
-// to <store>/run/hub.token with mode 0600.
+// New validates the options and mints this daemon's epoch and owner token. The token stays in
+// memory: the host hands it only to whoever started it (Token), never to a file.
 func New(opts Options) (*Server, error) {
 	if opts.Store == nil {
 		return nil, errors.New("gateway: Options.Store is required")
@@ -184,8 +185,10 @@ func New(opts Options) (*Server, error) {
 		dialTimeout:  10 * time.Second,
 		serveCtx:     context.Background(),
 	}
-	if err := s.writeToken(); err != nil {
-		return nil, err
+	// An earlier version's token file is no longer valid; removing it keeps it from being taken for a
+	// live one.
+	if err := os.Remove(opts.Store.Path(store.RunDir, TokenFile)); err != nil && !errors.Is(err, os.ErrNotExist) {
+		return nil, fmt.Errorf("gateway: remove the old token file: %w", err)
 	}
 	return s, nil
 }
@@ -204,7 +207,8 @@ func (s *Server) HTTPAddr() string {
 // Epoch is this daemon's start epoch, carried on every state snapshot and delta.
 func (s *Server) Epoch() string { return s.epoch }
 
-// Token is the bootstrap token /ws requires. It is also on disk at <store>/run/hub.token.
+// Token is the owner token /ws requires. Only the process that started the host gets it: serve
+// prints it to its terminal, daemon writes it once to an inherited pipe (--token-fd).
 func (s *Server) Token() string { return s.token }
 
 // Serve listens on the unix socket and the HTTP address and runs until ctx is cancelled or a
@@ -296,17 +300,6 @@ func (s *Server) setHTTPAddr(addr string) {
 	s.httpMu.Lock()
 	s.httpAddr = addr
 	s.httpMu.Unlock()
-}
-
-func (s *Server) writeToken() error {
-	path := s.opts.Store.Path(store.RunDir, TokenFile)
-	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
-		return fmt.Errorf("gateway: token directory: %w", err)
-	}
-	if err := os.WriteFile(path, []byte(s.token+"\n"), 0o600); err != nil {
-		return fmt.Errorf("gateway: write %s: %w", path, err)
-	}
-	return nil
 }
 
 func randomToken() (string, error) {
@@ -448,13 +441,12 @@ type conn struct {
 
 	wmu sync.Mutex
 
-	owner bool // presented the owner's token on /ws
-	// terminal: the owner's CLI on the unix socket (sent the token in hello): it may start and
-	// stop sessions, nothing more.
-	terminal bool
-	peerPID  int
-	unix     bool
-	typed    typedText // what the owner typed since the last Enter (owner connections only)
+	// owner: presented the owner token, on /ws or (the app's own CLI calls) in hello on the unix
+	// socket.
+	owner   bool
+	peerPID int
+	unix    bool
+	typed   typedText // what the owner typed since the last Enter (owner connections only)
 
 	mu        sync.Mutex
 	att       *attachment
@@ -567,9 +559,12 @@ func (c *conn) checkHello(f protocol.Frame) bool {
 	// relies on it to keep an ios client view-only.
 	if msg.Client != nil {
 		c.kind = msg.Client.Kind
-		c.terminal = msg.Client.Token != "" && subtle.ConstantTimeCompare([]byte(msg.Client.Token), []byte(c.srv.token)) == 1
-		if c.terminal && c.unix && c.peerPID > 0 && c.srv.opts.InSession != nil && c.srv.opts.InSession(c.peerPID) {
-			c.terminal = false // the token, but from inside an agent: not the owner's
+		// The app's own CLI calls (rpc, doctor) send the owner token, read from stdin. Only the app
+		// holds it: no file, argv or environment carries it. From inside an agent's process tree it is
+		// refused anyway.
+		if c.unix && msg.Client.Token != "" && subtle.ConstantTimeCompare([]byte(msg.Client.Token), []byte(c.srv.token)) == 1 &&
+			(c.peerPID <= 0 || c.srv.opts.InSession == nil || !c.srv.opts.InSession(c.peerPID)) {
+			c.owner = true
 		}
 	}
 	ok := &protocol.Message{
@@ -585,7 +580,8 @@ func (c *conn) checkHello(f protocol.Frame) bool {
 
 func (c *conn) dispatch(ctx context.Context, f protocol.Frame) {
 	if f.Header.Type != protocol.FrameControl {
-		if f.Header.Type == protocol.FrameInput && c.owner && c.srv.opts.OwnerInput != nil {
+		// The owner typing is the app's own /ws connection only, never a unix-socket client.
+		if f.Header.Type == protocol.FrameInput && c.owner && !c.unix && c.srv.opts.OwnerInput != nil {
 			c.mu.Lock()
 			att := c.att
 			c.mu.Unlock()
@@ -621,10 +617,10 @@ func (c *conn) dispatch(ctx context.Context, f protocol.Frame) {
 	case protocol.TypeSessionList:
 		c.list(msg)
 	case protocol.TypeSessionCreate, protocol.TypeSessionKill:
-		// Starting and stopping sessions is the owner's: the app, or the owner's terminal CLI.
-		// Agents reach the same socket without the token.
-		if !c.owner && !c.terminal {
-			c.sendError(msg.ID, protocol.Errorf(protocol.CodeForbidden, "%s is for the owner, in the PenguPool app", msg.Type))
+		// Starting and stopping sessions is the owner's, in the app. Agents reach the same socket
+		// without the token.
+		if !c.owner {
+			c.sendError(msg.ID, protocol.Errorf(protocol.CodeForbidden, "this is for the owner, in the PenguPool app"))
 			return
 		}
 		if msg.Type == protocol.TypeSessionCreate {
@@ -643,7 +639,7 @@ func (c *conn) dispatch(ctx context.Context, f protocol.Frame) {
 }
 
 func (c *conn) caller() Caller {
-	return Caller{ConnectionID: c.id, Kind: c.kind, Remote: c.remote, Owner: c.owner, Terminal: c.terminal, PeerPID: c.peerPID, Unix: c.unix}
+	return Caller{ConnectionID: c.id, Kind: c.kind, Remote: c.remote, Owner: c.owner, PeerPID: c.peerPID, Unix: c.unix}
 }
 
 func (c *conn) rpc(ctx context.Context, msg *protocol.Message) {
@@ -848,6 +844,9 @@ func (s *Server) handleStatic(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) handleWS(w http.ResponseWriter, r *http.Request) {
+	// The token is in the URL: no answer here (a 401, the 426 a plain GET gets) may be cached, or a
+	// browser cache on disk would hold it.
+	w.Header().Set("Cache-Control", "no-store")
 	if r.Method != http.MethodGet {
 		http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
 		return
@@ -882,11 +881,12 @@ func (s *Server) handleWS(w http.ResponseWriter, r *http.Request) {
 // its bundle, not from this listener; it still needs the owner's token on every request.
 const DesktopOrigin = "app://pengupool"
 
-// originAllowed accepts a missing Origin (non-browser clients) and, when present, requires the
-// app's own origin: the scheme of the bound listener on the same host, or the desktop app.
+// originAllowed requires the app's own origin: the scheme of the bound listener on the same host, or
+// the desktop app. A missing Origin is refused: browsers and the app always send one, and a local
+// script holding the token has no business on /ws.
 func originAllowed(r *http.Request) bool {
 	origin := r.Header.Get("Origin")
-	if origin == "" || origin == DesktopOrigin {
+	if origin == DesktopOrigin {
 		return true
 	}
 	u, err := url.Parse(origin)

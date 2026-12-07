@@ -5,7 +5,7 @@
 // The app works in one environment at a time: this machine's host, or the host on one SSH host,
 // reached through a port this machine's host forwards over SSH. The UI is then entirely that host's.
 import { BrowserWindow, Menu, Notification, app, dialog, ipcMain, net, protocol, screen, shell } from "electron";
-import { execFile, spawn } from "node:child_process";
+import { spawn } from "node:child_process";
 import { accessSync, constants, existsSync, lstatSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { basename, dirname, extname, join, normalize } from "node:path";
@@ -36,6 +36,8 @@ let current: HostConnection | null = null;
 /** The SSH host the app works in, or null for this machine, and its name for the window. */
 let envId: string | null = null;
 let envName = "";
+/** The SSH host's page is showing: a failed reconnect then never swaps this machine's host in under it. */
+let remoteShown = false;
 const envPath = (): string => join(app.getPath("userData"), "environment.json");
 
 function loadEnv(): void {
@@ -56,13 +58,41 @@ function saveEnv(): void {
   }
 }
 
+/** The CLI's exit status for a sign-in the host refused (cmd/pengupool ExitUnauthorized). */
+export const EXIT_UNAUTHORIZED = 4;
+
 /** The connection for the current environment: this machine's host, or the SSH host's through its forward. */
 async function connect(): Promise<HostConnection | null> {
+  const id = envId;
   const local = await host.ensure();
-  if (envId === null || local === null) return local;
+  if (envId !== id) return null; // switched meanwhile: that switch's page connects for itself
+  if (id === null || local === null) return local;
   try {
-    return await host.rpc<HostConnection>("node.connect", { id: envId });
+    const c = await host.rpc<HostConnection>("node.connect", { id });
+    if (envId !== id) return null;
+    remoteShown = true;
+    return c;
   } catch (e) {
+    if (envId !== id) return null;
+    // A reconnect under the SSH host's page: no answer now (the renderer tries again), never this
+    // machine's host in its place. Only a switch or a start falls back to this machine.
+    // A refused sign-in (the host restarted, so its token changed) is not retried: it can't succeed until
+    // the owner pastes the new link, which is done on this machine's page. Shown once, below.
+    const refused = (e as { exitCode?: number }).exitCode === EXIT_UNAUTHORIZED;
+    if (remoteShown && !refused) {
+      console.error(`environment ${envId}: reconnect failed:`, e);
+      return null;
+    }
+    if (remoteShown) {
+      console.error(`environment ${envId}: sign-in refused:`, e);
+      void dialog.showMessageBox({
+        type: "warning",
+        message: `${envName || "The SSH host"} needs its sign-in link again`,
+        detail: "Its host or this machine's host restarted, and a sign-in lasts only as long as both. PenguPool is showing this machine. Paste the link that pengupool-ai serve printed there in Settings → SSH hosts, then open it again.",
+      });
+      switchTo(null); // this machine's page, reloaded: where the new link is pasted
+      return null;
+    }
     const failed = envId;
     envId = null;
     saveEnv();
@@ -85,7 +115,7 @@ async function firstRunDoctor(): Promise<void> {
   if (existsSync(marker)) return;
   const env = await userEnv();
   const run = (args: string[]): Promise<{ out: string; ok: boolean }> =>
-    new Promise((resolve) => execFile(host.cli, ["doctor", ...args], { env, timeout: 90_000 }, (e, out) => resolve({ out: String(out ?? ""), ok: e === null })));
+    new Promise((resolve) => host.owner(["doctor", ...args], env, 90_000, (e, out) => resolve({ out: String(out ?? ""), ok: e === null })));
   const first = await run([]);
   if (first.ok) {
     try {
@@ -105,6 +135,7 @@ async function firstRunDoctor(): Promise<void> {
     defaultId: 0,
   });
   if (v1 && r.response === 0) {
+    await host.ensure(); // the fix records what it removes with the host, as the owner
     const fixed = await run(["--fix", "--yes"]);
     const done = fixed.out.split("\n").filter((l) => l.startsWith("done"));
     void dialog.showMessageBox(
@@ -334,6 +365,7 @@ function installUpdate(dmg: string): void {
 }
 
 function switchTo(id: string | null, name = ""): void {
+  remoteShown = false;
   envId = id;
   envName = id === null ? "" : name;
   saveEnv();
@@ -367,13 +399,6 @@ function menu(): void {
         { label: "Switch to This machine", click: () => switchTo(null) },
         { label: "Show Data Folder", click: () => void shell.openPath(storeDir()) },
         { label: "Show Host Log", click: () => void shell.openPath(join(storeDir(), "logs", "daemon.log")) },
-        {
-          label: "Open in Browser",
-          click: async () => {
-            const c = current ?? (await host.probe());
-            if (c !== null) void shell.openExternal(`${c.url}/#token=${c.token}`);
-          },
-        },
       ],
     },
     { role: "windowMenu" },

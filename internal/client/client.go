@@ -12,11 +12,9 @@ import (
 	"fmt"
 	"io"
 	"net"
-	"os"
-	"path/filepath"
-	"strings"
 	"sync"
 
+	"github.com/nduwork/pengupool-ai/internal/peercred"
 	"github.com/nduwork/pengupool-ai/internal/protocol"
 )
 
@@ -42,6 +40,15 @@ type Conn struct {
 	wmu sync.Mutex
 }
 
+// OwnerToken is sent in hello when set: only by the desktop app's own CLI calls (--owner-stdin),
+// which read it from stdin. It never comes from a file, argv or the environment, where an agent could
+// read it.
+var OwnerToken string
+
+// OwnerHostPID is the host the app started (--host-pid). The token goes only to a socket whose peer
+// is that process: an agent that replaced the socket file gets nothing.
+var OwnerHostPID int
+
 // Dial opens a unix-socket connection to a daemon (or worker) at socketPath. It does not send
 // hello; callers that want the handshake use Hello or Call.
 func Dial(ctx context.Context, socketPath string, kind protocol.ClientKind, name string) (*Conn, error) {
@@ -51,12 +58,8 @@ func Dial(ctx context.Context, socketPath string, kind protocol.ClientKind, name
 		return nil, fmt.Errorf("pengupool client: dial %s: %w", socketPath, err)
 	}
 	c := New(nc, kind, name)
-	// The owner's terminal proves itself with the daemon's token (run/hub.token beside the socket),
-	// which lets it start and stop sessions. Inside an agent session the CLI never sends it.
-	if os.Getenv("PENGUPOOL_SESSION_ID") == "" {
-		if b, err := os.ReadFile(filepath.Join(filepath.Dir(socketPath), "hub.token")); err == nil {
-			c.token = strings.TrimSpace(string(b))
-		}
+	if OwnerToken != "" && OwnerHostPID > 0 && peercred.PeerPID(nc) == OwnerHostPID {
+		c.token = OwnerToken
 	}
 	return c, nil
 }

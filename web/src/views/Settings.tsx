@@ -643,6 +643,7 @@ function loginSummary(nd: NodeView): string {
 function NodeRow({ nd, onKeySetup }: { nd: NodeView; onKeySetup: () => void }): ReactElement {
   const app = useApp();
   const [unlock, setUnlock] = useState(false);
+  const [signin, setSignin] = useState(false);
   if (nd.kind === "local") {
     return (
       <div className="flex items-center gap-3 p-3 text-label">
@@ -664,8 +665,9 @@ function NodeRow({ nd, onKeySetup }: { nd: NodeView; onKeySetup: () => void }): 
           <p className="truncate text-caption text-muted-foreground">
             <span className="font-mono">{nd.address}</span> · {loginSummary(nd)}
             {nd.reason !== undefined && nd.status !== "up" ? ` · ${nd.reason}` : ""}
-            {nd.status === "not_installed" ? " · PenguPool is installed there when you open it" : ""}
-            {nd.outdated === true ? ` · runs ${nd.version ?? "another version"}; updated when you open it` : ""}
+            {nd.status === "not_installed" ? " · install PenguPool there, run pengupool-ai serve and paste the link it prints" : ""}
+            {nd.outdated === true ? ` · runs ${nd.version ?? "another version"}; update it there` : ""}
+            {nd.status === "up" && nd.signed_in !== true ? " · not signed in: paste the link serve printed there" : ""}
           </p>
         </div>
         <div className="flex flex-wrap gap-2">
@@ -675,6 +677,10 @@ function NodeRow({ nd, onKeySetup }: { nd: NodeView; onKeySetup: () => void }): 
               {nd.auth === "password" ? "Connect" : "Use password"}
             </Button>
           ) : null}
+          <Button size="sm" variant={nd.signed_in === true ? "secondary" : "default"} onClick={() => setSignin(!signin)}>
+            <KeyRound />
+            {nd.signed_in === true ? "Paste a new link" : "Paste sign-in link"}
+          </Button>
           <OpenButton nd={nd} />
           {nd.auth === "password" && nd.status === "up" ? (
             <Button size="sm" onClick={onKeySetup}>
@@ -696,13 +702,14 @@ function NodeRow({ nd, onKeySetup }: { nd: NodeView; onKeySetup: () => void }): 
         </div>
       </div>
       {unlock ? <UnlockForm nd={nd} onDone={() => setUnlock(false)} /> : null}
+      {signin ? <SignInForm nd={nd} onDone={() => setSignin(false)} /> : null}
     </div>
   );
 }
 
 function OpenButton({ nd }: { nd: NodeView }): ReactElement {
   return (
-    <Button size="sm" variant="default" disabled={desktop === undefined || nd.status === "locked"} onClick={() => void desktop?.switchEnvironment(nd.id, nd.name)}>
+    <Button size="sm" variant="default" disabled={desktop === undefined || nd.status === "locked" || nd.signed_in !== true} onClick={() => void desktop?.switchEnvironment(nd.id, nd.name)}>
       <MonitorUp />
       Open
     </Button>
@@ -736,6 +743,39 @@ function UnlockForm({ nd, onDone }: { nd: NodeView; onDone: () => void }): React
       <span className="text-caption text-muted-foreground">{save ? "Saved in a file only your account can read; reconnects on its own after restarts." : "Kept in memory; asked again after the host restarts."}</span>
       <Button type="submit" variant="default" size="sm" disabled={busy || pw === ""} className="ml-auto">
         {busy ? "Connecting…" : "Connect"}
+      </Button>
+    </form>
+  );
+}
+
+// SignInForm takes the signed-in link that pengupool-ai serve printed on the host. It goes to this
+// app's host over its own connection and is kept in memory there only: after either host restarts,
+// paste it again.
+function SignInForm({ nd, onDone }: { nd: NodeView; onDone: () => void }): ReactElement {
+  const app = useApp();
+  const [link, setLink] = useState("");
+  const [busy, setBusy] = useState(false);
+  const save = async (): Promise<void> => {
+    setBusy(true);
+    const r = await app.call("node.signin", { id: nd.id, link });
+    setBusy(false);
+    if (r !== undefined) {
+      setLink("");
+      onDone();
+    }
+  };
+  return (
+    <form
+      className="mt-3 flex flex-wrap items-center gap-3 rounded-md bg-raised p-3"
+      onSubmit={(e) => {
+        e.preventDefault();
+        void save();
+      }}
+    >
+      <Input type="password" autoComplete="off" autoFocus className="w-80 font-mono" value={link} onChange={(e) => setLink(e.target.value)} placeholder="http://127.0.0.1:7787/#token=…" />
+      <span className="text-caption text-muted-foreground">The link pengupool-ai serve printed on {nd.address} (run it there in tmux). Kept in memory only: paste it again after a restart.</span>
+      <Button type="submit" variant="default" size="sm" disabled={busy || link === ""} className="ml-auto">
+        {busy ? "Signing in…" : "Sign in"}
       </Button>
     </form>
   );
@@ -1335,8 +1375,7 @@ function ShutDown(): ReactElement | null {
   if (desktop !== undefined && localDesktop?.shutdown === undefined) return null; // an SSH host, or an app too old
   // Started by hand: daemon on a Mac (the app normally starts it); serve, through the installed link, on a server.
   const where = hostMac ? "this Mac" : "this server";
-  const start = hostMac ? "pengupool daemon" : "pengupool-ai serve";
-  const link = hostMac ? "pengupool web" : "pengupool-ai web";
+  const start = hostMac ? "pengupool serve" : "pengupool-ai serve";
   const go = async (): Promise<void> => {
     if (!window.confirm(`Shut down PenguPool? Every session on ${where} stops, then the host and this window. A stopped session can be resumed later from its transcript.`)) return;
     if ((await app.call("host.shutdown")) === undefined) return; // refused: the host's toast says why
@@ -1356,7 +1395,7 @@ function ShutDown(): ReactElement | null {
       {down ? (
         <div role="alert" className="fixed inset-0 z-[1000] flex flex-col items-center justify-center gap-2 bg-background p-6 text-center">
           <p className="text-title font-medium">PenguPool has shut down.</p>
-          <p className="max-w-md text-label text-muted-foreground">The sessions on {where} are stopped. Start it again with {start}, then open the link {link} prints.</p>
+          <p className="max-w-md text-label text-muted-foreground">The sessions on {where} are stopped. Start it again with {start} in a terminal, then open the link it prints.</p>
         </div>
       ) : null}
     </>

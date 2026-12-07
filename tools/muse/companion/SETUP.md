@@ -102,9 +102,9 @@ The full pairing walkthrough also lives in the repo's
 1. **Device token**: from step 2, at
    `~/workspace/pengupool-agent/device-token` (mode 0600). It is the
    only credential on the companion machine.
-2. **Bootstrap token**: never copied anywhere. It stays in
-   `~/.pengupool-ai/v2/run/hub.token` on the workstation, where local
-   clients (the app) read it. The
+2. **Owner token**: never copied anywhere, and never on disk. The
+   workstation's host keeps it in memory and hands it only to the app
+   that started it (`pengupool-ai serve` shows it once, in its link). The
    device API rejects it by design (the mini site in §7 uses its own
    device token instead), and `/ws` does not answer off-machine.
 

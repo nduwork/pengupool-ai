@@ -134,8 +134,13 @@ export function App(): ReactElement {
       void connection.start();
       return;
     }
+    // Each reconnect asks the main process again (an SSH host's forward is checked anew), never
+    // retrying the old address blindly.
+    connection.refresh = () => desktop!.connection();
     void desktop.connection().then((c) => {
-      if (alive && c !== null) connection.retarget(c.url, c.token);
+      if (!alive) return;
+      if (c !== null) connection.retarget(c.url, c.token);
+      else void connection.start(); // not reachable now: the reconnect loop asks again (refresh)
     });
     return () => {
       alive = false;
@@ -260,7 +265,10 @@ export function App(): ReactElement {
         return await connection.request<R>(type, params ?? {});
       } catch (e) {
         // Offline is already on the header's connection pill; a read made before the socket opens is no error.
-        if ((e as { code?: string }).code !== "unavailable") toast.error((e as Error).message);
+        const code = (e as { code?: string }).code;
+        const msg = (e as Error).message;
+        // The host's words, without the protocol's code word in front ("invalid_argument: …").
+        if (code !== "unavailable") toast.error(code !== undefined && msg.startsWith(`${code}: `) ? msg.slice(code.length + 2) : msg);
         return undefined;
       } finally {
         setGatesTick((n) => n + 1); // an action may have settled a gate: read them again

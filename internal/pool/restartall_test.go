@@ -120,7 +120,7 @@ func TestRestartAllResumesQueuesAndStartsFresh(t *testing.T) {
 		dirs[s.ID] = s.Cwd
 		rp.add(t, s)
 	}
-	for _, c := range []gateway.Caller{{Unix: true}, {Terminal: true}, {Phone: true, Device: "d"}} {
+	for _, c := range []gateway.Caller{{Unix: true}, {Unix: true, Kind: protocol.KindCLI}, {Phone: true, Device: "d"}} {
 		for _, typ := range []string{"run.restartAll", "run.restartStatus", "run.restartCancel"} {
 			if _, err := rp.RPC(context.Background(), c, typ, nil); codeOf(err) != protocol.CodeForbidden {
 				t.Fatalf("%+v %s: %v", c, typ, err)

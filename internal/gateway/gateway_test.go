@@ -149,7 +149,7 @@ func waitFor(t *testing.T, what string, ok func() bool) {
 }
 
 // dialHello opens a unix client and completes the handshake.
-// dialHelloToken is dialHello with the host's token in the hello, as the owner's terminal CLI sends it.
+// dialHelloToken is dialHello with a token in the hello, as the app's own CLI calls send the owner token.
 func dialHelloToken(t *testing.T, srv *Server, token string) frameClient {
 	t.Helper()
 	c, err := client.Dial(context.Background(), srv.SocketPath(), protocol.KindCLI, "test-cli")
@@ -423,9 +423,8 @@ func TestSessionCreateAndKill(t *testing.T) {
 	if resp, err := agent.Call(context.Background(), &protocol.Message{Type: protocol.TypeSessionKill, SessionID: "new-1"}); err != nil || resp.Code != protocol.CodeForbidden {
 		t.Fatalf("an agent's kill = %+v, %v", resp, err)
 	}
-	// The owner's terminal sends the daemon's token.
-	t.Setenv("PENGUPOOL_SESSION_ID", "")
-	c := dialHello(t, srv)
+	// The app's own CLI call sends the owner token (read from its stdin).
+	c := dialHelloToken(t, srv, srv.Token())
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
 
@@ -777,18 +776,134 @@ func TestStaticNilIs404(t *testing.T) {
 	}
 }
 
-func TestWSTokenFile(t *testing.T) {
-	srv, st := newTestServer(t, &fakeSessions{})
-	path := st.Path(store.RunDir, TokenFile)
-	fi, err := os.Stat(path)
+// The owner token is never written to disk, where any process of the account could read it, and an
+// earlier version's token file is removed.
+func TestTheOwnerTokenIsNotOnDisk(t *testing.T) {
+	st, err := store.Open(shortDir(t))
 	if err != nil {
-		t.Fatalf("token file: %v", err)
+		t.Fatal(err)
 	}
-	if perm := fi.Mode().Perm(); perm != 0o600 {
-		t.Errorf("token file mode = %04o, want 0600", perm)
+	old := st.Path(store.RunDir, TokenFile)
+	if err := os.MkdirAll(filepath.Dir(old), 0o700); err != nil {
+		t.Fatal(err)
 	}
-	if token := readToken(t, st); token != srv.Token() {
-		t.Errorf("token on disk = %q, want %q", token, srv.Token())
+	if err := os.WriteFile(old, []byte("old-token\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	srv, err := New(Options{Store: st, HTTPAddr: "127.0.0.1:0"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if srv.Token() == "" {
+		t.Fatal("no owner token")
+	}
+	if _, err := os.Stat(old); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("the old token file is still there: %v", err)
+	}
+	// What an agent may have read from the old file opens nothing: /ws refuses it, even with the app's Origin.
+	ctx, cancel := context.WithCancel(context.Background())
+	done := make(chan error, 1)
+	go func() { done <- srv.Serve(ctx) }()
+	defer func() { cancel(); <-done }()
+	waitFor(t, "http", func() bool {
+		r, err := http.Get("http://" + srv.HTTPAddr() + "/api/healthz")
+		if err == nil {
+			r.Body.Close()
+		}
+		return err == nil
+	})
+	_, resp, err := websocket.Dial(context.Background(), "ws://"+srv.HTTPAddr()+"/ws?"+TokenQuery+"=old-token", &websocket.DialOptions{
+		HTTPHeader: http.Header{"Origin": []string{DesktopOrigin}},
+	})
+	if err == nil || resp == nil || resp.StatusCode != http.StatusUnauthorized {
+		t.Fatalf("/ws with the old file's token: %v %+v", err, resp)
+	}
+	err = filepath.WalkDir(st.Dir(), func(path string, d os.DirEntry, err error) error {
+		if err != nil || d.IsDir() {
+			return err
+		}
+		if b, _ := os.ReadFile(path); strings.Contains(string(b), srv.Token()) {
+			t.Errorf("%s holds the owner token", path)
+		}
+		return nil
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+}
+
+// /ws refuses a request with no Origin: browsers and the app always send one, and a local script that
+// got hold of a token has no business there.
+func TestWSRejectsMissingOrigin(t *testing.T) {
+	srv, _ := newTestServer(t, &fakeSessions{})
+	_, resp, err := websocket.Dial(context.Background(), "ws://"+srv.HTTPAddr()+"/ws?token="+srv.Token(), nil)
+	if err == nil {
+		t.Fatal("upgrade with no Origin succeeded")
+	}
+	if resp == nil || resp.StatusCode != http.StatusForbidden {
+		t.Fatalf("response = %+v, want 403", resp)
+	}
+}
+
+// No /ws or file-route answer may be cached, refusals included: the URL can hold the token, and a
+// browser's disk cache would keep it.
+func TestWSAnswersAreNotCached(t *testing.T) {
+	srv, _ := newTestServer(t, &fakeSessions{})
+	for _, c := range []struct{ method, path, tok, origin string }{
+		{"GET", "/ws", "wrong", DesktopOrigin},
+		{"GET", "/ws", srv.Token(), DesktopOrigin},
+		{"GET", "/api/files", "wrong", ""},
+		{"GET", "/api/files", srv.Token(), "http://evil.example"},
+		{"POST", "/api/files", srv.Token(), ""},
+		{"GET", "/api/files", srv.Token(), ""},
+		{"GET", "/api/raw/s/wrong-cap/a.txt", "", ""},
+		{"POST", "/api/raw/s/wrong-cap/a.txt", "", ""},
+	} {
+		req, _ := http.NewRequest(c.method, "http://"+srv.HTTPAddr()+c.path+"?"+TokenQuery+"="+c.tok, nil)
+		if c.origin != "" {
+			req.Header.Set("Origin", c.origin)
+		}
+		res, err := http.DefaultClient.Do(req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		res.Body.Close()
+		if got := res.Header.Get("Cache-Control"); got != "no-store" {
+			t.Errorf("%s %s: status %d, Cache-Control %q", c.method, c.path, res.StatusCode, got)
+		}
+	}
+}
+
+// The owner token in hello on the unix socket makes the caller the owner (the app's own CLI calls),
+// but never from inside an agent's process tree, and no token at all is never the owner.
+func TestUnixOwnerTokenOnlyOutsideAgents(t *testing.T) {
+	create := &protocol.Message{Type: protocol.TypeSessionCreate, Name: "x", Command: []string{"sh"}}
+	for _, tc := range []struct {
+		name    string
+		token   func(*Server) string
+		inAgent bool
+		owner   bool
+	}{
+		{"no token", func(*Server) string { return "" }, false, false},
+		{"a wrong token", func(*Server) string { return "not-the-token" }, false, false},
+		{"the owner token from inside an agent", (*Server).Token, true, false},
+		{"the owner token outside every agent", (*Server).Token, false, true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			fs := &fakeSessions{}
+			inAgent := tc.inAgent
+			srv, _ := newTestServerOpts(t, Options{Sessions: fs, InSession: func(int) bool { return inAgent }})
+			c := dialHelloToken(t, srv, tc.token(srv))
+			ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+			defer cancel()
+			resp, err := c.Call(ctx, create)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if refused := resp.Code == protocol.CodeForbidden; refused == tc.owner {
+				t.Fatalf("session.create = %+v, want owner=%v", resp, tc.owner)
+			}
+		})
 	}
 }
 
@@ -805,8 +920,8 @@ func TestWSRejectsBadToken(t *testing.T) {
 }
 
 func TestWSRejectsForeignOrigin(t *testing.T) {
-	srv, st := newTestServer(t, &fakeSessions{})
-	url := "ws://" + srv.HTTPAddr() + "/ws?token=" + readToken(t, st)
+	srv, _ := newTestServer(t, &fakeSessions{})
+	url := "ws://" + srv.HTTPAddr() + "/ws?token=" + srv.Token()
 	_, resp, err := websocket.Dial(context.Background(), url, &websocket.DialOptions{
 		HTTPHeader: http.Header{"Origin": []string{"http://evil.example"}},
 	})
@@ -819,8 +934,8 @@ func TestWSRejectsForeignOrigin(t *testing.T) {
 }
 
 func TestRejectsForeignHost(t *testing.T) {
-	srv, st := newTestServer(t, &fakeSessions{})
-	req, err := http.NewRequest(http.MethodGet, "http://"+srv.HTTPAddr()+"/ws?token="+readToken(t, st), nil)
+	srv, _ := newTestServer(t, &fakeSessions{})
+	req, err := http.NewRequest(http.MethodGet, "http://"+srv.HTTPAddr()+"/ws?token="+srv.Token(), nil)
 	if err != nil {
 		t.Fatalf("request: %v", err)
 	}
@@ -1256,15 +1371,6 @@ func TestLiveSocketIsNotUnlinked(t *testing.T) {
 	}
 }
 
-func readToken(t *testing.T, st *store.Store) string {
-	t.Helper()
-	data, err := os.ReadFile(st.Path(store.RunDir, TokenFile))
-	if err != nil {
-		t.Fatalf("read token: %v", err)
-	}
-	return strings.TrimSpace(string(data))
-}
-
 // nextControl reads frames until the expected control message arrives.
 func nextControl(t *testing.T, c frameClient, ctx context.Context, typ string) *protocol.Message {
 	t.Helper()
@@ -1292,7 +1398,7 @@ func nextControl(t *testing.T, c frameClient, ctx context.Context, typ string) *
 func mustDialWS(t *testing.T, srv *Server, st *store.Store) *wsClient {
 	t.Helper()
 	addr := srv.HTTPAddr()
-	url := "ws://" + addr + "/ws?token=" + readToken(t, st)
+	url := "ws://" + addr + "/ws?token=" + srv.Token()
 	ctx := context.Background()
 	ws, _, err := websocket.Dial(ctx, url, &websocket.DialOptions{
 		HTTPHeader: http.Header{"Origin": []string{"http://" + addr}},
@@ -1506,18 +1612,14 @@ func TestOwnerInputIsTheTokenHoldersPromptOnly(t *testing.T) {
 	}
 }
 
-// The owner's terminal CLI is not a source of prompts: on one account an agent can run it from outside
-// every session's tree (a reparented process), so only the app's own connection is the owner typing.
-func TestTheTerminalCLIsEnterIsNobodysCredit(t *testing.T) {
+// A unix-socket client is never a source of prompts, even with the owner token (the app's own CLI
+// calls): only the app's /ws connection is the owner typing.
+func TestAUnixClientsEnterIsNobodysCredit(t *testing.T) {
 	p, gw := newWorkerPeer(7, []byte("hi"))
 	fs := &fakeSessions{dialFn: func(context.Context, string) (net.Conn, error) { return gw, nil }}
 	heard := make(chan string, 4)
-	srv, st := newTestServerOpts(t, Options{Sessions: fs, OwnerInput: func(id, text string) { heard <- text }})
-	token, err := os.ReadFile(st.Path(store.RunDir, TokenFile))
-	if err != nil {
-		t.Skipf("no token file: %v", err)
-	}
-	c := dialHelloToken(t, srv, strings.TrimSpace(string(token)))
+	srv, _ := newTestServerOpts(t, Options{Sessions: fs, OwnerInput: func(id, text string) { heard <- text }})
+	c := dialHelloToken(t, srv, srv.Token())
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
 	if resp, err := c.Call(ctx, &protocol.Message{Type: protocol.TypeSessionAttach, SessionID: "s1", Channel: 3}); err != nil || resp.Type != protocol.TypeSessionAttached {

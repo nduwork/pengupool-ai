@@ -65,7 +65,7 @@ jobs:
     # The Linux server install: the shell scripts under shellcheck and their tests (dash is /bin/sh here),
     # then the release tarballs built and checked, and install.sh run end to end as a non-root account in
     # a clean Debian and in busybox (scripts/install_e2e.sh): nothing outside $HOME, one PATH line, serve
-    # on 127.0.0.1:7787, an update that restarts the host, server stop.
+    # on 127.0.0.1:7787, an update that stops the host and says to run serve again, no token at rest, server stop.
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1

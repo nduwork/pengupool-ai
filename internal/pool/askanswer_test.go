@@ -261,7 +261,7 @@ func TestAskAnswerForOwner(t *testing.T) {
 	shown(a8)
 	owner("yes")
 	raw, _ := json.Marshal(askAnswerForIn{SessionID: lead, ID: a8, Option: 1})
-	for _, c := range []gateway.Caller{{Unix: true}, {Owner: true}, {Terminal: true, Unix: true, PeerPID: os.Getpid()}} {
+	for _, c := range []gateway.Caller{{Unix: true}, {Owner: true}, {Owner: true, Unix: true, PeerPID: os.Getpid()}} {
 		if _, err := p.RPC(ctx, c, "ask.answer_for_owner", raw); protocol.CodeOf(err) != protocol.CodeForbidden || !pending(a8) {
 			t.Fatalf("an unverified caller %+v carried the answer: %v", c, err)
 		}
