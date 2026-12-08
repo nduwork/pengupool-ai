@@ -4,7 +4,7 @@
 //
 // The app works in one environment at a time: this machine's host, or the host on one SSH host,
 // reached through a port this machine's host forwards over SSH. The UI is then entirely that host's.
-import { BrowserWindow, Menu, Notification, app, dialog, ipcMain, net, protocol, screen, shell } from "electron";
+import { BrowserWindow, Menu, Notification, app, clipboard, dialog, ipcMain, net, protocol, screen, shell } from "electron";
 import { spawn } from "node:child_process";
 import { accessSync, constants, existsSync, lstatSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -13,6 +13,7 @@ import { pathToFileURL } from "node:url";
 
 import { Host, storeDir, userEnv, type Environment, type HostConnection } from "./host";
 import { notices } from "./notices";
+import { copySecret } from "./secretclip";
 import { bundleOf, installScript, isUpdateImage } from "./update";
 
 // The notifications shown for what waits on the owner, by item key (withdrawn once answered).
@@ -309,6 +310,8 @@ function ipc(): void {
     return r.canceled ? null : (r.filePaths[0] ?? null);
   });
   ipcMain.on("shell:openExternal", (_e, url: string) => openExternal(String(url)));
+  // Settings › SSH hosts › This window in a browser › Copy token: cleared from the clipboard after 30 s.
+  ipcMain.handle("clipboard:copySecret", (_e, text: unknown) => copySecret(clipboard, String(text)));
   ipcMain.on("shell:reveal", (_e, path: string) => {
     if (envId !== null || typeof path !== "string" || !path.startsWith("/")) return;
     // Only a real folder (not a link) whose name has no extension is opened (an extension marks a bundle:

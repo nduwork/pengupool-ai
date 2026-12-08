@@ -4,6 +4,9 @@ Every PenguPool AI release, newest first. Each entry describes that release as i
 
 ## Unreleased
 
+- **This window in a browser.** Settings › SSH hosts shows the address of the host this window uses and its sign-in token (hidden until **Show**), with **Copy token** and **Open in browser**. Open goes to the bare address, never a `#token=` link, so the token stays out of browser history; the browser's new sign-in page takes the pasted token or the whole link `serve` printed. In the app, Copy token clears the clipboard after 30 seconds if nothing else was copied. This brings back a way to open the app's host in a browser, which 0.13.1 removed with Host › Open in Browser.
+- **Settings › SSH hosts no longer says PenguPool installs itself on a host.** Since 0.13.1 it doesn't: run `pengupool-ai serve` there and paste its link.
+
 - **Start anyway confirms only the folder that was busy.** If you changed the kind, folder or agent in New session while a launch was still answering, its "already working in this folder" reply could show for the new choice, and Start anyway would have started there without asking about it. That reply is now ignored, and Start session asks again.
 - **The same-folder question: Escape, the close button or a click outside acts as Back**, instead of closing New session, and Back returns focus to Start session.
 - **`pengupool doctor` checks the agent-permission rules on disk**, as Settings does. It warns when lines PenguPool wrote were removed from the file outside PenguPool, or the file can't be read, instead of saying "on" from PenguPool's own record alone.

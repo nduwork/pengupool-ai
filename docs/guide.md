@@ -123,6 +123,14 @@ sign-in link**. The app keeps the link's token in memory only, never on disk on 
 after either host restarts you paste the link again. The app never installs, updates or restarts
 PenguPool on an SSH host. Anything shown in a terminal or `tmux`, including the sign-in link `pengupool-ai serve` prints, is readable by agents and other programs running as you, and the link stays good until the host restarts. A browser keeps its sign-in in the tab's `sessionStorage`, which Chromium writes to its profile on disk, so a browser on the machine where your agents run is readable to them too.
 
+**This window in a browser.** Settings → **SSH hosts** → **This window in a browser** shows the
+address of the host this window uses (this machine's, or an SSH host's through its forward) and its
+sign-in token, hidden until you press **Show**. **Open in browser** opens the bare address; paste the
+token on its sign-in page (**Copy token** copies it, and the app clears it from the clipboard after 30
+seconds if nothing else was copied). The token is never put in a link, so it stays out of the
+browser's history. While it is on the clipboard or shown on screen, programs running as you can read
+it, like the link `serve` prints; it changes each time that host starts.
+
 **After an upgrade to 0.13.0.** Earlier releases kept these secrets in the macOS Keychain or in key
 files. On its first start 0.13.0 clears them instead of moving them: a decision model's `keychain:`
 and `keyfile:` keys, every saved SSH password and the old `keys/` folder. A banner at the top of every

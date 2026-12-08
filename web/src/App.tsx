@@ -31,23 +31,9 @@ import { isUnread, markViewed, type Viewed } from "./views/lanes";
 import { type OpenGate, waitingOnOwner } from "./views/inbox";
 import { Handle } from "./views/Page";
 import { Workbench, usePanelRefs } from "./views/Workspace";
+import { Login } from "./views/Login";
+import { readToken, saveToken } from "./client/token";
 
-/** The host's token: from the desktop bridge, or the `#token=` the host printed for a browser. */
-function readToken(): string {
-  try {
-    const hash = window.location.hash.startsWith("#") ? window.location.hash.slice(1) : "";
-    const token = new URLSearchParams(hash).get("token") ?? new URLSearchParams(window.location.search).get("token");
-    if (token !== null && token !== "") {
-      sessionStorage.setItem("pengupool.token", token);
-      // Off the address bar and history: a previewed page's frame inherits this URL as its base.
-      history.replaceState(null, "", window.location.pathname);
-      return token;
-    }
-    return sessionStorage.getItem("pengupool.token") ?? "";
-  } catch {
-    return "";
-  }
-}
 
 // Channels are per session and per connection; the worker echoes the one we pick.
 const channelBySession = new Map<string, number>();
@@ -70,6 +56,11 @@ export function App(): ReactElement {
   const attachRef = useRef<AttachSession | null>(null);
 
   const [info, setInfo] = useState<ConnectionInfo>(() => connection.status);
+  // Each refusal the host gives the browser's sign-in, so the page says a try failed (and says it again).
+  const [refusals, setRefusals] = useState(0);
+  useEffect(() => {
+    if (info.status === "unauthorized") setRefusals((n) => n + 1);
+  }, [info]);
   const [view, setView] = useState<SessionsView>(() => ({ rev: 0, epoch: "", sessions: [], domain: EMPTY_DOMAIN }));
   const [selected, setSelected] = useState<string | null>(null);
   const [, setAttachState] = useState<AttachState | null>(null);
@@ -416,6 +407,20 @@ export function App(): ReactElement {
         onState={onStateChange}
         onNotice={onNotice}
         header={<TerminalHeader />}
+      />
+    );
+
+  // A browser with no token, or one the host refused (a restarted host issues a new one), signs in
+  // here; the desktop app gets its own token from the host it started.
+  if (desktop === undefined && info.status === "unauthorized")
+    return (
+      <Login
+        stale={connection.token !== ""}
+        refusals={refusals}
+        onSignIn={(token) => {
+          saveToken(token);
+          connection.retarget("", token);
+        }}
       />
     );
 

@@ -52,3 +52,22 @@ describe("Connection reconnect", () => {
     vi.unstubAllGlobals();
   });
 });
+
+describe("Connection sign-in", () => {
+  it("a pasted token the host refuses stays unauthorized; the right one opens the socket", async () => {
+    vi.stubGlobal("WebSocket", { OPEN: 1 });
+    vi.stubGlobal("window", { setTimeout, clearTimeout });
+    const c = new Connection({ baseURL: "http://127.0.0.1:1", token: "" });
+    const internals = c as unknown as { probeUnauthorized(): Promise<boolean>; open(): void; opts: { token: string } };
+    let opened = 0;
+    internals.probeUnauthorized = async () => internals.opts.token !== "right";
+    internals.open = () => void opened++;
+    c.retarget("", "wrong");
+    await vi.waitFor(() => expect(c.status.status).toBe("unauthorized"));
+    expect(opened).toBe(0);
+    c.retarget("", "right");
+    await vi.waitFor(() => expect(opened).toBe(1));
+    c.stop();
+    vi.unstubAllGlobals();
+  });
+});
