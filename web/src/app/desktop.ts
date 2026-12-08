@@ -12,6 +12,9 @@ export interface DesktopBridge {
   /** A dropped file's path on this machine ("" when it has none). */
   pathForFile(file: File): string;
   openExternal(url: string): void;
+  /** Copies the sign-in token of the host this window uses; the app clears it from the clipboard after 30 s
+   * or at quit. Older apps lack it. */
+  copySecret?(): Promise<void>;
   revealPath(path: string): void;
   /** A native notification; key names what it is about, so unnotify can withdraw it once answered. */
   notify(title: string, body: string, key?: string): void;

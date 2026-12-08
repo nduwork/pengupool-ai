@@ -129,7 +129,10 @@ export class Connection {
   /** Opens the socket, probing the token first so a bad token is not mistaken for a flaky network. */
   async start(): Promise<void> {
     this.stopped = false;
-    if (await this.probeUnauthorized()) {
+    const gen = this.gen;
+    const refused = await this.probeUnauthorized();
+    if (gen !== this.gen || this.stopped) return; // a later retarget or stop took over meanwhile
+    if (refused) {
       this.setInfo({
         status: "unauthorized",
         detail: "not signed in: open the link the host printed in the terminal that started it",

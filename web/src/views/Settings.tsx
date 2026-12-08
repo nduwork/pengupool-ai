@@ -1,4 +1,4 @@
-import { Bot, Check, GitBranch, KeyRound, Loader2, Lock, MonitorUp, RefreshCw, RotateCw, Server, Settings2, Smartphone, Sparkles, Terminal, Waypoints, X } from "lucide-react";
+import { Bot, Check, Copy, ExternalLink, Eye, EyeOff, GitBranch, KeyRound, Loader2, Lock, MonitorUp, RefreshCw, RotateCw, Server, Settings2, Smartphone, Sparkles, Terminal, Waypoints, X } from "lucide-react";
 import { useEffect, useState, type ReactElement, type ReactNode } from "react";
 import { toast } from "sonner";
 
@@ -601,6 +601,76 @@ function MuseApp({ openTailscale }: { openTailscale: () => void }): ReactElement
   );
 }
 
+/** Copies the sign-in token. The app copies its own (it names no text here) and takes it off the
+ * clipboard after 30 s or at quit, if it is still there; a browser can't read the clipboard back to
+ * check, so there the owner is asked to clear it. A clipboard manager or Universal Clipboard may keep
+ * a copy either way. */
+function copySecret(text: string): Promise<string> {
+  if (desktop?.copySecret !== undefined)
+    return desktop.copySecret().then(() => "Sign-in token copied. The app clears it after 30 seconds, unless you've copied something else; a clipboard manager may keep a copy.");
+  if (navigator.clipboard === undefined) return Promise.reject(new Error("no clipboard"));
+  return navigator.clipboard.writeText(text).then(() => "Sign-in token copied. Clear your clipboard when you're done; a clipboard manager may keep a copy.");
+}
+
+/** This window's host in a browser: its address, and the sign-in token masked until shown. The token
+ * is never put in a link (a browser keeps those in its history, which any program of this account can
+ * read): Open opens the bare address, whose sign-in page takes the token Copy copies. It goes to no
+ * log, toast or tooltip. */
+function BrowserAddress(): ReactElement {
+  const app = useApp();
+  const [reveal, setReveal] = useState(false);
+  const base = app.conn.baseURL.replace(/\/+$/, "") + "/";
+  const token = app.conn.token;
+  const env = desktop?.environment ?? null;
+  const open = (): void => (desktop !== undefined ? desktop.openExternal(base) : void window.open(base, "_blank", "noopener"));
+  return (
+    <Card className="mb-4 p-4 text-label">
+      <p className="font-medium">This window in a browser</p>
+      <p className="mt-0.5 text-caption text-muted-foreground">
+        {env !== null ? <>{env.name}'s host, reached through an SSH forward on this machine.</> : <>The host on this machine.</>} Open it in a browser here,
+        then paste the token on its sign-in page. The token signs the browser in: treat it like a password.
+      </p>
+      <div className="mt-3 flex flex-wrap items-center gap-2">
+        <code className={cn("min-w-0 flex-1 rounded-md bg-muted px-2 py-1 font-mono text-caption", reveal ? "basis-full whitespace-normal break-all" : "truncate")}>
+          {base}
+          {token !== "" ? (
+            <>
+              {"  token: "}
+              {reveal ? token : <span aria-hidden>••••••••</span>}
+              {reveal ? null : <span className="sr-only">(token hidden)</span>}
+            </>
+          ) : null}
+        </code>
+        {token !== "" ? (
+          <>
+            <Button variant="ghost" size="sm" aria-label={reveal ? "Hide token" : "Show token"} onClick={() => setReveal(!reveal)}>
+              {reveal ? <EyeOff className="size-3.5" /> : <Eye className="size-3.5" />}
+              {reveal ? "Hide" : "Show"}
+            </Button>
+            <Button
+              variant="ghost"
+              size="sm"
+              onClick={() =>
+                void copySecret(token).then(
+                  (said) => toast.success(said),
+                  () => toast.error("Couldn't copy the token. Press Show, then select it and copy it by hand."),
+                )
+              }
+            >
+              <Copy className="size-3.5" />
+              Copy token
+            </Button>
+          </>
+        ) : null}
+        <Button variant="ghost" size="sm" onClick={open}>
+          <ExternalLink className="size-3.5" />
+          Open in browser
+        </Button>
+      </div>
+    </Card>
+  );
+}
+
 function Nodes(): ReactElement {
   const app = useApp();
   const [keySetup, setKeySetup] = useState<NodeView | null>(null);
@@ -608,6 +678,7 @@ function Nodes(): ReactElement {
     return (
       <div>
         <H title="SSH hosts">SSH hosts are set up from This machine.</H>
+        <BrowserAddress />
         <Card className="p-4 text-label">
           <p className="mb-3">
             You are working on <span className="font-medium">{desktop.environment.name}</span>. Switch to This machine to add hosts, change their login or set up keys.
@@ -621,9 +692,10 @@ function Nodes(): ReactElement {
     <div>
       <H title="SSH hosts">
         Run workers on other machines over your system OpenSSH (ssh config, ProxyJump and host keys apply). Log in with your keys (add a key with a passphrase to your ssh-agent), or with a password that
-        PenguPool can save in a file only your account can read. Opening a host switches the whole app to it, like a remote window in an editor: its sessions, teams, skills, memories and settings. PenguPool installs or
-        updates itself there (macOS or Linux) and reaches it through an SSH port forward; no remote listener is opened. Switch back with the menu at the top left.
+        PenguPool can save in a file only your account can read. Opening a host switches the whole app to it, like a remote window in an editor: its sessions, teams, skills, memories and settings. PenguPool must
+        already run there (macOS or Linux): run <span className="whitespace-nowrap font-mono">pengupool-ai serve</span> on it (in tmux) and paste the link it prints. The app reaches it through an SSH port forward; no remote listener is opened. Switch back with the menu at the top left.
       </H>
+      <BrowserAddress />
       <Card className="mb-4 divide-y divide-border">
         {app.domain.nodes.map((nd) => (
           <NodeRow key={nd.id} nd={nd} onKeySetup={() => setKeySetup(nd)} />
