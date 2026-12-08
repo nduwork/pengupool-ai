@@ -3,6 +3,7 @@ import { useEffect, useState, type FormEvent, type ReactElement } from "react";
 import { Button } from "../components/ui/button";
 import { Input } from "../components/ui/controls";
 import { tokenFromPaste } from "../client/token";
+import { Mascot } from "./Mascot";
 
 const CODE = "rounded bg-muted px-1.5 py-0.5 font-mono";
 
@@ -12,6 +13,7 @@ const CODE = "rounded bg-muted px-1.5 py-0.5 font-mono";
 export function Login({ stale, refusals, onSignIn }: { stale: boolean; refusals: number; onSignIn: (token: string) => void }): ReactElement {
   const [text, setText] = useState("");
   const [pending, setPending] = useState(false); // a try the host hasn't answered: no alert meanwhile
+  const [tried, setTried] = useState(false); // a token pasted here, not one the tab kept from before
   useEffect(() => setPending(false), [refusals]);
   useEffect(() => {
     const before = document.title;
@@ -25,18 +27,24 @@ export function Login({ stale, refusals, onSignIn }: { stale: boolean; refusals:
     const token = tokenFromPaste(text);
     if (token === "") return;
     setPending(true);
+    setTried(true);
     onSignIn(token);
   };
   return (
     <main className="flex min-h-screen items-center justify-center bg-background px-4">
       <form onSubmit={submit} className="flex w-full max-w-sm flex-col gap-4 rounded-lg border border-border bg-raised p-6">
-        <h1 className="text-title font-semibold">Sign in to PenguPool</h1>
+        <h1 className="flex items-center gap-2 text-title font-semibold">
+          <Mascot className="size-6" />
+          Sign in to PenguPool
+        </h1>
         <p id="login-help" className="text-body text-muted-foreground">
           Paste the token <code className={CODE}>pengupool-ai serve</code> printed, or the whole link. In the PenguPool app: Settings › SSH hosts › This window in a browser › Copy token.
         </p>
         {stale && !pending ? (
           <p key={refusals} id="login-error" role="alert" className="text-body text-danger">
-            That token doesn’t sign in. Check it was copied whole; the host also issues a new one each time it starts.
+            {tried
+              ? "That token doesn’t sign in. Check it was copied whole; the host also issues a new one each time it starts."
+              : "This tab’s sign-in no longer works: the host issues a new token each time it starts. Paste the new one."}
           </p>
         ) : null}
         <label className="flex flex-col gap-1 text-label">

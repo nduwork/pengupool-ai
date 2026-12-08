@@ -607,7 +607,7 @@ function MuseApp({ openTailscale }: { openTailscale: () => void }): ReactElement
  * a copy either way. */
 function copySecret(text: string): Promise<string> {
   if (desktop?.copySecret !== undefined)
-    return desktop.copySecret().then(() => "Sign-in token copied. The app clears the clipboard in 30 seconds; a clipboard manager may keep a copy.");
+    return desktop.copySecret().then(() => "Sign-in token copied. The app clears it after 30 seconds, unless you've copied something else; a clipboard manager may keep a copy.");
   if (navigator.clipboard === undefined) return Promise.reject(new Error("no clipboard"));
   return navigator.clipboard.writeText(text).then(() => "Sign-in token copied. Clear your clipboard when you're done; a clipboard manager may keep a copy.");
 }
@@ -650,7 +650,6 @@ function BrowserAddress(): ReactElement {
             <Button
               variant="ghost"
               size="sm"
-              aria-label="Copy sign-in token"
               onClick={() =>
                 void copySecret(token).then(
                   (said) => toast.success(said),
@@ -694,7 +693,7 @@ function Nodes(): ReactElement {
       <H title="SSH hosts">
         Run workers on other machines over your system OpenSSH (ssh config, ProxyJump and host keys apply). Log in with your keys (add a key with a passphrase to your ssh-agent), or with a password that
         PenguPool can save in a file only your account can read. Opening a host switches the whole app to it, like a remote window in an editor: its sessions, teams, skills, memories and settings. PenguPool must
-        already run there (macOS or Linux): run pengupool-ai serve on it (in tmux) and paste the link it prints. The app reaches it through an SSH port forward; no remote listener is opened. Switch back with the menu at the top left.
+        already run there (macOS or Linux): run <span className="whitespace-nowrap font-mono">pengupool-ai serve</span> on it (in tmux) and paste the link it prints. The app reaches it through an SSH port forward; no remote listener is opened. Switch back with the menu at the top left.
       </H>
       <BrowserAddress />
       <Card className="mb-4 divide-y divide-border">
