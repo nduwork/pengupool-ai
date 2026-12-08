@@ -2,6 +2,14 @@
 
 Every PenguPool AI release, newest first. Each entry describes that release as it shipped; later releases may have changed or removed what it describes. Downloads are on [GitHub Releases](https://github.com/nduwork/pengupool-ai/releases).
 
+## Unreleased
+
+- **Links an agent prints as terminal hyperlinks open.** Links in OSC 8 form (the kind a program prints with hidden link text) did nothing: xterm asked with its own confirm and opened a blank window the app dropped. They now open in your browser, as plain links do.
+- **A second session in a folder another live session works in asks first.** New session › Local folder says which session is already working there, that two agents editing one folder overwrite each other, and offers **Start anyway** or **Cancel**. A second session that only reads still starts.
+- **A Local folder that isn't a Git repository gets a warning** in New session: nothing records what the agent changes there.
+- **`pengupool doctor` no longer reads as "permissions are off".** The Claude settings line now says nothing is left from PenguPool v1, and a line per agent (Claude Code, Codex) says whether agent permissions are on and the file their rules are in.
+- **Worktree hints.** Where a branch is in use (New session's Existing branch, *Switch branch…*), a line says why: one branch, one worktree, one session, and how to work on a pull request's branch. The guide has a new [Worktrees](docs/guide.md#worktrees-one-branch-one-worktree-one-session) section. Start Team's Work folder hint says builders get worktrees of their own and helpers a folder of their own.
+
 ## 0.13.1
 
 - **Security: an agent can no longer act as the owner by reading the host's token.** The host kept its owner token in `run/hub.token`, a file any process of your account could read, and its browser socket took a request with no `Origin`. An agent could read the file and start, stop or reconfigure anything as you; detached from its session (`( cmd & )`), the CLI could also start and stop sessions. Now the token is kept nowhere at rest: the host removes the old file at start, and no file, log, command line or environment variable holds it. The desktop app gets it from the host it starts, once, over an inherited pipe (`daemon --token-fd 3`), keeps it in memory, and passes it to its own CLI calls on stdin. `serve` prints it once, from memory, to its terminal only. The browser socket refuses a request with no `Origin`, and none of its answers, nor the file routes', may be cached (a URL can carry the token).
