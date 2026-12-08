@@ -69,7 +69,7 @@ out in only one worktree at a time. PenguPool builds on that: one branch, one wo
 ## The Compass
 
 Your Compass is your preferences and restrictions, learned from your own words. When you tell any
-session, or the Muse app, how you want things, PenguPool has that session word it as one general line,
+session how you want things, PenguPool has that session word it as one general line,
 merging it with a line that already says it. Edit, merge or delete lines in the Compass panel.
 
 - Only your words become lines; an agent's words never do.

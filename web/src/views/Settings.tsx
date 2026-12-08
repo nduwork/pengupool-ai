@@ -1,4 +1,4 @@
-import { Bot, Check, Copy, ExternalLink, Eye, EyeOff, GitBranch, KeyRound, Loader2, Lock, MonitorUp, RefreshCw, RotateCw, Server, Settings2, Smartphone, Sparkles, Terminal, Waypoints, X } from "lucide-react";
+import { Bot, Check, Copy, ExternalLink, Eye, EyeOff, GitBranch, KeyRound, Loader2, Lock, MonitorUp, RefreshCw, RotateCw, Server, Settings2, Sparkles, Terminal, Waypoints, X } from "lucide-react";
 import { useEffect, useState, type ReactElement, type ReactNode } from "react";
 import { toast } from "sonner";
 
@@ -15,8 +15,6 @@ import { GitHubAccount } from "./GitHub";
 import { UpdateSheet, updateLine } from "./Update";
 import { NewSessionDialog } from "./NewSession";
 import { PageHeader } from "./Page";
-import { RefusedList } from "./MuseConnection";
-import { pairBlocker, serveLine, type MuseRefusal, type MuseServe, type TailscaleCheck } from "./museReady";
 import { RestartAllSheet } from "./RestartAllSheet";
 import { agentsRunning, busyNow, restartActive, restartLabel, restartSummary, type RestartItem } from "./restartAll";
 import { formatName, type RemovedModel } from "./triage";
@@ -24,7 +22,7 @@ import { Environment, KeyPicker, SecretsNotice } from "./Environment";
 
 // Settings, one subpanel per topic: General (the host, updates, terminal history, the daily backup),
 // Agents (which are installed, Claude Code on Ollama), Environment (the API keys), Decision model,
-// GitHub (the account and sync), Tailscale, Muse app and SSH hosts.
+// GitHub (the account and sync), Tailscale and SSH hosts.
 
 // [id, label, icon]
 const SECTIONS: Array<[string, string, ReactElement]> = [
@@ -34,7 +32,6 @@ const SECTIONS: Array<[string, string, ReactElement]> = [
   ["models", "Decision model", <Sparkles key="p" />],
   ["github", "GitHub", <GitBranch key="g" />],
   ["tailscale", "Tailscale", <Waypoints key="t" />],
-  ["muse", "Muse app", <Smartphone key="m" />],
   ["nodes", "SSH hosts", <Server key="n" />],
 ];
 
@@ -72,7 +69,6 @@ export function Settings(): ReactElement {
             {section === "models" ? <Providers /> : null}
             {section === "github" ? <GitHub /> : null}
             {section === "tailscale" ? <Tailscale /> : null}
-            {section === "muse" ? <MuseApp openTailscale={() => setSection("tailscale")} /> : null}
             {section === "nodes" ? <Nodes /> : null}
           </div>
         </div>
@@ -561,7 +557,7 @@ function Tailscale(): ReactElement {
   };
   return (
     <div>
-      <H title="Tailscale">Paired devices reach this machine anywhere, over your private tailnet. PenguPool never uses Funnel.</H>
+      <H title="Tailscale">Serve this machine over your private tailnet with Tailscale Serve. PenguPool never uses Funnel.</H>
       <Card className="mb-4 px-4">
         <Row title="Tailscale" hint={s.tailscale_name !== undefined ? `This machine is ${s.tailscale_name} on your tailnet. Serve uses your private tailnet only, never Funnel.` : s.tailscale_error}>
           <Button
@@ -584,19 +580,6 @@ function Tailscale(): ReactElement {
         {s.network.tailscale?.startsWith("http://") === true && <p className="text-label text-faint pb-3">{HTTP_WARNING}</p>}
       </Card>
       <TailscaleChecklist rev={n} onChanged={() => setN(n + 1)} />
-    </div>
-  );
-}
-
-/** The Muse app: the devices paired to answer waiting sessions. */
-function MuseApp({ openTailscale }: { openTailscale: () => void }): ReactElement {
-  const [n, setN] = useState(0);
-  return (
-    <div>
-      <H title="Muse app">
-        Pair a phone running the Muse app; it walks waiting sessions one card at a time. Each device has its own token, revocable here. The phone reaches this machine over your tailnet through Tailscale Serve; the pairing shows the URL to use.
-      </H>
-      <MuseDevices key={n} onChanged={() => setN(n + 1)} openTailscale={openTailscale} />
     </div>
   );
 }
@@ -1725,104 +1708,8 @@ function Sync(): ReactElement {
   );
 }
 
-type MuseDevice = { name: string; created_at: string; repaired_at?: string; last_seen?: string };
-type MuseConnectionView = { serve: MuseServe; checks: TailscaleCheck[]; devices: MuseDevice[]; refused: MuseRefusal[] };
-
-/** Pair Muse devices, one at a time, each with its own revocable token; see why one doesn't connect. */
-function MuseDevices({ onChanged, openTailscale }: { onChanged: () => void; openTailscale: () => void }): ReactElement {
-  const app = useApp();
-  const [devices, setDevices] = useState<MuseDevice[] | null>(null);
-  const [code, setCode] = useState<{ code: string; url: string; repair?: string } | null>(null);
-  const s = useSettings(0);
-  const [checks, setChecks] = useState<TailscaleCheck[] | null>(null);
-  const [conn, setConn] = useState<MuseConnectionView | null>(null);
-  useEffect(() => {
-    void app.call("settings.serveCheck"); // the Serve watchdog looks now
-    void app.call<MuseConnectionView>("muse.connection").then((c) => {
-      setConn(c ?? null);
-      setDevices(c?.devices ?? []);
-      setChecks(c?.checks ?? []);
-    });
-  }, [app]);
-  const repair = async (name: string): Promise<void> => {
-    if (!window.confirm(`Make a new code for ${name}? Its current token stops working once the new one is used.`)) return;
-    const r = await app.call<{ code: string; url: string }>("muse.pairCode", { replace: name });
-    if (r !== undefined) setCode({ code: r.code, url: r.url, repair: name });
-  };
-  // No code without an address a device can reach: the host refuses one until Serve is set up.
-  const blocked = s === null || checks === null ? null : pairBlocker(s.network.tailscale, checks);
-  return (
-    <Card className="mb-4 px-4">
-      <div className="border-b border-border py-3">
-        <p className="text-label font-medium">Muse devices</p>
-        <p className="text-caption text-muted-foreground">Pair the Muse app on each device. Each device gets its own token; revoke one any time.</p>
-        {conn !== null ? (
-          <p className={cn("mt-1 min-w-0 text-caption [overflow-wrap:anywhere]", conn.serve.state === "ok" ? "text-muted-foreground" : "text-warning")}>
-            {serveLine(conn.serve)}
-            {conn.serve.state !== "ok" ? (
-              <>
-                {" "}
-                <button type="button" className="underline hover:text-foreground" onClick={openTailscale}>
-                  Open Settings › Tailscale
-                </button>
-              </>
-            ) : null}
-          </p>
-        ) : null}
-      </div>
-      {(devices ?? []).map((d) => (
-        <Row
-          key={d.name}
-          title={d.name}
-          hint={d.last_seen !== undefined ? `Last seen ${d.last_seen}` : d.repaired_at !== undefined ? `Re-paired ${d.repaired_at}` : `Paired ${d.created_at}`}
-        >
-          <Button size="sm" variant="ghost" onClick={() => void repair(d.name)}>
-            Re-pair…
-          </Button>
-          <Button
-            size="sm"
-            onClick={async () => {
-              if ((await app.call("muse.revoke", { name: d.name })) !== undefined) {
-                setDevices((prev) => (prev ?? []).filter((x) => x.name !== d.name));
-                onChanged();
-              }
-            }}
-          >
-            Revoke
-          </Button>
-        </Row>
-      ))}
-      <div className="flex flex-wrap items-center gap-2 py-3">
-        <Button
-          size="sm"
-          disabled={s === null || checks === null || blocked !== null}
-          onClick={async () => {
-            const r = await app.call<{ code: string; url: string }>("muse.pairCode", {});
-            if (r !== undefined) setCode({ code: r.code, url: r.url });
-          }}
-        >
-          Pair a Muse device
-        </Button>
-        {blocked !== null ? (
-          <p className="min-w-0 text-caption text-muted-foreground [overflow-wrap:anywhere]">
-            {blocked}{" "}
-            <button type="button" className="underline hover:text-foreground" onClick={openTailscale}>
-              Open Settings › Tailscale
-            </button>
-          </p>
-        ) : null}
-        {code !== null ? (
-          <p className="min-w-0 text-caption [overflow-wrap:anywhere]">
-            Enter <span className="font-mono font-semibold">{code.code}</span> in the Muse app within 5 minutes
-            {code.repair !== undefined ? <>, as {code.repair}</> : null}. URL: <span className="font-mono">{code.url}</span>
-          </p>
-        ) : null}
-      </div>
-      {conn !== null ? <RefusedList refused={conn.refused} /> : null}
-    </Card>
-  );
-}
-
+/** One row of Settings › Tailscale's checklist (settings.tailscale). */
+type TailscaleCheck = { id: string; label: string; ok: boolean; detail: string; fix?: { kind: "link" | "button"; label: string; url?: string; action?: string } };
 
 function TailscaleChecklist({ rev, onChanged }: { rev: number; onChanged: () => void }): ReactElement {
   const app = useApp();

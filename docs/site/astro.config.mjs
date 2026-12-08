@@ -10,7 +10,7 @@ export default defineConfig({
   integrations: [
     starlight({
       title: "PenguPool AI",
-      description: "Run the coding agents you already use as one team, on your Mac or a Linux server, and answer what waits on you from the app or your phone.",
+      description: "Run the coding agents you already use as one team, on your Mac or a Linux server, and answer what waits on you in one place.",
       logo: { src: "./src/assets/logo.svg" },
       favicon: "/favicon.svg",
       customCss: ["./src/styles/theme.css"],
@@ -18,8 +18,8 @@ export default defineConfig({
       lastUpdated: false,
       sidebar: [
         { label: "Start here", items: ["overview", "install", "getting-started"] },
-        { label: "Use PenguPool", items: ["guide", "harnesses", "phone"] },
-        { label: "Reference", items: ["cli", "troubleshooting", "design"] },
+        { label: "Use PenguPool", items: ["guide", "harnesses"] },
+        { label: "Reference", items: ["cli", "websocket-api", "troubleshooting", "design"] },
         { label: "Project", items: ["contributing", "changelog"] },
       ],
     }),

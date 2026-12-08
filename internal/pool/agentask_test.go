@@ -12,18 +12,12 @@ import (
 	"github.com/nduwork/pengupool-ai/internal/store"
 )
 
-// An agent's ask: the owner's paired device sees it as a card on /next, answers with an option or
-// its own words, and the waiting agent gets the answer as data. Nobody else answers it.
+// An agent's ask: the owner answers it in the app, and the waiting agent gets the answer as data.
+// Nobody else answers it, and a second answer is refused.
 func TestAgentAsk(t *testing.T) {
 	p, _, _ := gateTeam(t)
 	ctx := context.Background()
 	const id, other = "leadaaaaaaaa", "webaaaaaaaaa"
-	_ = p.st.Update(func(s *store.State) error {
-		for i := range s.Domain.Teams {
-			s.Domain.Teams[i].IOSAccess = true
-		}
-		return nil
-	})
 	ask := func(q string, opts ...string) string {
 		t.Helper()
 		res, err := p.agentAsk(ctx, agentAskIn{SessionID: id, Question: q, Options: opts})
@@ -32,27 +26,16 @@ func TestAgentAsk(t *testing.T) {
 		}
 		return res.(map[string]string)["id"]
 	}
-	card := func(askID string) museCard {
-		t.Helper()
-		for _, a := range p.museAsks() {
-			if a.id == "ask:"+askID {
-				return *p.museCard(a)
-			}
-		}
-		t.Fatalf("no card for %s in %+v", askID, p.museAsks())
-		return museCard{}
-	}
-	answer := func(c museCard, action, text, key string) error {
-		raw, _ := json.Marshal(map[string]any{"ask_id": c.AskID, "action": action, "text": text, "payload_hash": c.PayloadHash, "idempotency_key": key})
-		_, err := p.RPC(ctx, museCaller(), "muse.answer", raw)
+	answer := func(askID, text string) error {
+		raw, _ := json.Marshal(map[string]string{"id": askID, "answer": text})
+		_, err := p.RPC(ctx, gateway.Caller{Owner: true}, "ask.answer", raw)
 		return err
 	}
 
 	// An option, while the agent waits.
 	a1 := ask("Which database for the cache?", "Postgres", "SQLite")
-	c := card(a1)
-	if got := []string{c.Actions[0].ID, c.Actions[1].Label, c.Actions[2].ID}; strings.Join(got, ",") != "option:0,SQLite,reply" {
-		t.Fatalf("actions = %+v", c.Actions)
+	if a, _ := p.approval(a1); strings.Join(a.Options, ",") != "Postgres,SQLite" {
+		t.Fatalf("options = %q", a.Options)
 	}
 	if res, _ := p.askWait(ctx, askWaitIn{SessionID: id, ID: a1}); res.(map[string]string)["pending"] != a1 {
 		t.Fatalf("unanswered wait = %+v", res)
@@ -67,32 +50,21 @@ func TestAgentAsk(t *testing.T) {
 		done <- r
 	}()
 	time.Sleep(100 * time.Millisecond)
-	stale := c
-	stale.PayloadHash = "x"
-	if err := answer(stale, "option:1", "", "k0"); protocol.CodeOf(err) != protocol.CodeConflict {
-		t.Fatalf("changed ask: %v", err)
+	if err := answer(a1, " "); protocol.CodeOf(err) != protocol.CodeInvalidArgument {
+		t.Fatalf("empty answer: %v", err)
 	}
-	if err := answer(c, "option:7", "", "k1"); protocol.CodeOf(err) != protocol.CodeInvalidArgument {
-		t.Fatalf("no such option: %v", err)
-	}
-	if err := answer(c, "option:1", "", "k2"); err != nil {
+	if err := answer(a1, "SQLite"); err != nil {
 		t.Fatal(err)
 	}
-	if r := <-done; r["answer"] != "SQLite" || r["by"] != "muse-test" {
+	if r := <-done; r["answer"] != "SQLite" || r["by"] != "owner" {
 		t.Fatalf("wait = %+v", r)
 	}
-	if err := answer(c, "option:0", "", "k3"); protocol.CodeOf(err) != protocol.CodeConflict {
+	if err := answer(a1, "Postgres"); protocol.CodeOf(err) != protocol.CodeConflict {
 		t.Fatalf("second answer: %v", err)
 	}
 
 	// The owner's own words, in the app, with nothing waiting: a notice brings it to the agent.
 	a2 := ask("Ship it tonight?")
-	if c := card(a2); len(c.Actions) != 1 || c.Actions[0].ID != "reply" {
-		t.Fatalf("no options: %+v", c.Actions)
-	}
-	if err := answer(card(a2), "reply", " ", "k4"); protocol.CodeOf(err) != protocol.CodeInvalidArgument {
-		t.Fatalf("empty reply: %v", err)
-	}
 	raw, _ := json.Marshal(map[string]string{"id": a2, "answer": "Tomorrow morning, after the review."})
 	if _, err := p.RPC(ctx, gateway.Caller{Unix: true}, "ask.answer", raw); protocol.CodeOf(err) != protocol.CodeForbidden {
 		t.Fatalf("an agent answered: %v", err)
@@ -122,17 +94,11 @@ func TestAgentAsk(t *testing.T) {
 }
 
 // An ask the owner leaves unanswered expires: its waiter is told to go on with a safe default, an
-// agent not waiting gets a notice, the card leaves /next, and a late answer is refused (quietly in the app).
+// agent not waiting gets a notice, and a late answer is refused (quietly in the app).
 func TestAgentAskExpiry(t *testing.T) {
 	p, _, _ := gateTeam(t)
 	ctx := context.Background()
 	const id = "leadaaaaaaaa"
-	_ = p.st.Update(func(s *store.State) error {
-		for i := range s.Domain.Teams {
-			s.Domain.Teams[i].IOSAccess = true
-		}
-		return nil
-	})
 	age := func(a string) {
 		_ = p.st.Update(func(s *store.State) error { // asked longer ago than the owner has to answer
 			for i := range s.Domain.Approvals {
@@ -160,16 +126,10 @@ func TestAgentAskExpiry(t *testing.T) {
 	}
 
 	quiet := ask("Nobody waiting?")
-	c := *p.museCard(p.museAsks()[0]) // the card the phone holds
 	age(quiet)
-	if len(p.museAsks()) != 0 {
-		t.Fatal("a stale ask is on /next before the sweep")
-	}
 	p.expireStaleAsks(time.Now())
-	for _, a := range p.museAsks() {
-		if a.id == "ask:"+quiet {
-			t.Fatal("an expired ask stayed on /next")
-		}
+	if a, _ := p.approval(quiet); a.State != "expired" {
+		t.Fatalf("stale ask after the sweep = %+v", a)
 	}
 	notices := 0
 	for _, m := range p.st.State().Domain.Messages {
@@ -180,11 +140,7 @@ func TestAgentAskExpiry(t *testing.T) {
 	if notices != 1 {
 		t.Fatalf("%d expiry notices; want 1, for the ask nobody waited on", notices)
 	}
-	raw, _ := json.Marshal(map[string]any{"ask_id": c.AskID, "action": "reply", "text": "late", "payload_hash": c.PayloadHash, "idempotency_key": "late"})
-	if _, err := p.RPC(ctx, museCaller(), "muse.answer", raw); protocol.CodeOf(err) != protocol.CodeConflict {
-		t.Fatalf("late answer from the phone: %v", err)
-	}
-	raw, _ = json.Marshal(map[string]string{"id": quiet, "answer": "late"})
+	raw, _ := json.Marshal(map[string]string{"id": quiet, "answer": "late"})
 	if res, err := p.RPC(ctx, gateway.Caller{Owner: true}, "ask.answer", raw); err != nil || res.(map[string]string)["expired"] == "" {
 		t.Fatalf("late answer in the app = %+v %v", res, err)
 	}

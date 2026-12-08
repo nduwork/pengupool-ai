@@ -1,12 +1,11 @@
 <p align="center"><img src="assets/logo.svg" width="96" alt="PenguPool AI"></p>
 
-<p align="center">PenguPool brings your coding-agent team, your preferences and its waiting questions into one workspace. Run the agents you already use as a team, on your Mac or a Linux server, say how you work once, and answer what waits on you from the app or your phone.</p>
+<p align="center">PenguPool brings your coding-agent team, your preferences and its waiting questions into one workspace. Run the agents you already use as a team, on your Mac or a Linux server, say how you work once, and answer what waits on you in one place.</p>
 
 <p align="center">
   <a href="https://github.com/nduwork/pengupool-ai/releases/latest">Download</a> ·
   <a href="docs/getting-started.md">Get started</a> ·
   <a href="docs/guide.md">Guide</a> ·
-  <a href="docs/phone.md">Phone access</a> ·
   <a href="docs/design.md">Design</a>
 </p>
 
@@ -16,7 +15,7 @@
 browser. The host runs coding agents (Claude Code, Grok, Codex, pi, OMP), each in its own terminal session that outlives the app, and groups them into teams: a lead,
 builders that own a repository, and helpers from the Helper hub. Every agent gets the owner's
 recorded preferences (the Compass) in its context. Questions that need the owner are collected in one
-place and can be answered in the app or from the paired Muse app.
+place and answered in the app.
 
 **Run it.** macOS on Apple Silicon. Download `PenguPool-AI-<version>-mac-arm64.dmg` from the
 [latest release](https://github.com/nduwork/pengupool-ai/releases/latest), drag the app onto
@@ -28,8 +27,8 @@ building from source is in [CONTRIBUTING.md](CONTRIBUTING.md#build-from-source).
 
 ```
  Electron app (desktop/) / browser (web/)  ─┐
- CLI (cmd/pengupool) ── unix socket ────────┼─ gateway: loopback HTTP + WebSocket, Muse device API
- Muse app ── Tailscale Serve ───────────────┘        │
+ CLI (cmd/pengupool) ── unix socket ────────┴─ gateway: loopback HTTP + WebSocket
+                                                     │
                                       pool: teams, sessions, helpers, Compass, triage
                                 ┌────────────┬───────┴──────┬──────────────────┐
                                hub        store (JSON)   agentdb (SQLite)   decision (System One)
@@ -44,11 +43,6 @@ Package by package: [How it fits together](CONTRIBUTING.md#how-it-fits-together)
 **On your Mac, every agent works with your team's context.** PenguPool's hooks connect each agent's
 session start, prompts and turn events to the team's context, your Compass and a helper's own journal,
 so the agents work within the preferences you have already recorded.
-
-**On your phone, the question comes back to you.** Pair the Muse app and it can read the team's
-waiting requests, send your instructions and answer supported questions and check-ins. PenguPool
-returns your answer to the session that asked through its existing owner-input and answer paths.
-Pairing is optional.
 
 Coding uses each agent's own model. Triage uses one System One decision model you choose (the local
 Tev1 default is Together AI's Qwen-based model, or Jev online). It checks each task a lead or builder
@@ -66,9 +60,8 @@ hands a member and picks who does it; the sender can keep its own pick with a re
   folder"). It becomes a line in your **Compass**, and every agent gets your Compass in its context.
   Each helper also keeps a private **journal** of the jobs it finished and starts its next job with them.
 - **Answer what waits on you.** Questions, check-ins and permission prompts collect in *Waiting on you*,
-  with enough context to decide; the map marks that session **? Need input**. With the Muse app paired,
-  you answer team questions and check-ins from your phone; permission prompts are answered in the
-  agent's terminal.
+  with enough context to decide; the map marks that session **? Need input**. Permission prompts are
+  answered in the agent's terminal.
 
 ## Install
 
@@ -106,11 +99,7 @@ machine; then open the link there. Keeping it running (in `tmux`), updating and 
 4. **Start with Claude Code.** Choose *Start in a folder*, select a small demo repository and pick
    Claude Code. Ask it to inspect the project and propose one small improvement, with a clear question
    for you before changing it. (For a team, *Start with a helper* and pick the agent in the agent picker.)
-5. **Try the phone loop (optional).** Follow [Phone access](docs/phone.md), open the team's supported
-   pending question in the Muse app, and reply. The session gets your answer from its waiting ask, or
-   as a notice if it had stopped waiting ([details](docs/phone.md#try-it)). You can keep using
-   PenguPool from the Mac without pairing a phone; what needs you also appears in *Waiting on you*
-   (the bell) and as a notification.
+   What needs you appears in *Waiting on you* (the bell) and as a notification.
 
 Step by step: [docs/getting-started.md](docs/getting-started.md).
 
@@ -122,7 +111,6 @@ Step by step: [docs/getting-started.md](docs/getting-started.md).
 | Set up and start my first session | [Getting started](docs/getting-started.md) |
 | Work with sessions, teams, the Compass and journals | [Guide](docs/guide.md) |
 | Know which agents work and what PenguPool sets up for them | [Agents (harnesses)](docs/harnesses.md) |
-| Answer from my phone with the Muse app | [Phone access](docs/phone.md) |
 | Fix something that isn't working | [Troubleshooting](docs/troubleshooting.md) |
 | Use the command line | [CLI](docs/cli.md) |
 

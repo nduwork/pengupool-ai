@@ -505,7 +505,7 @@ func (p *Pool) regroup(_ context.Context, in groupIn) (moved []string, from, to 
 // newTeam forms a team rooted at a session, which becomes its main worker.
 func newTeam(st *store.State, root *store.Session) *protocol.Team {
 	st.Domain.Teams = append(st.Domain.Teams, protocol.Team{
-		ID: protocol.NewID(), Name: root.Name, Harness: root.Harness, State: "active", IOSAccess: true, CreatedAt: now(),
+		ID: protocol.NewID(), Name: root.Name, Harness: root.Harness, State: "active", CreatedAt: now(),
 		Members: []protocol.Member{{SessionID: root.ID, Name: root.Name, Role: "main", Coordinator: true, State: "active", Assignment: root.Summary}},
 	})
 	t := &st.Domain.Teams[len(st.Domain.Teams)-1]

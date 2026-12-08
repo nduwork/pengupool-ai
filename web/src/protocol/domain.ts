@@ -126,7 +126,6 @@ export interface Team {
   budget_usd?: number;
   members: Member[];
   state: string;
-  ios_access: boolean;
   /** True: the lead may not decide members' waiting items from the owner's Compass (default: it may). */
   no_lead_compass?: boolean;
   created_at: string;

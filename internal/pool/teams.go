@@ -504,7 +504,7 @@ func (p *Pool) launchTeam(ctx context.Context, a protocol.Approval) (any, error)
 	}
 	team := protocol.Team{
 		ID: protocol.NewID(), Name: t.Title, TaskID: t.ID, RepoID: repo.ID, Harness: t.Harness, Goal: t.Objective,
-		State: "active", IOSAccess: true, CreatedAt: now(),
+		State: "active", CreatedAt: now(),
 	}
 	base := headCommit(repo.Path)
 	var started []protocol.Member
@@ -1204,7 +1204,7 @@ func (p *Pool) teamCreate(_ context.Context, in teamCreateIn) (any, error) {
 	var team protocol.Team
 	err := p.update(func(st *store.State) error {
 		team = protocol.Team{ID: protocol.NewID(), Name: strings.TrimSpace(in.Name), Goal: in.Goal, State: "active",
-			IOSAccess: true, CreatedAt: now()}
+			CreatedAt: now()}
 		for k, id := range in.SessionIDs {
 			i := sessionIndex(st, id)
 			if i < 0 {

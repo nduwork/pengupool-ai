@@ -256,19 +256,17 @@ func runHost(name string, args []string, printLink bool) error {
 	pl.MarkLost(wasRunning)
 	go pl.Run(ctx)
 	srv, err := gateway.New(gateway.Options{
-		SocketPath:  hubSocket(dir),
-		HTTPAddr:    addr,
-		Store:       st,
-		Sessions:    hubSessions{h: h},
-		Static:      staticFS(),
-		Logf:        logf,
-		RPC:         pl.RPC,
-		MuseWait:    pl.MuseWait,
-		MuseRefused: pl.NoteMuseRefused,
-		OwnerInput:  pl.OwnerInput,
-		InSession:   pl.InAgentSession,
-		PhoneHosts:  func() []string { return phoneHosts(st.Config().Network.Tailscale) },
-		ChildEnv:    pl.ChildEnv,
+		SocketPath: hubSocket(dir),
+		HTTPAddr:   addr,
+		Store:      st,
+		Sessions:   hubSessions{h: h},
+		Static:     staticFS(),
+		Logf:       logf,
+		RPC:        pl.RPC,
+		OwnerInput: pl.OwnerInput,
+		InSession:  pl.InAgentSession,
+		PhoneHosts: func() []string { return phoneHosts(st.Config().Network.Tailscale) },
+		ChildEnv:   pl.ChildEnv,
 	})
 	if err != nil {
 		return err

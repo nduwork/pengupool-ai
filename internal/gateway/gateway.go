@@ -84,13 +84,6 @@ type Options struct {
 	// ChildEnv is the environment of the programs the gateway runs (git status and diff): the host's,
 	// minus any decision key variable. Nil means the host's own.
 	ChildEnv func() []string
-	// MuseWait is closed when the device API's waiting asks may have changed, so a waiting /next
-	// answers at once. It may be nil: /next then looks again every museNextTick.
-	MuseWait func() <-chan struct{}
-	// MuseRefused hears each refused device-API request: reason wrong_host or unknown_token, the
-	// Host asked for, the SHA-256 of the token sent (to tell a revoked one; never kept) and the
-	// device's name when the token named one.
-	MuseRefused func(reason, host, tokenHash, device string)
 	// OwnerInput, when set, is told that the owner submitted a prompt in a session: the keystrokes of
 	// the app's own connection (/ws with the host's token). Not the terminal CLI's: on one account an
 	// agent can reparent a process away from its session (( cmd & )) and run the CLI from outside every
@@ -102,8 +95,7 @@ type Options struct {
 	// can read the token file and unset the variable the CLI looks at.
 	InSession func(pid int) bool
 	// PhoneHosts are extra Host names accepted on the HTTP listener (the Tailscale Serve name).
-	// Through them, as from any non-loopback address, only the device API and the health check
-	// answer.
+	// Through them, as from any non-loopback address, only the health check answers.
 	PhoneHosts func() []string
 }
 
@@ -116,11 +108,6 @@ type Caller struct {
 	// holds: on /ws, or in hello on the unix socket from outside every agent's process tree (the
 	// app's own CLI calls). Agents' CLI calls arrive on the unix socket without it.
 	Owner bool
-	// Phone: a paired device on /api/muse/v1 (see Device).
-	Phone bool
-	// Device: the paired Muse device name, when Phone came with a valid
-	// device token on /api/muse/v1. Empty otherwise.
-	Device string
 	// PeerPID is the process on the other end of a unix-socket connection (0 if unknown or not a
 	// unix socket). An agent's CLI call is a descendant of its session's worker.
 	PeerPID int
@@ -701,7 +688,6 @@ func (s *Server) handler() http.Handler {
 	mux.HandleFunc("/api/healthz", s.handleHealthz)
 	mux.HandleFunc("/ws", s.handleWS)
 	s.workspaceRoutes(mux)
-	s.museRoutes(mux)
 	mux.HandleFunc("/", s.handleStatic)
 	return s.hostGuard(mux)
 }
@@ -711,15 +697,11 @@ func (s *Server) handler() http.Handler {
 func (s *Server) hostGuard(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if !hostAllowed(r, s.HTTPAddr()) && !s.phoneHost(r) && !tunneled(r) {
-			if strings.HasPrefix(path.Clean(r.URL.Path), "/api/muse/v1/") { // a device at an old or wrong address
-				name, _ := s.museDeviceName(museBearer(r))
-				s.museRefused("wrong_host", r.Host, "", name)
-			}
 			http.Error(w, "forbidden host", http.StatusForbidden)
 			return
 		}
-		// The network gets the device API only; the app and its owner routes stay on this machine.
-		if p := path.Clean(r.URL.Path); !s.local(r) && p != "/api/healthz" && !strings.HasPrefix(p, "/api/muse/v1/") {
+		// The network gets the health check only; the app and its owner routes stay on this machine.
+		if p := path.Clean(r.URL.Path); !s.local(r) && p != "/api/healthz" {
 			http.NotFound(w, r)
 			return
 		}

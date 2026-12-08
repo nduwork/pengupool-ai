@@ -47,7 +47,7 @@ func TestDetectSecret(t *testing.T) {
 }
 
 // A state from before the group password went loads as it is: the verifiers and password_set are
-// ignored, and the next save drops them. iOS access still switches per team.
+// ignored, and the next save drops them, and the retired ios_access with them.
 func TestGroupPasswordGone(t *testing.T) {
 	dir := t.TempDir()
 	old := `{"version":1,"node_id":"n1","sessions":[],"domain":{"teams":[{"id":"t1","name":"app","state":"active","ios_access":true,"password_set":true,"members":[]}]},"secrets":{"t1":"scrypt$32768$8$1$c2FsdA$a2V5"}}`
@@ -59,18 +59,15 @@ func TestGroupPasswordGone(t *testing.T) {
 		t.Fatalf("an old state with verifiers: %v", err)
 	}
 	p := New(Options{Store: st, Exe: "pengupool"})
-	off := false
-	if _, err := p.teamPolicy(context.Background(), policyIn{TeamID: "t1", IOSAccess: &off}); err != nil {
+	_ = p
+	if err := st.Update(func(*store.State) error { return nil }); err != nil {
 		t.Fatal(err)
-	}
-	if st.State().Domain.Teams[0].IOSAccess {
-		t.Error("iOS access did not switch off")
 	}
 	raw, err := os.ReadFile(filepath.Join(dir, store.StateFile))
 	if err != nil {
 		t.Fatal(err)
 	}
-	if strings.Contains(string(raw), "scrypt") || strings.Contains(string(raw), "password_set") {
+	if strings.Contains(string(raw), "scrypt") || strings.Contains(string(raw), "password_set") || strings.Contains(string(raw), "ios_access") {
 		t.Errorf("the saved state kept the group password: %s", raw)
 	}
 }
@@ -899,15 +896,8 @@ func TestOwnerActionsAreTheOwners(t *testing.T) {
 			t.Errorf("the CLI without the owner token may call %s", typ)
 		}
 	}
-	phone := gateway.Caller{Kind: protocol.KindIOS, Phone: true}
-	if !forbidden(phone, "compass.save") {
-		t.Error("the phone reached a desktop-only action")
-	}
 	if !forbidden(gateway.Caller{Kind: protocol.KindIOS}, "approval.decide") {
 		t.Error("a socket client claiming ios decided an approval")
-	}
-	if !forbidden(phone, "approval.decide") || !forbidden(phone, "history.read") {
-		t.Error("a phone without a paired device reached the app's requests")
 	}
 }
 

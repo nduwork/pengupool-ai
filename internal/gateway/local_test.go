@@ -9,8 +9,9 @@ import (
 	"testing/fstest"
 )
 
-// The app and the owner's routes answer only on this machine; the network gets the device API.
-func TestNetworkGetsDeviceAPIOnly(t *testing.T) {
+// The app and the owner's routes answer only on this machine; the network gets the health check,
+// and the Muse app's old device API is gone.
+func TestNetworkGetsHealthOnly(t *testing.T) {
 	srv, _ := newTestServerOpts(t, Options{Sessions: &fakeSessions{},
 		Static:     fstest.MapFS{"index.html": {Data: []byte("app")}},
 		PhoneHosts: func() []string { return []string{"box.tail1.ts.net"} }})
@@ -53,9 +54,9 @@ func TestNetworkGetsDeviceAPIOnly(t *testing.T) {
 		{"serve with a loopback host", "serve:127.0.0.1:5000", "127.0.0.1:1", "/", 404},
 		{"serve with localhost", "serve:127.0.0.1:5000", "localhost:" + port, "/ws", 404},
 		{"real-ip proxy", "realip:127.0.0.1:5000", "127.0.0.1:1", "/", 404},
-		{"serve to the device API", "serve:127.0.0.1:5000", "box.tail1.ts.net", "/api/muse/v1/openapi.json", 200},
-		{"tailnet openapi", "100.64.0.9:5000", "box.tail1.ts.net", "/api/muse/v1/openapi.json", 200},
-		{"tailnet sessions without token", "100.64.0.9:5000", "box.tail1.ts.net", "/api/muse/v1/sessions", 401},
+		{"serve health", "serve:127.0.0.1:5000", "box.tail1.ts.net", "/api/healthz", 200},
+		{"serve to the old device API", "serve:127.0.0.1:5000", "box.tail1.ts.net", "/api/muse/v1/openapi.json", 404},
+		{"tailnet old device API", "100.64.0.9:5000", "box.tail1.ts.net", "/api/muse/v1/sessions", 404},
 	} {
 		if got := get(c.peer, c.host, c.path); got != c.want {
 			t.Errorf("%s: %s from %s = %d, want %d", c.name, c.path, c.peer, got, c.want)

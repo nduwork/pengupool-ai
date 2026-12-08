@@ -87,7 +87,7 @@ func (p *Pool) runRestorable(_ context.Context, _ struct{}) (any, error) {
 }
 
 // runRestore resumes the stopped agent sessions, one at a time, in the background. The list is
-// taken and cleared in one update, so an overlapping answer (the app and a paired device) gets
+// taken and cleared in one update, so an overlapping answer (two of the app's windows) gets
 // nothing to resume.
 func (p *Pool) runRestore(_ context.Context, _ struct{}) (any, error) {
 	var todo []restorable

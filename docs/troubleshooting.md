@@ -47,12 +47,6 @@ off: stop the host with Ctrl-C or `pengupool-ai server stop <port>` (its port, a
 - **The host isn't on port 7787**: another host had it, so this one took a free port.
   `pengupool-ai server list` shows the address; use its port in your tunnel.
 
-## My phone can't connect
-
-Work through Settings → **Tailscale**; every step must pass. The phone must be on the same tailnet. A
-pairing code works once, for 5 minutes, and ten wrong codes pause pairing for a minute. A revoked
-device has to pair again.
-
 ## Reporting a bug
 
 Open an [issue](https://github.com/nduwork/pengupool-ai/issues/new/choose) with the app version

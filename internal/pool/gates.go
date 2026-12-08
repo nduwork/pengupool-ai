@@ -139,7 +139,6 @@ func (p *Pool) addGate(g agentdb.Gate) int64 {
 	if err != nil {
 		p.logf("pool: record %s's %s: %v", g.Agent, g.Kind, err)
 	}
-	p.museChanged() // a check-in is a card for a waiting /next
 	return id
 }
 

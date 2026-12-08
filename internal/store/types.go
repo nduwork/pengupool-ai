@@ -149,9 +149,6 @@ type Config struct {
 	OllamaDefault bool `json:"ollama_default,omitempty"`
 	// Sync shares the Compass and the helpers' experience through a private GitHub repository.
 	Sync Sync `json:"sync"`
-	// MuseDevices are paired Muse app devices: name, token hash, created and last seen. Tokens
-	// themselves are shown once and never stored.
-	MuseDevices []MuseDevice `json:"muse_devices,omitempty"`
 	// Backup is Sync's old name: read when there is no "sync", and written beside it for one release so a downgrade keeps the settings.
 	Backup *Sync `json:"backup,omitempty"`
 	// CatalogRepo is the Helper hub's Git URL; empty means the default hub.
@@ -352,14 +349,4 @@ func DefaultConfig(now time.Time) Config {
 		Version:   Version,
 		UpdatedAt: now.UTC(),
 	}
-}
-
-// MuseDevice is one paired Muse app device: the token lives only as a hash.
-type MuseDevice struct {
-	Name      string `json:"name"`
-	TokenHash string `json:"token_hash"`
-	CreatedAt string `json:"created_at"`
-	// RepairedAt is when the device was last re-paired: given a new token under the same name.
-	RepairedAt string `json:"repaired_at,omitempty"`
-	LastSeen   string `json:"last_seen,omitempty"`
 }

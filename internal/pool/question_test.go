@@ -73,24 +73,4 @@ func TestPendingQuestion(t *testing.T) {
 		return nil
 	})
 
-	// The paired device's overview carries it too (a team the owner opened to the phone).
-	_ = p.st.Update(func(s *store.State) error {
-		for i := range s.Domain.Teams {
-			s.Domain.Teams[i].IOSAccess = true
-		}
-		return nil
-	})
-	res, err := p.museSessions(context.Background(), museCaller(), nil)
-	if err != nil {
-		t.Fatal(err)
-	}
-	found := false
-	for _, v := range res.([]museSessionView) {
-		if v.Session == id {
-			found = v.Question == "Approve the plan: Add caching to the API"
-		}
-	}
-	if !found {
-		t.Fatalf("muse sessions: %+v", res)
-	}
 }

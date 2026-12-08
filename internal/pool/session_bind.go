@@ -35,7 +35,7 @@ func descendsFrom(pid, ancestor int) (yes, known bool) {
 // any request where the process tree cannot be read at all (an unsupported OS); a process an agent
 // reparents away from its worker (setsid, double fork) is refused.
 func (p *Pool) bindSession(c gateway.Caller, params json.RawMessage) error {
-	if c.Owner || c.Phone {
+	if c.Owner {
 		return nil
 	}
 	if c.Unix && c.PeerPID <= 0 && procTreeReadable {

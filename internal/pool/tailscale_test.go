@@ -541,23 +541,6 @@ func TestReachableURL(t *testing.T) {
 	}
 }
 
-// The pairing URL keeps the scheme saved with the Serve name.
-func TestMuseBaseURLScheme(t *testing.T) {
-	p := testPool(t)
-	for _, c := range []struct{ saved, want string }{
-		{"https://m.ts.net", "https://m.ts.net"},
-		{"http://m.ts.net", "http://m.ts.net"},
-		{"", "https://<tailnet-name>"},
-	} {
-		if err := p.st.UpdateConfig(func(cfg *store.Config) error { cfg.Network.Tailscale = c.saved; return nil }); err != nil {
-			t.Fatal(err)
-		}
-		if got := p.museBaseURL(); got != c.want {
-			t.Errorf("museBaseURL(%q) = %q, want %q", c.saved, got, c.want)
-		}
-	}
-}
-
 // The Serve button never takes over a mode another app's route already uses, and never falls
 // back to plain HTTP on a tailnet without certificates: it reports either and runs nothing.
 func TestSettingsSaveServeForeignRoute(t *testing.T) {
@@ -635,18 +618,6 @@ func TestSettingsSaveServeHTTPPlan(t *testing.T) {
 			t.Fatalf("took over another app's :80 route: %v", *ran)
 		}
 	})
-}
-
-// The pairing URL prefers HTTPS when it serves this app, even with http:// saved.
-func TestMuseBaseURLPrefersHTTPS(t *testing.T) {
-	stubTailscale(t, tailscaleStatusRunning, tailscaleServeJSON("http://127.0.0.1:7787"))
-	p := testPool(t)
-	if err := p.st.UpdateConfig(func(cfg *store.Config) error { cfg.Network.Tailscale = "http://m.ts.net"; return nil }); err != nil {
-		t.Fatal(err)
-	}
-	if got := p.museBaseURL(); got != "https://m.ts.net" {
-		t.Fatalf("museBaseURL = %q, want https://m.ts.net", got)
-	}
 }
 
 // At login tailscaled may come up after the daemon: heal keeps trying, with backoff, until Serve

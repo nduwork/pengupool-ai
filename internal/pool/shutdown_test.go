@@ -17,7 +17,7 @@ func TestHostShutdownIsTheOwners(t *testing.T) {
 	p := testPool(t)
 	stops := make(chan struct{}, 4)
 	p.shutdown = func() { stops <- struct{}{} }
-	for _, c := range []gateway.Caller{{}, {Unix: true, Kind: protocol.KindCLI}, {Unix: true}, {Phone: true, Device: "d"}} {
+	for _, c := range []gateway.Caller{{}, {Unix: true, Kind: protocol.KindCLI}, {Unix: true}} {
 		if _, err := p.RPC(context.Background(), c, "host.shutdown", nil); err == nil {
 			t.Fatalf("%+v shut the host down", c)
 		}

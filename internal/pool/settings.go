@@ -307,7 +307,7 @@ type settingsIn struct {
 }
 
 func (p *Pool) settingsSave(ctx context.Context, in settingsIn) (any, error) {
-	// One locked read-modify-write: a Muse device revoked meanwhile stays revoked.
+	// One locked read-modify-write: a change made meanwhile is kept.
 	oldTailscale := ""
 	err := p.st.UpdateConfig(func(cfg *store.Config) error {
 		oldTailscale = cfg.Network.Tailscale
@@ -991,14 +991,23 @@ func (p *Pool) healServeOnce(ctx context.Context, bin, port string) (changed, ow
 	return changed, true, err
 }
 
+// serveWatchResult is one round of the Serve watchdog.
+type serveWatchResult struct {
+	At         time.Time `json:"at"`
+	Problem    string    `json:"problem,omitempty"`     // why the round stopped early: Tailscale isn't running
+	Repointed  bool      `json:"repointed,omitempty"`   // a stale PenguPool route was pointed back at this host
+	RenamedTo  string    `json:"renamed_to,omitempty"`  // the saved Serve name followed a tailnet rename
+	HealFailed string    `json:"heal_failed,omitempty"` // the re-point's own error
+}
+
 // serveWatchEvery is how often WatchTailscaleServe looks; serveWatchAfter is its timer (tests fake it).
 var (
 	serveWatchEvery = time.Minute
 	serveWatchAfter = time.After
 )
 
-// WatchTailscaleServe keeps the Muse app's address working after start-up: every serveWatchEvery,
-// and at once when Settings › Tailscale or › Muse app opens (settings.serveCheck), it re-points a
+// WatchTailscaleServe keeps the Serve address working after start-up: every serveWatchEvery,
+// and at once when Settings › Tailscale opens (settings.serveCheck), it re-points a
 // stale PenguPool route and follows a tailnet rename. Owner's home only, as the heal; a store with
 // no Serve name set is left alone each round. It stops when ctx ends.
 func (p *Pool) WatchTailscaleServe(ctx context.Context) {
@@ -1060,7 +1069,7 @@ func (p *Pool) serveWatchRound(ctx context.Context) {
 			}
 		}
 		// Only a saved MagicDNS name follows (machine.tailnet.ts.net): a short name or a tailnet IP the
-		// owner saved still works after a rename, and rewriting it would refuse devices paired at it.
+		// owner saved still works after a rename, and rewriting it would break an address already given out.
 		if old = strings.TrimRight(old, "/"); old == "" || old == name || !magicDNS(old) || !magicDNS(name) {
 			return nil
 		}
@@ -1078,7 +1087,7 @@ func magicDNS(host string) bool {
 	return strings.HasSuffix(host, ".ts.net") && strings.Count(host, ".") >= 3
 }
 
-// settingsServeCheck wakes the watchdog now: Settings › Tailscale and › Muse app call it on open.
+// settingsServeCheck wakes the watchdog now: Settings › Tailscale calls it on open.
 func (p *Pool) settingsServeCheck(_ context.Context, _ struct{}) (any, error) {
 	select {
 	case p.serveKick <- struct{}{}:
@@ -1200,7 +1209,7 @@ func (p *Pool) nodeKeySetup(ctx context.Context, in nodeKeySetupIn) (any, error)
 
 // historyRead returns a session's agent history from its harness transcript: Claude's JSONL
 // records or OMP's session events. Only user and assistant text, credentials left out; tool noise
-// is dropped. A phone may read it, so nothing secret leaves the host.
+// is dropped, so nothing secret leaves the host.
 func (p *Pool) historyRead(_ context.Context, c gateway.Caller, raw json.RawMessage) (any, error) {
 	var in struct {
 		SessionID string `json:"session_id"`

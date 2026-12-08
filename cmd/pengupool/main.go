@@ -64,9 +64,9 @@ const help = `usage: pengupool <command> [options]
   team request add --skill S|--repo R [--assignment A] | remove MEMBER [--reason R]
         (inside a team session) ask the owner to change who is on the team; it waits for approval.
   ask [--owner-only] [--option O]... QUESTION | ask --wait ID
-        (inside an agent session) put a question to the owner, answered in the app or from a paired
-        Muse device; waits up to 2 minutes and prints {"answer": …, "by": …} as JSON, else
-        {"pending": ID}: run "ask --wait ID" to go on waiting. The owner may pick an option or reply
+        (inside an agent session) put a question to the owner, answered in the app; waits up to 2
+        minutes and prints {"answer": …, "by": …} as JSON, else {"pending": ID}: run
+        "ask --wait ID" to go on waiting. The owner may pick an option or reply
         in their own words. Unanswered for 15 minutes, it expires: {"expired": …}; go on with a
         safe default. --owner-only marks a question only the owner may answer (a rule of yours only
         the owner can lift).

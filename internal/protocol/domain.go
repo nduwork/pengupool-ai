@@ -159,7 +159,7 @@ type Member struct {
 	Parent string `json:"parent,omitempty"`
 }
 
-// Team is a running work team; it doubles as the iOS access group.
+// Team is a running work team.
 type Team struct {
 	ID      string   `json:"id"`
 	Name    string   `json:"name"`
@@ -176,7 +176,6 @@ type Team struct {
 	BudgetUSD float64  `json:"budget_usd,omitempty"`
 	Members   []Member `json:"members"`
 	State     string   `json:"state"` // active | closed
-	IOSAccess bool     `json:"ios_access"`
 	// NoLeadCompass: the owner turned off "Lead decides from your Compass" for this team, so
 	// `pengupool answer --per-compass` is refused (on by default).
 	NoLeadCompass bool   `json:"no_lead_compass,omitempty"`
@@ -197,7 +196,7 @@ type Approval struct {
 	Tool      string           `json:"tool,omitempty"`
 	Detail    string           `json:"detail,omitempty"`
 	// An agent's ask (kind ask): the choices it offers, and the owner's answer, one of them or their
-	// own words; AnsweredBy is "owner" or the paired device's name.
+	// own words; AnsweredBy is "owner" (or, from an earlier version, a paired Muse device's name).
 	Options    []string `json:"options,omitempty"`
 	Answer     string   `json:"answer,omitempty"`
 	AnsweredBy string   `json:"answered_by,omitempty"`

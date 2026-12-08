@@ -11,7 +11,7 @@ import type { Team } from "../../protocol/domain";
 // A group's settings and closing live on its frame in the map; there is no Teams page. Tasks come from
 // the owner's instructions or a tracker the agents reach themselves.
 
-/** The team's rarely changed settings: budget, and whether paired devices see it. */
+/** The team's rarely changed settings: budget, and whether its lead decides from your Compass. */
 export function TeamSettingsSheet({ team }: { team: Team }): ReactElement {
   const app = useApp();
   const t = app.domain.teams.find((x) => x.id === team.id) ?? team; // live, so switches reflect changes
@@ -36,13 +36,6 @@ export function TeamSettingsSheet({ team }: { team: Team }): ReactElement {
             </div>
           </Label>
         </form>
-        <div className="flex items-center justify-between gap-3">
-          <span>
-            Allow iOS access
-            <span className="block text-caption text-muted-foreground">Paired Muse devices can see this team and answer its asks.</span>
-          </span>
-          <Switch checked={t.ios_access} onCheckedChange={(v) => void app.call("team.policy", { team_id: t.id, ios_access: v })} label="Allow iOS access" />
-        </div>
         <div className="flex items-center justify-between gap-3">
           <span>
             Lead decides from your Compass
