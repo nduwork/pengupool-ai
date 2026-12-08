@@ -16,6 +16,9 @@ import type { SessionView } from "../protocol/control";
 
 export type Worktree = { path: string; branch: string; main: boolean; ours?: boolean };
 
+/** Why a branch can't be picked: one branch, one worktree, one session (also in the Switch branch list). */
+export const BRANCH_IN_USE = "One branch, one worktree, one session: a branch checked out in another worktree can't be checked out again. For a pull request's branch, check it out locally first (git fetch, then git branch <name> origin/<name>), or switch the other worktree off it.";
+
 /** Branch → who has it checked out: the session in that worktree, else the folder's name. */
 export function branchesInUse(ws: Worktree[], sessions: { cwd: string; name: string }[]): Map<string, string> {
   return new Map(ws.filter((w) => w.branch !== "").map((w) => [w.branch, sessions.find((s) => s.cwd === w.path)?.name ?? (w.path.split("/").pop() ?? w.path)]));
@@ -382,6 +385,7 @@ export function SwitchBranchSheet({ path, session, onDone }: { path: string; ses
       {branches === null ? <p className="text-label text-faint">Reading branches…</p> : null}
       {branches !== null && branches.length === 0 ? <p className="text-label text-muted-foreground">This folder has no local branches to switch to (it is outside Git, or a new repository with no commit yet).</p> : null}
       {branches !== null && branches.length > 0 && shown.length === 0 ? <p className="text-label text-muted-foreground">No branches match.</p> : null}
+      {shown.some((b) => inUse.has(b)) ? <p className="text-label text-muted-foreground">{BRANCH_IN_USE}</p> : null}
       <div className="grid max-h-80 grid-cols-1 gap-px overflow-y-auto" aria-label="Branches">
         {shown.map((b) => {
           const by = inUse.get(b);

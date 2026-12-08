@@ -5,7 +5,19 @@ import { AttachSession } from "../client/attach";
 import { T, type ControlMessage } from "../protocol/control";
 import { FrameType } from "../protocol/frame";
 
-import { COPY_BLOCKED, deliverCopy, isShiftEnter, macOptionKeys, oncePerAttach, osc52Handler, osc52Text, shellQuote, shiftEnter, terminalSink } from "./TerminalPane";
+import { COPY_BLOCKED, deliverCopy, isShiftEnter, macOptionKeys, oncePerAttach, openLink, osc52Handler, osc52Text, shellQuote, shiftEnter, terminalSink } from "./TerminalPane";
+
+describe("openLink", () => {
+  it("hands a link to the desktop app's openExternal, else opens a new tab with no opener", () => {
+    const sent: string[] = [];
+    const opened: string[][] = [];
+    openLink("https://example.com/a", { openExternal: (u) => sent.push(u) }, (...a) => opened.push(a));
+    expect(sent).toEqual(["https://example.com/a"]);
+    expect(opened).toEqual([]);
+    openLink("https://example.com/b", undefined, (...a) => opened.push(a));
+    expect(opened).toEqual([["https://example.com/b", "_blank", "noopener"]]);
+  });
+});
 
 describe("shellQuote", () => {
   it("escapes what a shell would split or expand, as Terminal.app does", () => {

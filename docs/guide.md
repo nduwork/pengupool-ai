@@ -45,6 +45,27 @@ the sender is told; the sender can send it back with `--override "<reason>"`, an
 recorded. The pick, with the model's probability, is on the message. A message that
 hands over no work, such as a note or a cancel, is not checked.
 
+## Worktrees: one branch, one worktree, one session
+
+Two agents editing one folder overwrite each other's changes. Git keeps work apart with worktrees:
+each worktree is a folder of its own with its own branch checked out, and Git lets a branch be checked
+out in only one worktree at a time. PenguPool builds on that: one branch, one worktree, one session.
+
+- **New session › New worktree** makes the worktree in PenguPool's own folder, on a new branch or on
+  an existing branch no other worktree has checked out. A branch in use is dimmed with who has it, in
+  New session and in *Switch branch…*.
+- **Local branches only.** A worktree starts from one of the repository's own local branches. Its
+  folder is trusted when the repository is, so it never starts from a fork's or a remote's commits you
+  haven't seen.
+- **Working on a pull request's branch:** make a local branch of it first, then pick it under
+  **Existing branch**: `git fetch origin <branch>` and `git branch <branch> origin/<branch>` (for a
+  pull request from a fork, `git fetch origin pull/<number>/head:<branch>`). If another worktree (your
+  editor's, another tool's) has the branch checked out, switch that one off it first.
+- **Local folder** uses a folder as it is. When another live session already works there, PenguPool
+  asks before starting a second one: a second agent that only reads is fine, two that edit overwrite
+  each other. A folder that isn't a Git repository gets a warning: nothing records what the agent
+  changes, so there is no diff to review and no commit to go back to.
+
 ## The Compass
 
 Your Compass is your preferences and restrictions, learned from your own words. When you tell any

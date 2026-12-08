@@ -44,6 +44,9 @@ type launchIn struct {
 	SkillID string   `json:"skill_id,omitempty"` // a helper from the Skill library: it takes no source (launchHelper)
 	Cols    int      `json:"cols,omitempty"`
 	Rows    int      `json:"rows,omitempty"`
+	// SameFolder: the owner saw that another live session works in this folder and starts anyway
+	// (a second session that only reads, say). Without it such a launch answers workspace_busy.
+	SameFolder bool `json:"same_folder,omitempty"`
 }
 
 // launch starts a main session from a local directory, a clone, or a registered repository.
@@ -71,6 +74,13 @@ func (p *Pool) launch(ctx context.Context, in launchIn) (any, error) {
 		name = p.uniqueName(repo.Name + "-" + in.Harness)
 	}
 	id, cwd, trust := protocol.NewID(), repo.Path, ""
+	if in.Source.Kind != "worktree" && !in.SameFolder {
+		for _, s := range p.st.State().Sessions {
+			if s.State == "running" && samePath(s.Cwd, cwd) {
+				return nil, protocol.Errorf(protocol.CodeWorkspaceBusy, "%s is already working in this folder; two agents editing one folder overwrite each other", s.Name)
+			}
+		}
+	}
 	if in.Source.Kind == "worktree" {
 		if cwd, err = p.addWorktree(ctx, repo, in.Source, name, id); err != nil {
 			return nil, err

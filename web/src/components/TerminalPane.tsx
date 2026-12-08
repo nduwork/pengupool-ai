@@ -14,6 +14,15 @@ import { TERMINAL_QUERY_CSI, TERMINAL_QUERY_OSC } from "../protocol/queries";
 import { TermCache, scrollbackSetting } from "./termCache";
 import { PATH_MIME, UNSAFE_NOTICE, onTypePath, safePath, takePaths, typePath } from "../views/explorerPaths";
 
+/** Opens a terminal link in the user's browser, never inside the app window: the desktop app's
+ * openExternal (http and https only), else a new tab with no opener. Plain-text links (WebLinksAddon)
+ * and OSC 8 hyperlinks (the Terminal's linkHandler) both go here; without the handler, xterm's own
+ * confirm() and window.open() ran, and the app dropped the about:blank window it opened. */
+export function openLink(uri: string, d: { openExternal(url: string): void } | undefined = desktop, open: (url: string, target: string, features: string) => unknown = (u, t, f) => window.open(u, t, f)): void {
+  if (d !== undefined) d.openExternal(uri);
+  else open(uri, "_blank", "noopener");
+}
+
 /** What Shift+Enter types in a session of this harness, a new line where a bare CR sends. pi gets Ctrl+J: its
  * input reads ESC CR as Alt+Enter, which submits (checked live on pi 0.84.3). Everything else gets ESC CR, as
  * Option+Enter types: Claude Code reads it as a new line; the other harnesses are not checked live.
@@ -119,6 +128,7 @@ export function TerminalPane({
       lineHeight: 1.25,
       cursorBlink: true,
       allowProposedApi: true,
+      linkHandler: { activate: (_e, uri) => openLink(uri) },
       scrollback: scrollbackSetting(),
       ...macOptionKeys,
       theme: {
@@ -140,8 +150,7 @@ export function TerminalPane({
       const unicode = new Unicode11Addon();
       term.loadAddon(unicode);
       term.unicode.activeVersion = "11";
-      // Links open in the user's browser, never inside the app window.
-      term.loadAddon(new WebLinksAddon((_e, uri) => (desktop !== undefined ? desktop.openExternal(uri) : window.open(uri, "_blank"))));
+      term.loadAddon(new WebLinksAddon((_e, uri) => openLink(uri)));
       term.open(host);
       // GPU rendering like Orca; fall back to the DOM renderer if the context is lost or refused.
       try {

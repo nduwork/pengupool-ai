@@ -233,7 +233,7 @@ export function StartTeamSheet({ onClose, onStarted }: { onClose: () => void; on
               folder.trim() === "" ? (
                 <span className="text-danger">Choose a folder: the helpers you picked work in a repository.</span>
               ) : (
-                "The repository the team works in. The lead alone needs none."
+                "The repository the team works in. The lead alone needs none. Each builder works in a worktree of its own; helpers advise from a folder of their own and never edit it."
               )
             }
           >
