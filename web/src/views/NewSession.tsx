@@ -25,7 +25,7 @@ import { BRANCH_IN_USE, branchesInUse, checkoutOf, FreeWorktrees, type Worktree 
 type Kind = "local" | "worktree" | "existing" | "clone";
 
 /** Shown when a Local folder isn't a Git repository: a session still starts there. */
-export const NOT_GIT = "Not a Git repository: nothing records what the agent changes here, so there is no diff to review and no commit to go back to. Run git init there first if you want both.";
+export const NOT_GIT = ["Not a Git repository: nothing records what the agent changes here, so there is no diff to review and no commit to go back to. Run ", "git init", " there first if you want both."] as const;
 
 export function NewSessionDialog({ onClose, initialPath, parentId, initialKind = "local" }: { onClose: () => void; initialPath?: string; parentId?: string; initialKind?: Kind }): ReactElement {
   const app = useApp();
@@ -84,16 +84,21 @@ export function NewSessionDialog({ onClose, initialPath, parentId, initialKind =
       live = false;
     };
   }, [kind, path]);
-  // Local folder: whether it is a Git repository (repo.worktrees lists none for a folder that isn't).
-  const [notGit, setNotGit] = useState(false);
+  // Local folder: missing, or not a Git repository. fs.dirs resolves ~ and refuses a missing folder;
+  // repo.worktrees lists none for a folder outside Git.
+  const [folderIs, setFolderIs] = useState<"ok" | "missing" | "notgit">("ok");
   useEffect(() => {
-    setNotGit(false);
+    setFolderIs("ok");
     if (kind !== "local" || path.trim() === "") return;
     let live = true;
     const t = setTimeout(() => {
-      void app.conn.request<Worktree[]>("repo.worktrees", { path: path.trim() }).then(
-        (ws) => live && setNotGit((ws ?? []).length === 0),
-        () => undefined,
+      void app.conn.request<{ path: string }>("fs.dirs", { path: path.trim() }).then(
+        (d) =>
+          app.conn.request<Worktree[]>("repo.worktrees", { path: d.path }).then(
+            (ws) => live && setFolderIs((ws ?? []).length === 0 ? "notgit" : "ok"),
+            () => undefined,
+          ),
+        () => live && setFolderIs("missing"),
       );
     }, 300);
     return () => {
@@ -221,11 +226,8 @@ export function NewSessionDialog({ onClose, initialPath, parentId, initialKind =
       footer={
         sameFolder !== null ? (
           <>
-            <p role="alert" className="mr-auto text-label text-warning">
-              {sameFolder}. Start anyway?
-            </p>
-            <Button variant="ghost" onClick={() => setSameFolder(null)}>
-              Cancel
+            <Button variant="ghost" autoFocus onClick={() => setSameFolder(null)}>
+              Back
             </Button>
             <Button variant="default" disabled={busy} onClick={() => void submit(true)}>
               Start anyway
@@ -302,9 +304,7 @@ export function NewSessionDialog({ onClose, initialPath, parentId, initialKind =
           <Label
             hint={
               kind === "local"
-                ? notGit
-                  ? <span className="text-warning">{NOT_GIT}</span>
-                  : "Used as is: no clone, no git init. An existing worktree stays a worktree."
+                ? "Used as is: no clone, no git init. An existing worktree stays a worktree."
                 : kind === "existing"
                   ? "A local Git repository. Its worktrees no session is in are listed below: pick one to start there, or remove the ones you no longer need (their branches stay)."
                   : "A local Git repository. The worktree goes in PenguPool's own folder; the repository's folder is left as it is."
@@ -333,6 +333,32 @@ export function NewSessionDialog({ onClose, initialPath, parentId, initialKind =
               ))}
             </datalist>
           </Label>
+        ) : null}
+        {kind === "local" && folderIs !== "ok" ? (
+          <p className="rounded-md bg-warning/10 p-2 text-caption text-warning">
+            {folderIs === "missing" ? (
+              "No such folder."
+            ) : (
+              <>
+                {NOT_GIT[0]}
+                <span className="font-mono">{NOT_GIT[1]}</span>
+                {NOT_GIT[2]}
+              </>
+            )}
+          </p>
+        ) : null}
+        {sameFolder !== null ? (
+          <div role="alert" className="rounded-md bg-warning/10 p-3 text-label text-warning">
+            {sameFolder.indexOf(" is already working") > 0 ? (
+              <>
+                <span className="font-semibold">{sameFolder.slice(0, sameFolder.indexOf(" is already working"))}</span>
+                {sameFolder.slice(sameFolder.indexOf(" is already working"))}
+              </>
+            ) : (
+              sameFolder
+            )}
+            . Start anyway?
+          </div>
         ) : null}
         {kind === "worktree" ? (
           <>

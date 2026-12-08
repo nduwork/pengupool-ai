@@ -16,8 +16,9 @@ import type { SessionView } from "../protocol/control";
 
 export type Worktree = { path: string; branch: string; main: boolean; ours?: boolean };
 
-/** Why a branch can't be picked: one branch, one worktree, one session (also in the Switch branch list). */
-export const BRANCH_IN_USE = "One branch, one worktree, one session: a branch checked out in another worktree can't be checked out again. For a pull request's branch, check it out locally first (git fetch, then git branch <name> origin/<name>), or switch the other worktree off it.";
+export const IN_ONE_WORKTREE = "A branch can be checked out in only one worktree: switch the other worktree off it first.";
+/** New session's Existing branch hint: why a branch can't be picked, and how to start from a pull request's branch. */
+export const BRANCH_IN_USE = `${IN_ONE_WORKTREE} To work on a pull request's branch, make a local branch of it (git fetch origin <branch>, then git branch <branch> origin/<branch>) and pick it under Existing branch.`;
 
 /** Branch → who has it checked out: the session in that worktree, else the folder's name. */
 export function branchesInUse(ws: Worktree[], sessions: { cwd: string; name: string }[]): Map<string, string> {
@@ -385,7 +386,6 @@ export function SwitchBranchSheet({ path, session, onDone }: { path: string; ses
       {branches === null ? <p className="text-label text-faint">Reading branches…</p> : null}
       {branches !== null && branches.length === 0 ? <p className="text-label text-muted-foreground">This folder has no local branches to switch to (it is outside Git, or a new repository with no commit yet).</p> : null}
       {branches !== null && branches.length > 0 && shown.length === 0 ? <p className="text-label text-muted-foreground">No branches match.</p> : null}
-      {shown.some((b) => inUse.has(b)) ? <p className="text-label text-muted-foreground">{BRANCH_IN_USE}</p> : null}
       <div className="grid max-h-80 grid-cols-1 gap-px overflow-y-auto" aria-label="Branches">
         {shown.map((b) => {
           const by = inUse.get(b);
@@ -410,6 +410,7 @@ export function SwitchBranchSheet({ path, session, onDone }: { path: string; ses
           );
         })}
       </div>
+      {(branches ?? []).some((b) => b !== current && inUse.has(b)) ? <p className="mt-2 text-label text-muted-foreground">Dimmed: checked out in another worktree. {IN_ONE_WORKTREE}</p> : null}
     </Sheet>
   );
 }

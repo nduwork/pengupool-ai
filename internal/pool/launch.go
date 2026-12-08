@@ -77,7 +77,7 @@ func (p *Pool) launch(ctx context.Context, in launchIn) (any, error) {
 	if in.Source.Kind != "worktree" && !in.SameFolder {
 		for _, s := range p.st.State().Sessions {
 			if s.State == "running" && samePath(s.Cwd, cwd) {
-				return nil, protocol.Errorf(protocol.CodeWorkspaceBusy, "%s is already working in this folder; two agents editing one folder overwrite each other", s.Name)
+				return nil, protocol.Errorf(protocol.CodeWorkspaceBusy, "%s is already working in this folder; two agents editing one folder can overwrite each other's changes", s.Name)
 			}
 		}
 	}

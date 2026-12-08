@@ -62,8 +62,8 @@ out in only one worktree at a time. PenguPool builds on that: one branch, one wo
   pull request from a fork, `git fetch origin pull/<number>/head:<branch>`). If another worktree (your
   editor's, another tool's) has the branch checked out, switch that one off it first.
 - **Local folder** uses a folder as it is. When another live session already works there, PenguPool
-  asks before starting a second one: a second agent that only reads is fine, two that edit overwrite
-  each other. A folder that isn't a Git repository gets a warning: nothing records what the agent
+  asks before starting a second one: a second agent that only reads is fine, two that edit can
+  overwrite each other's changes. A folder that isn't a Git repository gets a warning: nothing records what the agent
   changes, so there is no diff to review and no commit to go back to.
 
 ## The Compass
