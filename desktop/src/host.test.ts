@@ -244,4 +244,7 @@ test("only a switch makes a connect answer stale, and the fall back to this mach
   const fallback = main.slice(main.indexOf("const failed = envId;"), main.indexOf("Could not switch to the SSH host"));
   assert.match(fallback, /switchTo\(null\)/, "the fall back to this machine reloads the page as a switch");
   assert.doesNotMatch(fallback, /envId = null/, "not a bare envId reset that leaves the page on the SSH host's environment");
+  const handler = (name: string): string => main.slice(main.indexOf(`ipcMain.handle("${name}"`), main.indexOf("\n  });\n", main.indexOf(`ipcMain.handle("${name}"`)));
+  assert.match(handler("host:connection"), /if \(switches !== gen\) return null;\n\s+current = c;/, "host:connection keeps no answer from before a switch");
+  assert.match(handler("host:restart"), /if \(switches === gen\) current = c;/, "host:restart keeps no answer from before a switch");
 });

@@ -331,6 +331,7 @@ function ipc(): void {
   // what goes on the clipboard. This machine's window copies its own host's (a fresh probe, never
   // whatever current last held); an SSH host's window copies the token of the host it shows.
   ipcMain.handle("clipboard:copySignIn", async (_e, what: unknown) => {
+    if (what !== "token" && what !== "link") throw new Error("copy what: token or link");
     if (what === "link" && envId !== null) throw new Error("the sign-in link is offered for this machine's host only");
     const c = envId === null ? await host.probe() : current;
     if (c === null || c.token === "") throw new Error("no host to copy for");
