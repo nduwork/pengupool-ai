@@ -2,7 +2,7 @@
 
 Every PenguPool AI release, newest first. Each entry describes that release as it shipped; later releases may have changed or removed what it describes. Downloads are on [GitHub Releases](https://github.com/nduwork/pengupool-ai/releases).
 
-## Unreleased
+## 0.13.2
 
 - **Links an agent prints as terminal hyperlinks open.** Links in OSC 8 form (the kind a program prints with hidden link text) did nothing: xterm asked with its own confirm and opened a blank window the app dropped. They now open in your browser, as plain links do.
 - **A second session in a folder another live session works in asks first.** New session › Local folder says which session is already working there, that two agents editing one folder can overwrite each other's changes, and offers **Start anyway** or **Back**. **Start anyway** starts it (a second session that only reads, say); `pengupool new --same-folder` does the same.
