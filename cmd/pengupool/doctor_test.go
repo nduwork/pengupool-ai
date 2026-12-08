@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"testing"
 
@@ -265,12 +266,28 @@ func TestPermissionsChecks(t *testing.T) {
 	if len(off) != 2 || !strings.HasPrefix(off[0].Detail, "off: ") || !strings.Contains(off[0].Detail, filepath.Join(dir, "home")) {
 		t.Fatalf("no config: %+v", off)
 	}
-	cfg := `{"agent_permissions":{"claude":{"file":"/x/settings.json"}}}`
+	file := filepath.Join(dir, "settings.json")
+	cfg := `{"agent_permissions":{"claude":{"file":` + strconv.Quote(file) + `,"lines":["Bash(pengupool send:*)"]}}}`
 	if err := os.WriteFile(filepath.Join(dir, store.ConfigFile), []byte(cfg), 0o600); err != nil {
 		t.Fatal(err)
 	}
+	write := func(body string) {
+		if err := os.WriteFile(file, []byte(body), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	write(`{"permissions":{"allow":["Bash(pengupool send:*)"]}}`)
 	on := permissionsChecks(dir, env)
-	if on[0].Name != "Agent permissions (Claude Code)" || on[0].Detail != "on: PenguPool's rules are in /x/settings.json" || !strings.HasPrefix(on[1].Detail, "off: ") {
+	if on[0].Name != "Agent permissions (Claude Code)" || on[0].Detail != "on: PenguPool's rules are in "+file || on[0].Warn || !strings.HasPrefix(on[1].Detail, "off: ") {
 		t.Fatalf("claude on: %+v", on)
+	}
+	// The record says on, but the owner removed the line by hand: doctor warns, as Settings does.
+	write(`{"permissions":{"allow":[]}}`)
+	if gone := permissionsChecks(dir, env)[0]; !gone.Warn || !strings.HasPrefix(gone.Detail, "on, but 1 of PenguPool's lines were removed from "+file) {
+		t.Fatalf("a removed line: %+v", gone)
+	}
+	write(`{not json`)
+	if bad := permissionsChecks(dir, env)[0]; !bad.Warn || !strings.HasPrefix(bad.Detail, "on, but "+file+" can't be read") {
+		t.Fatalf("an unreadable file: %+v", bad)
 	}
 }

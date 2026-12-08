@@ -451,7 +451,8 @@ func restoreEntries(doc, entries map[string]any, home string) (notes []string) {
 }
 
 // permissionsChecks says, per agent, whether PenguPool's team-command rules are on (Settings › Agent
-// permissions) and the file they are in, or would go in.
+// permissions) and the file they are in, or would go in; and warns when lines it wrote are gone from that
+// file, or the file can't be read.
 func permissionsChecks(dir string, env []string) []doctorCheck {
 	var c store.Config
 	if b, err := os.ReadFile(filepath.Join(dir, store.ConfigFile)); err == nil {
@@ -462,7 +463,15 @@ func permissionsChecks(dir string, env []string) []doctorCheck {
 	for _, a := range harness.PermissionAgents {
 		name := "Agent permissions (" + cmp.Or(label[a], a) + ")"
 		if w, ok := c.AgentPermissions[a]; ok {
-			out = append(out, doctorCheck{name, "on: PenguPool's rules are in " + w.File, false})
+			// The record is what PenguPool wrote; the file may have changed since, as Settings also checks.
+			switch miss, err := harness.MissingPermissions(a, w); {
+			case err != nil:
+				out = append(out, doctorCheck{name, fmt.Sprintf("on, but %s can't be read: %v", w.File, err), true})
+			case len(miss) > 0:
+				out = append(out, doctorCheck{name, fmt.Sprintf("on, but %d of PenguPool's lines were removed from %s outside PenguPool, so those commands ask again. Turn it off and on in Settings › Agent permissions to write them again", len(miss), w.File), true})
+			default:
+				out = append(out, doctorCheck{name, "on: PenguPool's rules are in " + w.File, false})
+			}
 		} else {
 			out = append(out, doctorCheck{name, "off: Settings › Agent permissions turns them on, in " + harness.PermissionFile(a, env), false})
 		}

@@ -191,7 +191,13 @@ export function NewSessionDialog({ onClose, initialPath, parentId, initialKind =
 
   // Another live session works in this folder: the host's words, until the owner starts anyway or cancels.
   const [sameFolder, setSameFolder] = useState<string | null>(null);
-  useEffect(() => setSameFolder(null), [kind, path, pick]);
+  // Bumped whenever kind, folder or agent changes: a launch's workspace_busy reply counts only if none
+  // changed since it was sent, so Start anyway never confirms a folder other than the one that was busy.
+  const sourceGen = useRef(0);
+  useEffect(() => {
+    sourceGen.current += 1;
+    setSameFolder(null);
+  }, [kind, path, pick, harness]);
   // Focus goes to Back, the safe choice: Start session, disabled while busy, dropped it to the page.
   const backRef = useRef<HTMLButtonElement | null>(null);
   useEffect(() => {
@@ -199,17 +205,25 @@ export function NewSessionDialog({ onClose, initialPath, parentId, initialKind =
     const t = setTimeout(() => backRef.current?.focus(), 0);
     return () => clearTimeout(t);
   }, [sameFolder]);
+  // Back (or Escape, while the question shows) dismisses only the question, and focus returns to Start session.
+  const startRef = useRef<HTMLButtonElement | null>(null);
+  const back = (): void => {
+    setSameFolder(null);
+    setTimeout(() => startRef.current?.focus(), 0);
+  };
   const submit = async (anyway = false): Promise<void> => {
     setBusy(true);
     setSameFolder(null);
+    const gen = sourceGen.current;
     let s: SessionView | undefined;
     try {
       s = await app.conn.request<SessionView>("session.launch", { name: sessionName(), ...launchAgent(harness), source: source(), same_folder: anyway || undefined });
     } catch (e) {
       const code = (e as { code?: string }).code;
       const msg = (e as Error).message.replace(`${code}: `, "");
-      if (code === Codes.WorkspaceBusy && !anyway) setSameFolder(msg);
-      else if (code !== "unavailable") toast.error(msg); // offline is on the header's connection pill
+      if (code === Codes.WorkspaceBusy && !anyway) {
+        if (gen === sourceGen.current) setSameFolder(msg); // else the form changed meanwhile: Start session asks again
+      } else if (code !== "unavailable") toast.error(msg); // offline is on the header's connection pill
     }
     if (s !== undefined && parentId !== undefined) await app.call("team.group", { session_id: s.id, parent_id: parentId });
     setBusy(false);
@@ -229,11 +243,11 @@ export function NewSessionDialog({ onClose, initialPath, parentId, initialKind =
       description={
         parent !== undefined ? `Joins ${parent.name}'s team on the map (${harnessLabel(parent.harness)}); any agent can be its child.` : "Start an agent in a repository, folder or worktree."
       }
-      onClose={onClose}
+      onClose={sameFolder !== null ? back : onClose}
       footer={
         sameFolder !== null ? (
           <>
-            <Button ref={backRef} variant="ghost" onClick={() => setSameFolder(null)}>
+            <Button ref={backRef} variant="ghost" onClick={back}>
               Back
             </Button>
             <Button variant="default" disabled={busy} onClick={() => void submit(true)}>
@@ -245,7 +259,7 @@ export function NewSessionDialog({ onClose, initialPath, parentId, initialKind =
           <Button variant="ghost" onClick={onClose}>
             Cancel
           </Button>
-          <Button variant="default" disabled={busy || !valid} onClick={() => void submit()}>
+          <Button ref={startRef} variant="default" disabled={busy || !valid} onClick={() => void submit()}>
             {busy ? (kind === "clone" ? "Cloning…" : kind === "worktree" ? "Making the worktree…" : "Starting…") : "Start session"}
           </Button>
         </>

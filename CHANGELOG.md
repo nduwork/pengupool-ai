@@ -2,6 +2,12 @@
 
 Every PenguPool AI release, newest first. Each entry describes that release as it shipped; later releases may have changed or removed what it describes. Downloads are on [GitHub Releases](https://github.com/nduwork/pengupool-ai/releases).
 
+## Unreleased
+
+- **Start anyway confirms only the folder that was busy.** If you changed the kind, folder or agent in New session while a launch was still answering, its "already working in this folder" reply could show for the new choice, and Start anyway would have started there without asking about it. That reply is now ignored, and Start session asks again.
+- **The same-folder question: Escape, the close button or a click outside acts as Back**, instead of closing New session, and Back returns focus to Start session.
+- **`pengupool doctor` checks the agent-permission rules on disk**, as Settings does. It warns when lines PenguPool wrote were removed from the file outside PenguPool, or the file can't be read, instead of saying "on" from PenguPool's own record alone.
+
 ## 0.13.2
 
 - **Links an agent prints as terminal hyperlinks open.** Links in OSC 8 form (the kind a program prints with hidden link text) did nothing: xterm asked with its own confirm and opened a blank window the app dropped. They now open in your browser, as plain links do.
