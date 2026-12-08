@@ -16,6 +16,10 @@ import type { SessionView } from "../protocol/control";
 
 export type Worktree = { path: string; branch: string; main: boolean; ours?: boolean };
 
+export const IN_ONE_WORKTREE = "A branch can be checked out in only one worktree: switch the other worktree off it first.";
+/** New session's Existing branch hint: why a branch can't be picked, and how to start from a pull request's branch. */
+export const BRANCH_IN_USE = `${IN_ONE_WORKTREE} To work on a pull request's branch, make a local branch of it (git fetch origin <branch>, then git branch <branch> origin/<branch>) and pick it under Existing branch.`;
+
 /** Branch → who has it checked out: the session in that worktree, else the folder's name. */
 export function branchesInUse(ws: Worktree[], sessions: { cwd: string; name: string }[]): Map<string, string> {
   return new Map(ws.filter((w) => w.branch !== "").map((w) => [w.branch, sessions.find((s) => s.cwd === w.path)?.name ?? (w.path.split("/").pop() ?? w.path)]));
@@ -406,6 +410,7 @@ export function SwitchBranchSheet({ path, session, onDone }: { path: string; ses
           );
         })}
       </div>
+      {shown.some((b) => b !== current && inUse.has(b)) ? <p className="mt-2 text-label text-muted-foreground">Dimmed: checked out in another worktree. {IN_ONE_WORKTREE}</p> : null}
     </Sheet>
   );
 }

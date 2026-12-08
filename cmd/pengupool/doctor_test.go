@@ -256,3 +256,21 @@ func TestPyQuoteRoundTrips(t *testing.T) {
 		}
 	}
 }
+
+// doctor names each agent's permissions on or off and the file the rules are in, not only v1 leftovers.
+func TestPermissionsChecks(t *testing.T) {
+	dir := t.TempDir()
+	env := []string{"HOME=" + filepath.Join(dir, "home")}
+	off := permissionsChecks(dir, env)
+	if len(off) != 2 || !strings.HasPrefix(off[0].Detail, "off: ") || !strings.Contains(off[0].Detail, filepath.Join(dir, "home")) {
+		t.Fatalf("no config: %+v", off)
+	}
+	cfg := `{"agent_permissions":{"claude":{"file":"/x/settings.json"}}}`
+	if err := os.WriteFile(filepath.Join(dir, store.ConfigFile), []byte(cfg), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	on := permissionsChecks(dir, env)
+	if on[0].Name != "Agent permissions (Claude Code)" || on[0].Detail != "on: PenguPool's rules are in /x/settings.json" || !strings.HasPrefix(on[1].Detail, "off: ") {
+		t.Fatalf("claude on: %+v", on)
+	}
+}

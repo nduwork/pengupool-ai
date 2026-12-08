@@ -521,7 +521,7 @@ func keepHelperTemp(dest string) {
 }
 
 // startMark is one spawn's entry in Pool.starting: the session and the folder it starts in.
-type startMark struct{ id, cwd string }
+type startMark struct{ id, cwd, name string }
 
 // startingOf names a session other than except starting (see Pool.starting) in root or below it, or "".
 func (p *Pool) startingOf(root, except string) string {

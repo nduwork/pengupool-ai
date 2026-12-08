@@ -9,8 +9,10 @@ import { Input, Label, Select } from "../components/ui/controls";
 import { Sheet } from "../components/ui/dialog";
 import { cn } from "../lib/utils";
 import type { SessionView } from "../protocol/control";
+import { Codes } from "../protocol/errors";
+import { toast } from "sonner";
 import { GitHubRepoPicker } from "./GitHub";
-import { branchesInUse, checkoutOf, FreeWorktrees, type Worktree } from "./worktrees";
+import { BRANCH_IN_USE, branchesInUse, checkoutOf, FreeWorktrees, type Worktree } from "./worktrees";
 
 // New session: an agent runtime (Claude Code, Grok, OMP, pi, Codex or Copilot) in a folder. Four paths: use a
 // local repository or folder as it is, start in a new worktree of a local repository (in PenguPool's own
@@ -21,6 +23,9 @@ import { branchesInUse, checkoutOf, FreeWorktrees, type Worktree } from "./workt
 // different agent, since team messages go through PenguPool.
 
 type Kind = "local" | "worktree" | "existing" | "clone";
+
+/** Shown when a Local folder isn't a Git repository: a session still starts there. */
+export const NOT_GIT = ["Not a Git repository: nothing records what the agent changes here, so there is no diff to review and no commit to go back to. Run ", "git init", " there first if you want both."] as const;
 
 export function NewSessionDialog({ onClose, initialPath, parentId, initialKind = "local" }: { onClose: () => void; initialPath?: string; parentId?: string; initialKind?: Kind }): ReactElement {
   const app = useApp();
@@ -77,6 +82,28 @@ export function NewSessionDialog({ onClose, initialPath, parentId, initialKind =
     );
     return () => {
       live = false;
+    };
+  }, [kind, path]);
+  // Local folder: missing, or not a Git repository. fs.dirs resolves ~ and refuses a missing folder;
+  // repo.worktrees lists none for a folder outside Git.
+  const [folderIs, setFolderIs] = useState<"ok" | "missing" | "notgit">("ok");
+  useEffect(() => {
+    setFolderIs("ok");
+    if (kind !== "local" || path.trim() === "") return;
+    let live = true;
+    const t = setTimeout(() => {
+      void app.conn.request<{ path: string }>("fs.dirs", { path: path.trim() }).then(
+        (d) =>
+          app.conn.request<Worktree[]>("repo.worktrees", { path: d.path }).then(
+            (ws) => live && setFolderIs((ws ?? []).length === 0 ? "notgit" : "ok"),
+            () => undefined,
+          ),
+        (e) => live && /is not a folder$/.test((e as Error).message) && setFolderIs("missing"),
+      );
+    }, 300);
+    return () => {
+      live = false;
+      clearTimeout(t);
     };
   }, [kind, path]);
   const [url, setUrl] = useState("");
@@ -162,9 +189,28 @@ export function NewSessionDialog({ onClose, initialPath, parentId, initialKind =
     return newBranch ? { kind, path, branch: branchName(), new_branch: true, from: from !== "" ? from : branches[0] } : { kind, path, branch: existing };
   };
 
-  const submit = async (): Promise<void> => {
+  // Another live session works in this folder: the host's words, until the owner starts anyway or cancels.
+  const [sameFolder, setSameFolder] = useState<string | null>(null);
+  useEffect(() => setSameFolder(null), [kind, path, pick]);
+  // Focus goes to Back, the safe choice: Start session, disabled while busy, dropped it to the page.
+  const backRef = useRef<HTMLButtonElement | null>(null);
+  useEffect(() => {
+    if (sameFolder === null) return;
+    const t = setTimeout(() => backRef.current?.focus(), 0);
+    return () => clearTimeout(t);
+  }, [sameFolder]);
+  const submit = async (anyway = false): Promise<void> => {
     setBusy(true);
-    const s = await app.call<SessionView>("session.launch", { name: sessionName(), ...launchAgent(harness), source: source() });
+    setSameFolder(null);
+    let s: SessionView | undefined;
+    try {
+      s = await app.conn.request<SessionView>("session.launch", { name: sessionName(), ...launchAgent(harness), source: source(), same_folder: anyway || undefined });
+    } catch (e) {
+      const code = (e as { code?: string }).code;
+      const msg = (e as Error).message.replace(`${code}: `, "");
+      if (code === Codes.WorkspaceBusy && !anyway) setSameFolder(msg);
+      else if (code !== "unavailable") toast.error(msg); // offline is on the header's connection pill
+    }
     if (s !== undefined && parentId !== undefined) await app.call("team.group", { session_id: s.id, parent_id: parentId });
     setBusy(false);
     if (s !== undefined) {
@@ -185,6 +231,16 @@ export function NewSessionDialog({ onClose, initialPath, parentId, initialKind =
       }
       onClose={onClose}
       footer={
+        sameFolder !== null ? (
+          <>
+            <Button ref={backRef} variant="ghost" onClick={() => setSameFolder(null)}>
+              Back
+            </Button>
+            <Button variant="default" disabled={busy} onClick={() => void submit(true)}>
+              Start anyway
+            </Button>
+          </>
+        ) : (
         <>
           <Button variant="ghost" onClick={onClose}>
             Cancel
@@ -193,6 +249,7 @@ export function NewSessionDialog({ onClose, initialPath, parentId, initialKind =
             {busy ? (kind === "clone" ? "Cloning…" : kind === "worktree" ? "Making the worktree…" : "Starting…") : "Start session"}
           </Button>
         </>
+        )
       }
     >
       <form
@@ -254,7 +311,9 @@ export function NewSessionDialog({ onClose, initialPath, parentId, initialKind =
           <Label
             hint={
               kind === "local"
-                ? "Used as is: no clone, no git init. An existing worktree stays a worktree."
+                ? folderIs === "notgit"
+                  ? "Used as is: no clone. An existing worktree stays a worktree."
+                  : "Used as is: no clone, no git init. An existing worktree stays a worktree."
                 : kind === "existing"
                   ? "A local Git repository. Its worktrees no session is in are listed below: pick one to start there, or remove the ones you no longer need (their branches stay)."
                   : "A local Git repository. The worktree goes in PenguPool's own folder; the repository's folder is left as it is."
@@ -283,6 +342,32 @@ export function NewSessionDialog({ onClose, initialPath, parentId, initialKind =
               ))}
             </datalist>
           </Label>
+        ) : null}
+        {kind === "local" && folderIs !== "ok" ? (
+          <p className="rounded-md bg-warning/10 p-2 text-caption text-warning">
+            {folderIs === "missing" ? (
+              "No such folder."
+            ) : (
+              <>
+                {NOT_GIT[0]}
+                <span className="font-mono">{NOT_GIT[1]}</span>
+                {NOT_GIT[2]}
+              </>
+            )}
+          </p>
+        ) : null}
+        {sameFolder !== null ? (
+          <div role="alert" className="rounded-md bg-warning/10 p-3 text-label text-warning">
+            {sameFolder.indexOf(" is already working") > 0 ? (
+              <>
+                <span className="font-semibold">{sameFolder.slice(0, sameFolder.indexOf(" is already working"))}</span>
+                {sameFolder.slice(sameFolder.indexOf(" is already working"))}
+              </>
+            ) : (
+              sameFolder
+            )}
+            . Start anyway?
+          </div>
         ) : null}
         {kind === "worktree" ? (
           <>
@@ -322,7 +407,7 @@ export function NewSessionDialog({ onClose, initialPath, parentId, initialKind =
                 </Label>
               </div>
             ) : (
-              <Label hint="A branch checked out in another worktree can't be checked out again.">
+              <Label hint={BRANCH_IN_USE}>
                 Branch
                 <Select value={existing} onChange={(e) => setExisting(e.target.value)}>
                   <option value="" disabled>

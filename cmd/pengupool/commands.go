@@ -491,6 +491,7 @@ func cmdNew(args []string) error {
 	name := fs.String("name", "", "session name (default: <folder>-<harness>)")
 	cwd := fs.String("cwd", "", "working directory (default: the current directory)")
 	harnessFlag := fs.String("harness", "claude", "agent runtime: claude, grok, omp, pi, codex or copilot")
+	sameFolder := fs.Bool("same-folder", false, "start even when another session is working in the folder")
 	model := fs.String("model", "", "model (default: the harness default)")
 	raw := fs.Bool("raw", false, "tests only: run the command after -- as a plain, non-agent session")
 	if err := fs.Parse(args); err != nil {
@@ -521,8 +522,12 @@ func cmdNew(args []string) error {
 	defer cancel()
 	res, err := rpc(ctx, storeDir(*storeFlag), "session.launch", map[string]any{
 		"name": *name, "harness": *harnessFlag, "model": *model,
-		"source": map[string]string{"kind": "local", "path": *cwd},
+		"source": map[string]string{"kind": "local", "path": *cwd}, "same_folder": *sameFolder,
 	})
+	var busy *rpcError
+	if errors.As(err, &busy) && busy.code == protocol.CodeWorkspaceBusy {
+		return fmt.Errorf("%w; --same-folder starts it anyway", err)
+	}
 	if err != nil {
 		return err
 	}

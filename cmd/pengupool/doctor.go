@@ -3,6 +3,7 @@ package main
 import (
 	"bufio"
 	"bytes"
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -15,6 +16,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/nduwork/pengupool-ai/internal/harness"
 	"github.com/nduwork/pengupool-ai/internal/pool"
 	"github.com/nduwork/pengupool-ai/internal/store"
 )
@@ -88,8 +90,9 @@ func cmdDoctor(args []string) error {
 		fmt.Printf("done  removed from %s; kept in PenguPool's record (`pengupool doctor --restore` lists it)\n", path)
 	}
 	if !dirty {
-		show([]doctorCheck{{"Claude settings", "no PenguPool v1 entries", false}})
+		show([]doctorCheck{{"Claude settings", "nothing left from PenguPool v1 (this is not about agent permissions: see below)", false}})
 	}
+	show(permissionsChecks(poolStore(), os.Environ()))
 	show(doctorChecks(h, os.Getenv))
 	if c, ok := secretsCheck(poolStore(), runtime.GOOS); ok {
 		show([]doctorCheck{c})
@@ -445,6 +448,26 @@ func restoreEntries(doc, entries map[string]any, home string) (notes []string) {
 		}
 	}
 	return notes
+}
+
+// permissionsChecks says, per agent, whether PenguPool's team-command rules are on (Settings › Agent
+// permissions) and the file they are in, or would go in.
+func permissionsChecks(dir string, env []string) []doctorCheck {
+	var c store.Config
+	if b, err := os.ReadFile(filepath.Join(dir, store.ConfigFile)); err == nil {
+		_ = json.Unmarshal(b, &c)
+	}
+	label := map[string]string{harness.Claude: "Claude Code", harness.Codex: "Codex"}
+	var out []doctorCheck
+	for _, a := range harness.PermissionAgents {
+		name := "Agent permissions (" + cmp.Or(label[a], a) + ")"
+		if w, ok := c.AgentPermissions[a]; ok {
+			out = append(out, doctorCheck{name, "on: PenguPool's rules are in " + w.File, false})
+		} else {
+			out = append(out, doctorCheck{name, "off: Settings › Agent permissions turns them on, in " + harness.PermissionFile(a, env), false})
+		}
+	}
+	return out
 }
 
 // secretsCheck says whether secrets v1's clean setup has deleted the earlier versions' Keychain items

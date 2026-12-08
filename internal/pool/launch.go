@@ -1,6 +1,7 @@
 package pool
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -44,6 +45,9 @@ type launchIn struct {
 	SkillID string   `json:"skill_id,omitempty"` // a helper from the Skill library: it takes no source (launchHelper)
 	Cols    int      `json:"cols,omitempty"`
 	Rows    int      `json:"rows,omitempty"`
+	// SameFolder: the owner saw that another live session works in this folder and starts anyway
+	// (a second session that only reads, say). Without it such a launch answers workspace_busy.
+	SameFolder bool `json:"same_folder,omitempty"`
 }
 
 // launch starts a main session from a local directory, a clone, or a registered repository.
@@ -71,6 +75,11 @@ func (p *Pool) launch(ctx context.Context, in launchIn) (any, error) {
 		name = p.uniqueName(repo.Name + "-" + in.Harness)
 	}
 	id, cwd, trust := protocol.NewID(), repo.Path, ""
+	if in.Source.Kind != "worktree" && !in.SameFolder {
+		if other := p.busyFolder(cwd); other != "" {
+			return nil, protocol.Errorf(protocol.CodeWorkspaceBusy, "%s is already working in this folder; two agents editing one folder can overwrite each other's changes", other)
+		}
+	}
 	if in.Source.Kind == "worktree" {
 		if cwd, err = p.addWorktree(ctx, repo, in.Source, name, id); err != nil {
 			return nil, err
@@ -91,6 +100,25 @@ func (p *Pool) launch(ctx context.Context, in launchIn) (any, error) {
 		return nil, err
 	}
 	return s.View(), nil
+}
+
+// busyFolder names a session running in exactly this folder, or one starting there (its spawn is under
+// way: a session counts as running only after its worker's handshake), or "".
+// ponytail: two launches within the same few milliseconds both pass; a lock per folder if that matters.
+func (p *Pool) busyFolder(cwd string) string {
+	for _, s := range p.st.State().Sessions {
+		if s.State == "running" && samePath(s.Cwd, cwd) {
+			return s.Name
+		}
+	}
+	found := ""
+	p.starting.Range(func(k, _ any) bool {
+		if m := k.(*startMark); samePath(m.cwd, cwd) {
+			found = cmp.Or(m.name, m.id)
+		}
+		return found == ""
+	})
+	return found
 }
 
 // addWorktree makes a new session's worktree in PenguPool's own folder, so the repository's folder
@@ -154,7 +182,7 @@ func (p *Pool) spawn(ctx context.Context, r spawnReq) (store.Session, error) {
 	// The hub records a session running only once its worker checks in: until then the helper migration
 	// sees it as starting, and moves neither its folder nor the old clone it starts in (moveSessionCwd).
 	// Under startMu, so a removal either sees the mark or has finished, and the folder check fails cleanly.
-	mark := &startMark{id: r.ID, cwd: r.Cwd} // one per spawn: two resumes of one session at once each keep their own
+	mark := &startMark{id: r.ID, cwd: r.Cwd, name: r.Name} // one per spawn: two resumes of one session at once each keep their own
 	p.starting.Store(mark, true)
 	defer p.starting.Delete(mark)
 	if err := func() error {
