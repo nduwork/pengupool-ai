@@ -568,7 +568,7 @@ function BrowserAddress(): ReactElement {
           <>
             {" "}
             To use this host from PenguPool on another machine over SSH, press <span className="font-medium">Copy sign-in link</span>, then in that app go to
-            Settings › SSH hosts and press Paste sign-in link on this host's row. Don't open the link in a browser: a browser keeps links in its history.
+            Settings › SSH hosts and paste it on this host's row (Paste sign-in link, or Paste a new link if it was signed in before). Don't open the link in a browser: a browser keeps links in its history.
           </>
         ) : null}
       </p>
