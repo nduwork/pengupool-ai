@@ -410,7 +410,7 @@ export function SwitchBranchSheet({ path, session, onDone }: { path: string; ses
           );
         })}
       </div>
-      {(branches ?? []).some((b) => b !== current && inUse.has(b)) ? <p className="mt-2 text-label text-muted-foreground">Dimmed: checked out in another worktree. {IN_ONE_WORKTREE}</p> : null}
+      {shown.some((b) => b !== current && inUse.has(b)) ? <p className="mt-2 text-label text-muted-foreground">Dimmed: checked out in another worktree. {IN_ONE_WORKTREE}</p> : null}
     </Sheet>
   );
 }

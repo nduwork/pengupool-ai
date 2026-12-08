@@ -450,9 +450,6 @@ func restoreEntries(doc, entries map[string]any, home string) (notes []string) {
 	return notes
 }
 
-// secretsCheck says whether secrets v1's clean setup has deleted the earlier versions' Keychain items
-// (macOS only): the host retries at each start until it can, which it can't from an SSH login or with
-// the keychain locked.
 // permissionsChecks says, per agent, whether PenguPool's team-command rules are on (Settings › Agent
 // permissions) and the file they are in, or would go in.
 func permissionsChecks(dir string, env []string) []doctorCheck {
@@ -473,6 +470,9 @@ func permissionsChecks(dir string, env []string) []doctorCheck {
 	return out
 }
 
+// secretsCheck says whether secrets v1's clean setup has deleted the earlier versions' Keychain items
+// (macOS only): the host retries at each start until it can, which it can't from an SSH login or with
+// the keychain locked.
 func secretsCheck(dir, goos string) (doctorCheck, bool) {
 	if goos != "darwin" {
 		return doctorCheck{}, false

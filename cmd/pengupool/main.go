@@ -39,7 +39,7 @@ const help = `usage: pengupool <command> [options]
         terminal that started the host (run serve in tmux to keep it).
   server list [--json] | server stop PORT|ADDRESS|--store DIR
         list the hosts running for this user (any store), or stop one; its sessions keep running.
-  new [--name N] [--cwd DIR] [--harness claude|grok|codex|pi|omp] [--model M]
+  new [--name N] [--cwd DIR] [--harness claude|grok|codex|pi|omp] [--model M] [--same-folder]
         start an agent session (Claude Code by default) in that directory. Refused since 0.13.1:
         starting and stopping sessions is the owner's, in the PenguPool app.
   ls [--json]

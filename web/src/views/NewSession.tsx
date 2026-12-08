@@ -98,7 +98,7 @@ export function NewSessionDialog({ onClose, initialPath, parentId, initialKind =
             (ws) => live && setFolderIs((ws ?? []).length === 0 ? "notgit" : "ok"),
             () => undefined,
           ),
-        () => live && setFolderIs("missing"),
+        (e) => live && /is not a folder$/.test((e as Error).message) && setFolderIs("missing"),
       );
     }, 300);
     return () => {
@@ -192,6 +192,13 @@ export function NewSessionDialog({ onClose, initialPath, parentId, initialKind =
   // Another live session works in this folder: the host's words, until the owner starts anyway or cancels.
   const [sameFolder, setSameFolder] = useState<string | null>(null);
   useEffect(() => setSameFolder(null), [kind, path, pick]);
+  // Focus goes to Back, the safe choice: Start session, disabled while busy, dropped it to the page.
+  const backRef = useRef<HTMLButtonElement | null>(null);
+  useEffect(() => {
+    if (sameFolder === null) return;
+    const t = setTimeout(() => backRef.current?.focus(), 0);
+    return () => clearTimeout(t);
+  }, [sameFolder]);
   const submit = async (anyway = false): Promise<void> => {
     setBusy(true);
     setSameFolder(null);
@@ -202,7 +209,7 @@ export function NewSessionDialog({ onClose, initialPath, parentId, initialKind =
       const code = (e as { code?: string }).code;
       const msg = (e as Error).message.replace(`${code}: `, "");
       if (code === Codes.WorkspaceBusy && !anyway) setSameFolder(msg);
-      else toast.error(msg);
+      else if (code !== "unavailable") toast.error(msg); // offline is on the header's connection pill
     }
     if (s !== undefined && parentId !== undefined) await app.call("team.group", { session_id: s.id, parent_id: parentId });
     setBusy(false);
@@ -226,7 +233,7 @@ export function NewSessionDialog({ onClose, initialPath, parentId, initialKind =
       footer={
         sameFolder !== null ? (
           <>
-            <Button variant="ghost" autoFocus onClick={() => setSameFolder(null)}>
+            <Button ref={backRef} variant="ghost" onClick={() => setSameFolder(null)}>
               Back
             </Button>
             <Button variant="default" disabled={busy} onClick={() => void submit(true)}>
@@ -304,7 +311,9 @@ export function NewSessionDialog({ onClose, initialPath, parentId, initialKind =
           <Label
             hint={
               kind === "local"
-                ? "Used as is: no clone, no git init. An existing worktree stays a worktree."
+                ? folderIs === "notgit"
+                  ? "Used as is: no clone. An existing worktree stays a worktree."
+                  : "Used as is: no clone, no git init. An existing worktree stays a worktree."
                 : kind === "existing"
                   ? "A local Git repository. Its worktrees no session is in are listed below: pick one to start there, or remove the ones you no longer need (their branches stay)."
                   : "A local Git repository. The worktree goes in PenguPool's own folder; the repository's folder is left as it is."

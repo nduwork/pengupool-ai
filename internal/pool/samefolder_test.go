@@ -53,4 +53,11 @@ func TestASecondSessionInOneFolderAsksFirst(t *testing.T) {
 	if err := launch(false); err != nil || spawned != 2 {
 		t.Fatalf("a folder whose session exited: err %v, spawned %d", err, spawned)
 	}
+	// Still starting (its worker hasn't answered, so the record isn't running yet): the folder is busy too.
+	mark := &startMark{id: "b", cwd: dir, name: "beta"}
+	p.starting.Store(mark, true)
+	if err := launch(false); err == nil || !strings.Contains(err.Error(), "beta is already working in this folder") || spawned != 2 {
+		t.Fatalf("a session starting there: err %v, spawned %d", err, spawned)
+	}
+	p.starting.Delete(mark)
 }
