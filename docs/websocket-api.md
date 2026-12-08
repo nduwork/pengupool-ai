@@ -7,7 +7,7 @@ this PenguPool, so keep it on machines you own. On the PenguPool machine,
 prints the app URL, and the token is the part after `#token=`.
 
 This API answers only on the PenguPool machine itself (or through an SSH port forward to it).
-From anywhere else only `/api/healthz` answers.
+From anywhere else only `/api/healthz`, asked by the bound address, answers.
 
 Connect to `ws://127.0.0.1:7787/ws?token=<owner token>` on the PenguPool machine. Every WebSocket message is one binary frame: a 17-byte big-endian header, then the
 payload.
