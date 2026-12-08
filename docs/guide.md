@@ -119,7 +119,9 @@ uses the Keychain, so saving works on Linux too. **Forget password** removes it.
 
 **Opening an SSH host.** PenguPool must already run there: install it, run `pengupool-ai serve` in
 `tmux` on the host, and paste the signed-in link it prints into Settings → **SSH hosts** → **Paste
-sign-in link**. The app keeps the link's token in memory only, never on disk on either machine, so
+sign-in link**. If that machine runs the PenguPool app instead, its Settings → **SSH hosts** → **This
+window in a browser** → **Copy sign-in link** copies the same link; paste it into **Paste sign-in link**
+here, not into a browser. The app keeps the link's token in memory only, never on disk on either machine, so
 after either host restarts you paste the link again. The app never installs, updates or restarts
 PenguPool on an SSH host. Anything shown in a terminal or `tmux`, including the sign-in link `pengupool-ai serve` prints, is readable by agents and other programs running as you, and the link stays good until the host restarts. A browser keeps its sign-in in the tab's `sessionStorage`, which Chromium writes to its profile on disk, so a browser on the machine where your agents run is readable to them too.
 
@@ -131,6 +133,13 @@ seconds, or when the app quits, if nothing else was copied; a clipboard manager 
 Clipboard may keep a copy). The token is never put in a link, so it stays out of the
 browser's history. While it is on the clipboard or shown on screen, programs running as you can read
 it, like the link `serve` prints; it changes each time that host starts.
+
+In the app's window on this machine, **Copy sign-in link** copies the whole signed-in link
+(`http://127.0.0.1:PORT/#token=…`, the form `pengupool-ai serve` prints), for another PenguPool app's
+SSH hosts → **Paste sign-in link**, so you don't type the address and paste the token apart. It is
+cleared from the clipboard like the token. Don't open it in a browser: a browser keeps links in its
+history. It is not offered in an SSH host's window or in a browser, where the address may be a
+forward's port, not the host's own.
 
 **After an upgrade to 0.13.0.** Earlier releases kept these secrets in the macOS Keychain or in key
 files. On its first start 0.13.0 clears them instead of moving them: a decision model's `keychain:`

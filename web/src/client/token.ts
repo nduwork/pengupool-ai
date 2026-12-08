@@ -36,3 +36,11 @@ export function saveToken(token: string): void {
     // Storage blocked: the tab still signs in, until it reloads.
   }
 }
+
+/** Copy sign-in link is offered only in the desktop app's window on this machine: there the main
+ * process holds this host's own loopback address. In an SSH host's window that address is this
+ * machine's forward, and in a browser it is whatever port the browser came in on (an ssh -L forward,
+ * say), so a link built there could send a remote host's token to another port on that host. */
+export function offersSignInLink(bridge: { environment: unknown; copySignIn?: unknown } | undefined): boolean {
+  return bridge !== undefined && bridge.environment === null && bridge.copySignIn !== undefined;
+}

@@ -13,6 +13,7 @@ import { pathToFileURL } from "node:url";
 
 import { Host, storeDir, userEnv, type Environment, type HostConnection } from "./host";
 import { notices } from "./notices";
+import { signInLink } from "./hostversion";
 import { secretClip } from "./secretclip";
 import { bundleOf, installScript, isUpdateImage } from "./update";
 
@@ -40,6 +41,9 @@ let envId: string | null = null;
 let envName = "";
 /** The SSH host's page is showing: a failed reconnect then never swaps this machine's host in under it. */
 let remoteShown = false;
+/** Bumped by each switch (switchTo): a connect answer from before one is stale. A connect that falls
+ *  back to this machine switches to it too, so the page reloads with this machine's environment. */
+let switches = 0;
 const envPath = (): string => join(app.getPath("userData"), "environment.json");
 
 function loadEnv(): void {
@@ -66,16 +70,17 @@ export const EXIT_UNAUTHORIZED = 4;
 /** The connection for the current environment: this machine's host, or the SSH host's through its forward. */
 async function connect(): Promise<HostConnection | null> {
   const id = envId;
+  const gen = switches; // a switch meanwhile makes this call's answer stale
   const local = await host.ensure();
-  if (envId !== id) return null; // switched meanwhile: that switch's page connects for itself
+  if (switches !== gen) return null; // switched meanwhile: that switch's page connects for itself
   if (id === null || local === null) return local;
   try {
     const c = await host.rpc<HostConnection>("node.connect", { id });
-    if (envId !== id) return null;
+    if (switches !== gen) return null;
     remoteShown = true;
     return c;
   } catch (e) {
-    if (envId !== id) return null;
+    if (switches !== gen) return null; // switched away meanwhile: this failure is not the current environment's
     // A reconnect under the SSH host's page: no answer now (the renderer tries again), never this
     // machine's host in its place. Only a switch or a start falls back to this machine.
     // A refused sign-in (the host restarted, so its token changed) is not retried: it can't succeed until
@@ -96,8 +101,10 @@ async function connect(): Promise<HostConnection | null> {
       return null;
     }
     const failed = envId;
-    envId = null;
-    saveEnv();
+    // This machine, as a switch: the page reloads, so its environment (preload's) is this machine's
+    // too, not the SSH host's name and forward. The answer to this call then goes to the page being
+    // replaced, which the switch drops.
+    switchTo(null);
     void dialog.showMessageBox({
       type: "warning",
       message: "Could not switch to the SSH host",
@@ -268,14 +275,20 @@ function serveRenderer(): void {
 let shuttingDown = false; // after the owner's Shut down: never start a host again before quitting
 
 function ipc(): void {
+  // current is the connection of the environment that is current now: an answer for one the owner
+  // switched away from meanwhile (a slow SSH connect) is dropped, not kept under the new environment.
+  // connect()'s fall back to this machine (a first SSH connect that failed) is a switch: the page reloads.
   ipcMain.handle("host:connection", async () => {
     if (shuttingDown) return null;
+    const gen = switches;
+    let c: HostConnection | null = null;
     try {
-      current = await connect();
+      c = await connect();
     } catch (e) {
       dialog.showErrorBox("PenguPool could not start its host", String(e));
-      current = null;
     }
+    if (switches !== gen) return null;
+    current = c;
     return current;
   });
   ipcMain.handle("host:shutdown", async () => {
@@ -286,7 +299,9 @@ function ipc(): void {
   ipcMain.handle("host:restart", async () => {
     if (shuttingDown) return null;
     await host.restart();
-    current = await connect();
+    const gen = switches;
+    const c = await connect();
+    if (switches === gen) current = c;
     win?.webContents.reload();
     return current;
   });
@@ -311,11 +326,15 @@ function ipc(): void {
     return r.canceled ? null : (r.filePaths[0] ?? null);
   });
   ipcMain.on("shell:openExternal", (_e, url: string) => openExternal(String(url)));
-  // Settings › SSH hosts › This window in a browser › Copy token: the token of the host this window
-  // uses, which main holds; the renderer names no text, so it can't put anything else there.
-  ipcMain.handle("clipboard:copySecret", () => {
-    if (current === null) throw new Error("no host connected");
-    secret.copy(current.token);
+  // Settings › SSH hosts › This window in a browser › Copy token, and (this machine's window only) Copy
+  // sign-in link: from the connection main holds, never from the page, so the renderer can't choose
+  // what goes on the clipboard. This machine's window copies its own host's (a fresh probe, never
+  // whatever current last held); an SSH host's window copies the token of the host it shows.
+  ipcMain.handle("clipboard:copySignIn", async (_e, what: unknown) => {
+    if (what === "link" && envId !== null) throw new Error("the sign-in link is offered for this machine's host only");
+    const c = envId === null ? await host.probe() : current;
+    if (c === null || c.token === "") throw new Error("no host to copy for");
+    secret.copy(what === "link" ? signInLink(c.url, c.token) : c.token);
   });
   ipcMain.on("shell:reveal", (_e, path: string) => {
     if (envId !== null || typeof path !== "string" || !path.startsWith("/")) return;
@@ -373,6 +392,7 @@ function installUpdate(dmg: string): void {
 }
 
 function switchTo(id: string | null, name = ""): void {
+  switches++;
   remoteShown = false;
   envId = id;
   envName = id === null ? "" : name;

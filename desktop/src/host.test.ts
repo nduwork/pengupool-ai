@@ -5,7 +5,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
 
-import { hostOutdated, isStoreDaemon, readHostVersion } from "./hostversion.ts";
+import { hostOutdated, isStoreDaemon, readHostVersion, signInLink } from "./hostversion.ts";
 
 test("hostOutdated: only the bundled build is current", () => {
   assert.equal(hostOutdated("pengupool 0.8.0+abc (protocol v1)", "pengupool 0.8.0+abc (protocol v1)"), false);
@@ -222,4 +222,26 @@ test("Host.rpc: the CLI's exit status goes with its error", async () => {
     else process.env.PENGUPOOL_HOME = prevHome;
     rmSync(dir, { recursive: true, force: true });
   }
+});
+
+test("signInLink is the link pengupool-ai serve prints, which SSH hosts › Paste sign-in link takes", () => {
+  for (const url of ["http://127.0.0.1:7787", "http://127.0.0.1:7787/", "http://127.0.0.1:7787//"]) {
+    assert.equal(signInLink(url, "tok_ABC-123"), "http://127.0.0.1:7787/#token=tok_ABC-123");
+  }
+});
+
+// A connect answer is dropped only when a switch happened meanwhile (switchTo bumps switches), not on
+// envId alone: switching away and back leaves envId the same. A first SSH connect that fails falls back
+// to this machine through switchTo(null), so the page reloads with this machine's environment (its
+// name, Copy sign-in link) and connects to it. The main process can't run here, so this checks its source.
+test("only a switch makes a connect answer stale, and the fall back to this machine is one", async () => {
+  const { readFileSync } = await import("node:fs");
+  const main = readFileSync(join(import.meta.dirname, "main.ts"), "utf8");
+  const switchTo = main.slice(main.indexOf("function switchTo("), main.indexOf("\n}\n", main.indexOf("function switchTo(")));
+  assert.match(switchTo, /switches\+\+/, "switchTo must mark the switch");
+  assert.equal((main.match(/switches\+\+/g) ?? []).length, 1, "only switchTo marks a switch");
+  assert.doesNotMatch(main, /envId (!|=)== id\b/, "an answer's staleness is a switch, not envId");
+  const fallback = main.slice(main.indexOf("const failed = envId;"), main.indexOf("Could not switch to the SSH host"));
+  assert.match(fallback, /switchTo\(null\)/, "the fall back to this machine reloads the page as a switch");
+  assert.doesNotMatch(fallback, /envId = null/, "not a bare envId reset that leaves the page on the SSH host's environment");
 });
