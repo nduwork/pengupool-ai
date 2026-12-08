@@ -23,7 +23,7 @@ import (
 )
 
 // Version of the prototype. It is not the protocol version; that is protocol.Version.
-const Version = "0.13.2"
+const Version = "0.13.3"
 
 const help = `usage: pengupool <command> [options]
 
