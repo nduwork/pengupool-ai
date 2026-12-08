@@ -181,7 +181,7 @@ func runHost(name string, args []string, printLink bool) error {
 	}
 	dir := storeDir(*storeFlag)
 	if lanInConfig(dir) {
-		logf("Local network was removed; ignoring network.lan in config.json; use Tailscale Serve")
+		logf("Local network was removed; ignoring network.lan in config.json; reach the host through an SSH port forward")
 	}
 
 	// The default port may belong to another store's host (or anything else): fall back to a free
@@ -265,15 +265,12 @@ func runHost(name string, args []string, printLink bool) error {
 		RPC:        pl.RPC,
 		OwnerInput: pl.OwnerInput,
 		InSession:  pl.InAgentSession,
-		PhoneHosts: func() []string { return phoneHosts(st.Config().Network.Tailscale) },
 		ChildEnv:   pl.ChildEnv,
 	})
 	if err != nil {
 		return err
 	}
 	pool.HTTPAddr = srv.HTTPAddr
-	go pl.HealTailscaleServe(ctx)  // re-serve after a port change; owner's home only
-	go pl.WatchTailscaleServe(ctx) // then keep Serve and its name current, every minute
 
 	serveErr := make(chan error, 1)
 	go func() { serveErr <- srv.Serve(ctx) }()
@@ -330,13 +327,6 @@ func runHost(name string, args []string, printLink bool) error {
 	case err := <-serveErr:
 		return err
 	}
-}
-
-// phoneHosts are the Host names a phone or remote device may use: the Tailscale Serve name set up
-// in Settings.
-func phoneHosts(serve string) []string {
-	serve = strings.TrimPrefix(strings.TrimPrefix(serve, "https://"), "http://")
-	return []string{strings.TrimSuffix(serve, "/")}
 }
 
 // lanInConfig reports a config.json that still turns on Local network, a setting since removed.

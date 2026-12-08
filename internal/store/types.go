@@ -141,7 +141,6 @@ type Config struct {
 	Version   int            `json:"version"`
 	UpdatedAt time.Time      `json:"updated_at"`
 	Decision  DecisionConfig `json:"decision"`
-	Network   Network        `json:"network"`
 	// AgentModels is the old Claude-on-Ollama setting: read once (pool.MigrateAgentModels), then dropped.
 	AgentModels *AgentModels `json:"agent_models,omitempty"`
 	// OllamaDefault: New session starts on Claude Code (Ollama), moved from the old "every Claude
@@ -235,14 +234,6 @@ type RemovedProvider struct {
 	Format string `json:"format"`
 	Model  string `json:"model,omitempty"`
 	Active bool   `json:"active,omitempty"`
-}
-
-// Network holds the phone connection endpoints the owner saved.
-type Network struct {
-	Tailscale string `json:"tailscale,omitempty"`
-	// ServePort is the daemon port PenguPool last pointed Tailscale Serve at. Only a Serve route
-	// to this port is PenguPool's to re-point; another app's route is left alone.
-	ServePort string `json:"serve_port,omitempty"`
 }
 
 // Clone returns a deep copy, so callers can never mutate store state by holding a pointer.

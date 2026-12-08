@@ -30,8 +30,8 @@ import (
 //   - the previous reply showed the item's id and its question as it stands (quoted), so the owner
 //     saw what they answered; and that reply showed no other item, or the owner's prompt names this
 //     one by its whole id.
-// An ask is recorded "owner via <ancestor>" with the owner's words, and settles once (answerAsk), so a
-// phone answer racing it leaves one answer. A check-in's answer is typed into the member as its next
+// An ask is recorded "owner via <ancestor>" with the owner's words, and settles once (answerAsk), so an
+// answer in the app racing it leaves one answer. A check-in's answer is typed into the member as its next
 // prompt, credited to the owner, through checkinAnswer's own path and guards; the gate records the
 // ancestor (AnsweredVia). Harness permission prompts are out of scope.
 

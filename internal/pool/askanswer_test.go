@@ -282,7 +282,7 @@ func TestAskAnswerForOwner(t *testing.T) {
 	p.requireOwnerInput = true
 }
 
-// A phone answer racing the lead's leaves exactly one answer.
+// An answer in the app racing the lead's leaves exactly one answer.
 func TestAskAnswerForOwnerRace(t *testing.T) {
 	p, _ := twoTeams(t)
 	p.requireOwnerInput = true

@@ -132,7 +132,7 @@ func doctorChecks(home string, getenv func(string) string) []doctorCheck {
 		}
 		cs = append(cs, doctorCheck{c, strings.TrimSpace(strings.SplitN(v, "\n", 2)[0]) + " (" + path + ")", false})
 	}
-	cs = append(cs, doctorCheck{"Compass", "your rules reach it only when typed in the app's terminal or in `pengupool attach`; prompts typed through the phone, Claude's own remote control, or recalled with the arrow keys do not", false})
+	cs = append(cs, doctorCheck{"Compass", "your rules reach it only when typed in the app's terminal or in `pengupool attach`; prompts typed through Claude's own remote control, or recalled with the arrow keys do not", false})
 	return cs
 }
 

@@ -63,13 +63,12 @@ type NodeManager interface {
 
 // Pool is the domain service behind every pool request.
 type Pool struct {
-	serveMu sync.Mutex // serialises Tailscale Serve changes: settings clicks and the start-up heal
-	st      *store.Store
-	hub     *hub.Hub
-	exe     string
-	env     []string
-	logf    func(string, ...any)
-	nodes   NodeManager
+	st    *store.Store
+	hub   *hub.Hub
+	exe   string
+	env   []string
+	logf  func(string, ...any)
+	nodes NodeManager
 
 	mu                sync.Mutex
 	permErr           map[string]string            // agent -> why its permission rules could not be written, guarded by mu
@@ -139,22 +138,19 @@ type Pool struct {
 	// testScreen stands in for the hub's followed screens in tests.
 	testScreen func(id string) (string, bool)
 	// testSend stands in for delivering text to a session in tests, testKeys for typing into one.
-	testSend     func(id, text string) error
-	testNotice   func(id, text string) error // stands in for a wording notice's delivery (wordingAtIdle)
-	testKeys     func(id, keys string) error
-	serveKick    chan struct{}            // wakes the Serve watchdog now (settings.serveCheck)
-	serveWatchMu sync.Mutex               // guards serveWatch
-	serveWatch   serveWatchResult         // the watchdog's last round
-	db           *agentdb.DB              // agents.db: the Compass and logs; nil if it could not open
-	formMu       sync.Mutex               // formation changes apply one at a time
-	saving       sync.Map                 // worktree (real path) → a Commit, push and remove running there: one at a time
-	starting     sync.Map                 // *startMark → true, from spawn's first check until the hub records it running
-	startMu      sync.Mutex               // held by spawn from its mark to its folder check, and by a clone's removal from its check of the marks to the end
-	madeMu       sync.Mutex               // counts and makes agent-made cards one at a time (agentworktree.go)
-	keysDir      string                   // Options.KeyDir: empty means the store's secrets folder
-	hubNotes     atomic.Pointer[[]string] // what the last library sync or helper migration left undone, for the Helper hub
-	setupDone    chan struct{}            // closed once secrets v1's clean setup is over (its Keychain deletes run in the background)
-	keySaveMu    sync.Mutex               // one API key write, delete or provider save at a time: a delete never races a save that names the key
+	testSend   func(id, text string) error
+	testNotice func(id, text string) error // stands in for a wording notice's delivery (wordingAtIdle)
+	testKeys   func(id, keys string) error
+	db         *agentdb.DB              // agents.db: the Compass and logs; nil if it could not open
+	formMu     sync.Mutex               // formation changes apply one at a time
+	saving     sync.Map                 // worktree (real path) → a Commit, push and remove running there: one at a time
+	starting   sync.Map                 // *startMark → true, from spawn's first check until the hub records it running
+	startMu    sync.Mutex               // held by spawn from its mark to its folder check, and by a clone's removal from its check of the marks to the end
+	madeMu     sync.Mutex               // counts and makes agent-made cards one at a time (agentworktree.go)
+	keysDir    string                   // Options.KeyDir: empty means the store's secrets folder
+	hubNotes   atomic.Pointer[[]string] // what the last library sync or helper migration left undone, for the Helper hub
+	setupDone  chan struct{}            // closed once secrets v1's clean setup is over (its Keychain deletes run in the background)
+	keySaveMu  sync.Mutex               // one API key write, delete or provider save at a time: a delete never races a save that names the key
 
 	reposCache atomic.Pointer[ghRepos] // the GitHub account's repositories
 	// syncFor is the sync repository checked this run (private, writable) and the account's
@@ -189,8 +185,8 @@ func New(o Options) *Pool {
 		env = withUserPath(agentEnv(os.Environ()), os.Getenv("HOME"))
 	}
 	p := &Pool{
-		triageErr: triageUnchecked, serveKick: make(chan struct{}, 1),
-		st: o.Store, hub: o.Hub, exe: o.Exe, env: env, logf: logf, nodes: o.Nodes, version: o.Version, shutdown: o.Shutdown, keysDir: o.KeyDir,
+		triageErr: triageUnchecked,
+		st:        o.Store, hub: o.Hub, exe: o.Exe, env: env, logf: logf, nodes: o.Nodes, version: o.Version, shutdown: o.Shutdown, keysDir: o.KeyDir,
 		msgSock: map[string]claudeInbox{}, crossOK: map[sessionPair]time.Time{}, injected: map[string]map[string]string{},
 		lastInput: map[string]time.Time{}, pending: map[string][]protocol.TeamMessage{},
 		ownerEnter: map[string][]credit{}, requireOwnerInput: o.RequireOwnerInput,
@@ -468,7 +464,6 @@ func (p *Pool) handlers() map[string]handler {
 		"secrets.list":          bind(p.secretsList),
 		"secrets.set":           bind(p.secretsSet),
 		"secrets.delete":        bind(p.secretsDelete),
-		"settings.tailscale":    bind(p.settingsTailscale),
 		"settings.get":          bind(p.settingsGet),
 		"triage.status":         bind(p.triageStatus),
 		"settings.save":         bind(p.settingsSave),
@@ -477,7 +472,6 @@ func (p *Pool) handlers() map[string]handler {
 		"sync.now":              bind(p.syncNow),
 		"sync.repos":            bind(p.syncRepos),
 		"sync.compact":          bind(p.syncCompact),
-		"settings.serveCheck":   bind(p.settingsServeCheck),
 		"backup.get":            bind(p.syncGet), // the old names, kept one release
 		"backup.set":            bind(p.syncSet),
 		"backup.now":            bind(p.syncNow),

@@ -29,8 +29,8 @@ const help = `usage: pengupool <command> [options]
 
   daemon [--store DIR] [--http ADDR]
         run the host: state, sessions, browser app, on loopback only (--http takes a
-        loopback address; ":PORT" means 127.0.0.1:PORT). Other devices reach the device
-        API through Tailscale Serve.
+        loopback address; ":PORT" means 127.0.0.1:PORT). Reach it from another machine
+        through an SSH port forward.
   serve [--store DIR] [--http ADDR]
         the host in the foreground for a browser with no desktop app (a Linux server): once it
         listens it prints the signed-in link (its token changes each time) to this terminal, never

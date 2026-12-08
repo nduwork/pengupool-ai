@@ -28,7 +28,7 @@ func descendsFrom(pid, ancestor int) (yes, known bool) {
 // owner's account, so another agent could name a session that is not its own (the LEAD's, a member
 // of another team). The daemon reads the calling process from the socket and takes the request only
 // when that process descends from the named session's worker. A caller that is not an agent (the
-// owner token, the phone) is not checked; the phone gets only its own requests (RPC).
+// owner token) is not checked.
 // A unix caller whose process cannot be found (it connected, forked and exited) is refused where the
 // process tree can be read.
 // ponytail: a session on another node (its worker's pid is not ours) is taken as before, and so is

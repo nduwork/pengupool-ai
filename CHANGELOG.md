@@ -4,7 +4,8 @@ Every PenguPool AI release, newest first. Each entry describes that release as i
 
 ## Unreleased
 
-- **The Muse app connection is removed.** PenguPool no longer pairs phones running the Muse app: Settings › Muse app, the device API under `/api/muse/v1`, the team sheet's **Allow iOS access** switch, the Muse companion under `tools/muse` and the Phone access page are gone. A phone paired earlier gets `404`; PenguPool drops the paired devices it kept in `config.json` the next time it saves its settings. Questions, check-ins and approvals are answered in the app. Settings › Tailscale and Tailscale Serve stay as they were. The owner WebSocket API for agent clients is now documented in [docs/websocket-api.md](docs/websocket-api.md).
+- **The Muse app connection is removed.** PenguPool no longer pairs phones running the Muse app: Settings › Muse app, the device API under `/api/muse/v1`, the team sheet's **Allow iOS access** switch, the Muse companion under `tools/muse` and the Phone access page are gone. Questions, check-ins and approvals are answered in the app. The owner WebSocket API for agent clients is now documented in [docs/websocket-api.md](docs/websocket-api.md).
+- **Settings › Tailscale is removed.** PenguPool no longer sets up or watches Tailscale Serve, and it answers only on this machine or through an SSH port forward. SSH hosts never used it: they need only a host they can reach. PenguPool leaves your Tailscale configuration alone. If you turned Serve on from PenguPool and no longer want it, run `tailscale serve status` to see the route and `tailscale serve --https=443 off` (or `--http=80 off`) to turn it off. The paired devices and the Serve name in `config.json`, and each team's iOS access, are dropped the next time PenguPool saves them, so going back to 0.13.3 after that means pairing the phone and setting up Serve again.
 
 ## 0.13.3
 

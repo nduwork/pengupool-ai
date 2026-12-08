@@ -59,22 +59,6 @@ func holdsStore(dir string) bool {
 	return false
 }
 
-// IsHomeDefault reports whether dir is the owner's real store: PENGUPOOL_HOME must be unset and dir
-// must resolve to DefaultDir. Work that reaches outside the store (Tailscale Serve)
-// runs only then, so a throwaway daemon never touches the owner's machine setup.
-func IsHomeDefault(dir string) bool {
-	if os.Getenv("PENGUPOOL_HOME") != "" {
-		return false
-	}
-	want := DefaultDir()
-	cdir, cerr := filepath.EvalSymlinks(filepath.Clean(dir))
-	cwant, werr := filepath.EvalSymlinks(filepath.Clean(want))
-	if cerr != nil || werr != nil {
-		return filepath.Clean(dir) == filepath.Clean(want)
-	}
-	return cdir == cwant
-}
-
 // Store is the single writer of one PenguPool home directory.
 type Store struct {
 	dir string

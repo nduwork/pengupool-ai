@@ -16,7 +16,7 @@ import (
 // that session through the app or the owner's terminal (the gateway knows: only they present the
 // host's token, and not from inside an agent), shortly before. Each submission pays for one prompt of
 // the same text, so an agent can post nothing the owner did not type.
-// ponytail: a prompt typed outside PenguPool (Claude's own remote control, the phone), recalled with
+// ponytail: a prompt typed outside PenguPool (Claude's own remote control), recalled with
 // the arrow keys, completed from a menu or edited with cursor keys pays nothing and is treated as a
 // teammate's words: it teaches the Compass nothing until it is typed in the app.
 

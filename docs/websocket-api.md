@@ -7,7 +7,7 @@ this PenguPool, so keep it on machines you own. On the PenguPool machine,
 prints the app URL, and the token is the part after `#token=`.
 
 This API answers only on the PenguPool machine itself (or through an SSH port forward to it).
-Through Tailscale Serve, only `/api/healthz` answers; everything else is `404`.
+From anywhere else only `/api/healthz` answers.
 
 Connect to `ws://127.0.0.1:7787/ws?token=<owner token>` on the PenguPool machine. Every WebSocket message is one binary frame: a 17-byte big-endian header, then the
 payload.
@@ -35,7 +35,7 @@ Then:
   `state.delta` whenever something changes.
 - **App requests** go as `{"id":"4","type":"<request>","params":{…}}` and are answered with the same
   `type` and a `result`, or with `{"type":"error","code":…,"message":…}`. For example:
-  `settings.get` and `settings.save` (`{"tailscale":"https://mac.tail1234.ts.net"}`).
+  `settings.get` and `settings.save` (`{"agent_permissions":"allowed"}`).
 - **Read a session's screen.** Send `{"id":"5","type":"session.attach","session_id":"01a1…","channel":1}`.
   You get `session.attached`, then `snapshot.begin`, one or more snapshot frames (type 5, channel 1)
   that redraw the current screen as terminal bytes, and `snapshot.end`. After that, output frames

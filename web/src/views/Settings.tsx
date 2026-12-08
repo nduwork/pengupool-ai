@@ -1,4 +1,4 @@
-import { Bot, Check, Copy, ExternalLink, Eye, EyeOff, GitBranch, KeyRound, Loader2, Lock, MonitorUp, RefreshCw, RotateCw, Server, Settings2, Sparkles, Terminal, Waypoints, X } from "lucide-react";
+import { Bot, Check, Copy, ExternalLink, Eye, EyeOff, GitBranch, KeyRound, Loader2, Lock, MonitorUp, RefreshCw, RotateCw, Server, Settings2, Sparkles, Terminal, X } from "lucide-react";
 import { useEffect, useState, type ReactElement, type ReactNode } from "react";
 import { toast } from "sonner";
 
@@ -22,7 +22,7 @@ import { Environment, KeyPicker, SecretsNotice } from "./Environment";
 
 // Settings, one subpanel per topic: General (the host, updates, terminal history, the daily backup),
 // Agents (which are installed, Claude Code on Ollama), Environment (the API keys), Decision model,
-// GitHub (the account and sync), Tailscale and SSH hosts.
+// GitHub (the account and sync) and SSH hosts.
 
 // [id, label, icon]
 const SECTIONS: Array<[string, string, ReactElement]> = [
@@ -31,7 +31,6 @@ const SECTIONS: Array<[string, string, ReactElement]> = [
   ["environment", "Environment", <KeyRound key="e" />],
   ["models", "Decision model", <Sparkles key="p" />],
   ["github", "GitHub", <GitBranch key="g" />],
-  ["tailscale", "Tailscale", <Waypoints key="t" />],
   ["nodes", "SSH hosts", <Server key="n" />],
 ];
 
@@ -68,7 +67,6 @@ export function Settings(): ReactElement {
             {section === "environment" ? <Environment /> : null}
             {section === "models" ? <Providers /> : null}
             {section === "github" ? <GitHub /> : null}
-            {section === "tailscale" ? <Tailscale /> : null}
             {section === "nodes" ? <Nodes /> : null}
           </div>
         </div>
@@ -464,10 +462,7 @@ function Providers(): ReactElement {
 }
 
 interface SettingsResp {
-  network: { tailscale?: string };
   bound?: string;
-  tailscale_name?: string;
-  tailscale_error?: string;
   store: string;
   executable: string;
   version?: string;
@@ -531,55 +526,6 @@ function TerminalHistory(): ReactElement {
           ))}
         </Select>
       </Row>
-    </div>
-  );
-}
-
-/** Tailscale: Serve over the owner's tailnet, and the setup checklist. */
-const HTTP_WARNING = "Plain HTTP over the tailnet: traffic is WireGuard-encrypted but not TLS. Use HTTPS if your tailnet has certificates.";
-
-function Tailscale(): ReactElement {
-  const app = useApp();
-  const [n, setN] = useState(0);
-  useEffect(() => void app.call("settings.serveCheck"), [app]); // the Serve watchdog looks now
-  const [switching, setSwitching] = useState(false); // one Serve switch at a time: a second click would queue behind it and time out
-  const s = useSettings(n);
-  if (s === null) return <p className="text-label text-faint">Loading…</p>;
-  const serve = async (params: Record<string, unknown>, done: (r: Record<string, string>) => void): Promise<void> => {
-    setSwitching(true);
-    try {
-      const r = await app.call<Record<string, string>>("settings.save", params);
-      if (r !== undefined) done(r);
-    } finally {
-      setSwitching(false);
-      setN((x) => x + 1);
-    }
-  };
-  return (
-    <div>
-      <H title="Tailscale">Serve this machine over your private tailnet with Tailscale Serve. PenguPool never uses Funnel.</H>
-      <Card className="mb-4 px-4">
-        <Row title="Tailscale" hint={s.tailscale_name !== undefined ? `This machine is ${s.tailscale_name} on your tailnet. Serve uses your private tailnet only, never Funnel.` : s.tailscale_error}>
-          <Button
-            disabled={s.tailscale_name === undefined || switching}
-            onClick={() =>
-              serve({ tailscale: `https://${s.tailscale_name}`, enable_serve_https: true }, (r) => toast(r.serve_error ?? (r.serve || "Tailscale Serve enabled")))
-            }
-          >
-            {s.network.tailscale !== undefined && s.network.tailscale !== "" && !s.network.tailscale.startsWith("http://") ? "Serving" : "Serve over HTTPS"}
-          </Button>
-          <Button
-            disabled={s.tailscale_name === undefined || switching}
-            onClick={() =>
-              serve({ tailscale: `http://${s.tailscale_name}`, enable_serve_http: true }, (r) => toast(r.serve_http_error ?? `Tailscale Serve (HTTP) enabled. ${HTTP_WARNING}`))
-            }
-          >
-            {s.network.tailscale !== undefined && s.network.tailscale.startsWith("http://") ? "Serving (HTTP)" : "Serve over HTTP"}
-          </Button>
-        </Row>
-        {s.network.tailscale?.startsWith("http://") === true && <p className="text-label text-faint pb-3">{HTTP_WARNING}</p>}
-      </Card>
-      <TailscaleChecklist rev={n} onChanged={() => setN(n + 1)} />
     </div>
   );
 }
@@ -1705,64 +1651,6 @@ function Sync(): ReactElement {
         ) : null}
       </Card>
     </div>
-  );
-}
-
-/** One row of Settings › Tailscale's checklist (settings.tailscale). */
-type TailscaleCheck = { id: string; label: string; ok: boolean; detail: string; fix?: { kind: "link" | "button"; label: string; url?: string; action?: string } };
-
-function TailscaleChecklist({ rev, onChanged }: { rev: number; onChanged: () => void }): ReactElement {
-  const app = useApp();
-  const [approveUrl, setApproveUrl] = useState<string | null>(null);
-  const [checks, setChecks] = useState<TailscaleCheck[]>([]);
-  // Its own request: the checks run the Tailscale CLI, which must not slow every settings read.
-  useEffect(() => {
-    void app.call<TailscaleCheck[]>("settings.tailscale").then((r) => setChecks(r ?? []));
-  }, [rev]);
-  if (checks.length === 0) return <></>;
-  return (
-    <Card className="mb-4 px-4">
-      <div className="border-b border-border py-3">
-        <p className="text-label font-medium">Tailscale checklist</p>
-        <p className="text-caption text-muted-foreground">Each step in order. Serve points at this app over your tailnet only, never Funnel.</p>
-      </div>
-      {checks.map((c) => (
-        <Row key={c.id} title={c.label} hint={c.ok ? c.detail : c.detail}>
-          {c.ok ? (
-            <Badge tone="success">ok</Badge>
-          ) : c.fix === undefined ? null : c.fix.kind === "link" ? (
-            <Button size="sm" onClick={() => window.open(c.fix?.url, "_blank", "noopener")}>
-              {c.fix.label}
-            </Button>
-          ) : c.fix.action === "serve" ? (
-            <Button
-              size="sm"
-              onClick={async () => {
-                setApproveUrl(null);
-                const r = await app.call<{ serve?: string; serve_error?: string; serve_approve_url?: string }>("settings.save", { enable_serve: true });
-                if (r === undefined) return;
-                if (r.serve_approve_url !== undefined) setApproveUrl(r.serve_approve_url);
-                else toast(r.serve_error ?? r.serve ?? "Serve updated");
-                onChanged();
-              }}
-            >
-              {c.fix.label}
-            </Button>
-          ) : (
-            <Button size="sm" onClick={() => onChanged()}>
-              {c.fix.label}
-            </Button>
-          )}
-        </Row>
-      ))}
-      {approveUrl !== null ? (
-        <div className="py-3">
-          <Button size="sm" onClick={() => window.open(approveUrl, "_blank", "noopener")}>
-            Approve in Tailscale
-          </Button>
-        </div>
-      ) : null}
-    </Card>
   );
 }
 

@@ -94,9 +94,6 @@ type Options struct {
 	// A connection from such a process is not the owner's terminal, whatever token it sends: an agent
 	// can read the token file and unset the variable the CLI looks at.
 	InSession func(pid int) bool
-	// PhoneHosts are extra Host names accepted on the HTTP listener (the Tailscale Serve name).
-	// Through them, as from any non-loopback address, only the health check answers.
-	PhoneHosts func() []string
 }
 
 // Caller identifies the connection behind a pool request.
@@ -311,7 +308,7 @@ func LoopbackAddr(addr string) (string, error) {
 	if ip := net.ParseIP(host); ip != nil && ip.IsLoopback() {
 		return addr, nil
 	}
-	return "", fmt.Errorf("listen address %s is not loopback; PenguPool opens no listener on the local network: keep it on loopback and reach it from other devices through Tailscale Serve", addr)
+	return "", fmt.Errorf("listen address %s is not loopback; PenguPool opens no listener on the local network: keep it on loopback and reach it from another machine through an SSH port forward", addr)
 }
 
 // takeOverSocket prepares path for a unix listener. A leftover socket that refuses a connection is
@@ -696,7 +693,7 @@ func (s *Server) handler() http.Handler {
 // host (DNS rebinding) must never reach the daemon.
 func (s *Server) hostGuard(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if !hostAllowed(r, s.HTTPAddr()) && !s.phoneHost(r) && !tunneled(r) {
+		if !hostAllowed(r, s.HTTPAddr()) && !tunneled(r) {
 			http.Error(w, "forbidden host", http.StatusForbidden)
 			return
 		}
@@ -721,9 +718,9 @@ func (s *Server) hostGuard(next http.Handler) http.Handler {
 }
 
 // local reports a request from this machine itself, or an SSH forward to it: a loopback peer that
-// did not come through a proxy. Tailscale Serve proxies the tailnet from loopback and passes the
-// client's Host on, so its forwarding headers, not the Host, give it away; a local client that
-// sends them only shuts itself out. A raw TCP forward to the port carries no headers, so it is
+// did not come through a proxy. A local reverse proxy (Tailscale Serve, nginx) forwards from loopback
+// and passes the client's Host on, so its forwarding headers, not the Host, give it away; a local
+// client that sends them only shuts itself out. A raw TCP forward to the port carries no headers, so it is
 // local, like an SSH forward: whoever sets one up opens the app to its far end (still token-gated).
 func (s *Server) local(r *http.Request) bool {
 	peer, _, err := net.SplitHostPort(r.RemoteAddr)
@@ -732,23 +729,7 @@ func (s *Server) local(r *http.Request) bool {
 	for _, h := range []string{"X-Forwarded-For", "X-Forwarded-Host", "Forwarded", "X-Real-Ip"} {
 		proxied = proxied || len(r.Header.Values(h)) > 0
 	}
-	return err == nil && ip != nil && ip.IsLoopback() && !proxied && !s.phoneHost(r)
-}
-
-func (s *Server) phoneHost(r *http.Request) bool {
-	if s.opts.PhoneHosts == nil {
-		return false
-	}
-	host := r.Host
-	if h, _, err := net.SplitHostPort(r.Host); err == nil {
-		host = h
-	}
-	for _, h := range s.opts.PhoneHosts() {
-		if h != "" && strings.EqualFold(h, host) {
-			return true
-		}
-	}
-	return false
+	return err == nil && ip != nil && ip.IsLoopback() && !proxied
 }
 
 // tunneled reports a request that arrived over an SSH port forward from the app on another machine:

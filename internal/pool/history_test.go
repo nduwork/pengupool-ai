@@ -12,7 +12,7 @@ import (
 	"github.com/nduwork/pengupool-ai/internal/store"
 )
 
-// The history a phone may read never carries a credential the agent saw or typed.
+// The history an app client reads never carries a credential the agent saw or typed.
 func TestHistoryLeavesOutSecrets(t *testing.T) {
 	st, err := store.Open(t.TempDir())
 	if err != nil {

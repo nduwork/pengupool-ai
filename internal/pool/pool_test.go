@@ -860,7 +860,7 @@ func TestFormationLeadAndGoal(t *testing.T) {
 }
 
 // TestOwnerActionsAreTheOwners: from the unix socket (agents) only an agent's own requests pass;
-// approvals are decided in the app or on the phone, never by an agent.
+// approvals are decided in the app, never by an agent.
 func TestOwnerActionsAreTheOwners(t *testing.T) {
 	st, err := store.Open(t.TempDir())
 	if err != nil {
@@ -2558,4 +2558,13 @@ func TestSyncWaitsForARepository(t *testing.T) {
 	if _, err := p.syncCompact(ctx, struct{}{}); err == nil || !strings.Contains(err.Error(), "local clone is of me/my-record") {
 		t.Fatalf("compact on another repository's clone: %v", err)
 	}
+}
+
+func testPool(t *testing.T) *Pool {
+	t.Helper()
+	st, err := store.Open(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	return New(Options{Store: st, Exe: "pengupool"})
 }
