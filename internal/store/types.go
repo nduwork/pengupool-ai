@@ -141,7 +141,6 @@ type Config struct {
 	Version   int            `json:"version"`
 	UpdatedAt time.Time      `json:"updated_at"`
 	Decision  DecisionConfig `json:"decision"`
-	Network   Network        `json:"network"`
 	// AgentModels is the old Claude-on-Ollama setting: read once (pool.MigrateAgentModels), then dropped.
 	AgentModels *AgentModels `json:"agent_models,omitempty"`
 	// OllamaDefault: New session starts on Claude Code (Ollama), moved from the old "every Claude
@@ -149,9 +148,6 @@ type Config struct {
 	OllamaDefault bool `json:"ollama_default,omitempty"`
 	// Sync shares the Compass and the helpers' experience through a private GitHub repository.
 	Sync Sync `json:"sync"`
-	// MuseDevices are paired Muse app devices: name, token hash, created and last seen. Tokens
-	// themselves are shown once and never stored.
-	MuseDevices []MuseDevice `json:"muse_devices,omitempty"`
 	// Backup is Sync's old name: read when there is no "sync", and written beside it for one release so a downgrade keeps the settings.
 	Backup *Sync `json:"backup,omitempty"`
 	// CatalogRepo is the Helper hub's Git URL; empty means the default hub.
@@ -238,14 +234,6 @@ type RemovedProvider struct {
 	Format string `json:"format"`
 	Model  string `json:"model,omitempty"`
 	Active bool   `json:"active,omitempty"`
-}
-
-// Network holds the phone connection endpoints the owner saved.
-type Network struct {
-	Tailscale string `json:"tailscale,omitempty"`
-	// ServePort is the daemon port PenguPool last pointed Tailscale Serve at. Only a Serve route
-	// to this port is PenguPool's to re-point; another app's route is left alone.
-	ServePort string `json:"serve_port,omitempty"`
 }
 
 // Clone returns a deep copy, so callers can never mutate store state by holding a pointer.
@@ -352,14 +340,4 @@ func DefaultConfig(now time.Time) Config {
 		Version:   Version,
 		UpdatedAt: now.UTC(),
 	}
-}
-
-// MuseDevice is one paired Muse app device: the token lives only as a hash.
-type MuseDevice struct {
-	Name      string `json:"name"`
-	TokenHash string `json:"token_hash"`
-	CreatedAt string `json:"created_at"`
-	// RepairedAt is when the device was last re-paired: given a new token under the same name.
-	RepairedAt string `json:"repaired_at,omitempty"`
-	LastSeen   string `json:"last_seen,omitempty"`
 }

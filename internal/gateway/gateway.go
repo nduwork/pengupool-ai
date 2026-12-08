@@ -84,13 +84,6 @@ type Options struct {
 	// ChildEnv is the environment of the programs the gateway runs (git status and diff): the host's,
 	// minus any decision key variable. Nil means the host's own.
 	ChildEnv func() []string
-	// MuseWait is closed when the device API's waiting asks may have changed, so a waiting /next
-	// answers at once. It may be nil: /next then looks again every museNextTick.
-	MuseWait func() <-chan struct{}
-	// MuseRefused hears each refused device-API request: reason wrong_host or unknown_token, the
-	// Host asked for, the SHA-256 of the token sent (to tell a revoked one; never kept) and the
-	// device's name when the token named one.
-	MuseRefused func(reason, host, tokenHash, device string)
 	// OwnerInput, when set, is told that the owner submitted a prompt in a session: the keystrokes of
 	// the app's own connection (/ws with the host's token). Not the terminal CLI's: on one account an
 	// agent can reparent a process away from its session (( cmd & )) and run the CLI from outside every
@@ -101,10 +94,6 @@ type Options struct {
 	// A connection from such a process is not the owner's terminal, whatever token it sends: an agent
 	// can read the token file and unset the variable the CLI looks at.
 	InSession func(pid int) bool
-	// PhoneHosts are extra Host names accepted on the HTTP listener (the Tailscale Serve name).
-	// Through them, as from any non-loopback address, only the device API and the health check
-	// answer.
-	PhoneHosts func() []string
 }
 
 // Caller identifies the connection behind a pool request.
@@ -116,11 +105,6 @@ type Caller struct {
 	// holds: on /ws, or in hello on the unix socket from outside every agent's process tree (the
 	// app's own CLI calls). Agents' CLI calls arrive on the unix socket without it.
 	Owner bool
-	// Phone: a paired device on /api/muse/v1 (see Device).
-	Phone bool
-	// Device: the paired Muse device name, when Phone came with a valid
-	// device token on /api/muse/v1. Empty otherwise.
-	Device string
 	// PeerPID is the process on the other end of a unix-socket connection (0 if unknown or not a
 	// unix socket). An agent's CLI call is a descendant of its session's worker.
 	PeerPID int
@@ -324,7 +308,7 @@ func LoopbackAddr(addr string) (string, error) {
 	if ip := net.ParseIP(host); ip != nil && ip.IsLoopback() {
 		return addr, nil
 	}
-	return "", fmt.Errorf("listen address %s is not loopback; PenguPool opens no listener on the local network: keep it on loopback and reach it from other devices through Tailscale Serve", addr)
+	return "", fmt.Errorf("listen address %s is not loopback; PenguPool opens no listener on the local network: keep it on loopback and reach it from another machine through an SSH port forward", addr)
 }
 
 // takeOverSocket prepares path for a unix listener. A leftover socket that refuses a connection is
@@ -701,7 +685,6 @@ func (s *Server) handler() http.Handler {
 	mux.HandleFunc("/api/healthz", s.handleHealthz)
 	mux.HandleFunc("/ws", s.handleWS)
 	s.workspaceRoutes(mux)
-	s.museRoutes(mux)
 	mux.HandleFunc("/", s.handleStatic)
 	return s.hostGuard(mux)
 }
@@ -710,16 +693,12 @@ func (s *Server) handler() http.Handler {
 // host (DNS rebinding) must never reach the daemon.
 func (s *Server) hostGuard(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if !hostAllowed(r, s.HTTPAddr()) && !s.phoneHost(r) && !tunneled(r) {
-			if strings.HasPrefix(path.Clean(r.URL.Path), "/api/muse/v1/") { // a device at an old or wrong address
-				name, _ := s.museDeviceName(museBearer(r))
-				s.museRefused("wrong_host", r.Host, "", name)
-			}
+		if !hostAllowed(r, s.HTTPAddr()) && !tunneled(r) {
 			http.Error(w, "forbidden host", http.StatusForbidden)
 			return
 		}
-		// The network gets the device API only; the app and its owner routes stay on this machine.
-		if p := path.Clean(r.URL.Path); !s.local(r) && p != "/api/healthz" && !strings.HasPrefix(p, "/api/muse/v1/") {
+		// The network gets the health check only; the app and its owner routes stay on this machine.
+		if p := path.Clean(r.URL.Path); !s.local(r) && p != "/api/healthz" {
 			http.NotFound(w, r)
 			return
 		}
@@ -739,9 +718,9 @@ func (s *Server) hostGuard(next http.Handler) http.Handler {
 }
 
 // local reports a request from this machine itself, or an SSH forward to it: a loopback peer that
-// did not come through a proxy. Tailscale Serve proxies the tailnet from loopback and passes the
-// client's Host on, so its forwarding headers, not the Host, give it away; a local client that
-// sends them only shuts itself out. A raw TCP forward to the port carries no headers, so it is
+// did not come through a proxy. A local reverse proxy (Tailscale Serve, nginx) forwards from loopback
+// and passes the client's Host on, so its forwarding headers, not the Host, give it away; a local
+// client that sends them only shuts itself out. A raw TCP forward to the port carries no headers, so it is
 // local, like an SSH forward: whoever sets one up opens the app to its far end (still token-gated).
 func (s *Server) local(r *http.Request) bool {
 	peer, _, err := net.SplitHostPort(r.RemoteAddr)
@@ -750,23 +729,7 @@ func (s *Server) local(r *http.Request) bool {
 	for _, h := range []string{"X-Forwarded-For", "X-Forwarded-Host", "Forwarded", "X-Real-Ip"} {
 		proxied = proxied || len(r.Header.Values(h)) > 0
 	}
-	return err == nil && ip != nil && ip.IsLoopback() && !proxied && !s.phoneHost(r)
-}
-
-func (s *Server) phoneHost(r *http.Request) bool {
-	if s.opts.PhoneHosts == nil {
-		return false
-	}
-	host := r.Host
-	if h, _, err := net.SplitHostPort(r.Host); err == nil {
-		host = h
-	}
-	for _, h := range s.opts.PhoneHosts() {
-		if h != "" && strings.EqualFold(h, host) {
-			return true
-		}
-	}
-	return false
+	return err == nil && ip != nil && ip.IsLoopback() && !proxied
 }
 
 // tunneled reports a request that arrived over an SSH port forward from the app on another machine:

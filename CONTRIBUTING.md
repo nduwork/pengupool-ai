@@ -93,10 +93,10 @@ branch here, and the tests run on that branch's pull request: they run on the ma
 | Package | Role |
 | --- | --- |
 | `cmd/pengupool` | The CLI and the host daemon entry point |
-| `internal/pool` | PenguPool's domain: repositories, sessions, teams, helpers, the Compass, triage, the Muse app API |
+| `internal/pool` | PenguPool's domain: repositories, sessions, teams, helpers, the Compass, triage |
 | `internal/harness` | How each agent is launched, resumed and hooked; the agent permission rules |
 | `internal/hub`, `internal/session`, `internal/vt` | Workers: one PTY per session, its terminal state, adoption after a host restart |
-| `internal/gateway` | The daemon's front door: unix socket, HTTP and WebSocket, the Muse device API |
+| `internal/gateway` | The daemon's front door: unix socket, HTTP and WebSocket |
 | `internal/store` | Durable state as JSON in the store (`store.DefaultDir`: `~/.pengupool-ai`, an existing `~/.pengupool-ai/v2`, or `$PENGUPOOL_HOME/v2`) |
 | `internal/agentdb` | The record: Compass lines, helpers' journals, gates (SQLite) |
 | `internal/decision` | The System One triage client |
@@ -104,7 +104,6 @@ branch here, and the tests run on that branch's pull request: they run on the ma
 | `internal/pool/skilltemplate` | Templates shipped inside helpers; changing them changes the product |
 | `web/` | The React app (Vite, Tailwind, Radix) |
 | `desktop/` | The Electron shell |
-| `tools/muse/` | The Muse app guide and the Muse companion |
 
 ## Pull requests
 

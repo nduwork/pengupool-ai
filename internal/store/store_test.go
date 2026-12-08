@@ -1,6 +1,7 @@
 package store
 
 import (
+	"bytes"
 	"encoding/json"
 	"errors"
 	"os"
@@ -198,7 +199,7 @@ func TestSaveConfigRoundTrip(t *testing.T) {
 		t.Fatal(err)
 	}
 	cfg := st.Config()
-	cfg.Network.Tailscale = "https://mac.tail1.ts.net"
+	cfg.CatalogRepo = "https://example.com/hub.git"
 	if err := st.SaveConfig(cfg); err != nil {
 		t.Fatal(err)
 	}
@@ -206,8 +207,8 @@ func TestSaveConfigRoundTrip(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if got := reopened.Config().Network; got != cfg.Network {
-		t.Fatalf("got %+v, want %+v", got, cfg.Network)
+	if got := reopened.Config().CatalogRepo; got != cfg.CatalogRepo {
+		t.Fatalf("got %q, want %q", got, cfg.CatalogRepo)
 	}
 }
 
@@ -279,25 +280,27 @@ func TestRetiredHelpersDropAtLoad(t *testing.T) {
 		t.Fatalf("skills = %+v", sk)
 	}
 }
-func TestSaveConfigKeepsMuseDevices(t *testing.T) {
-	st, err := Open(t.TempDir())
+
+// A config from before the Muse app and the Serve setup were removed loads, and the next save drops
+// its paired devices and its Serve name and port.
+func TestOldMuseDevicesDropped(t *testing.T) {
+	dir := t.TempDir()
+	old := `{"version":1,"network":{"tailscale":"https://mac.tail1.ts.net","serve_port":"7787"},"muse_devices":[{"name":"phone","token_hash":"h","created_at":"2026-01-01T00:00:00Z"}]}`
+	if err := os.WriteFile(filepath.Join(dir, ConfigFile), []byte(old), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	st, err := Open(dir)
+	if err != nil {
+		t.Fatalf("an old config with paired devices: %v", err)
+	}
+	if err := st.UpdateConfig(func(*Config) error { return nil }); err != nil {
+		t.Fatal(err)
+	}
+	raw, err := os.ReadFile(filepath.Join(dir, ConfigFile))
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := st.UpdateConfig(func(c *Config) error {
-		c.MuseDevices = []MuseDevice{{Name: "phone1", TokenHash: "h"}}
-		return nil
-	}); err != nil {
-		t.Fatal(err)
-	}
-	stale := st.Config()
-	if err := st.UpdateConfig(func(c *Config) error { c.MuseDevices = nil; return nil }); err != nil {
-		t.Fatal(err)
-	}
-	if err := st.SaveConfig(stale); err != nil {
-		t.Fatal(err)
-	}
-	if d := st.Config().MuseDevices; len(d) != 0 {
-		t.Fatalf("revoked device came back: %+v", d)
+	if bytes.Contains(raw, []byte("muse_devices")) || bytes.Contains(raw, []byte("token_hash")) || bytes.Contains(raw, []byte("tail1")) {
+		t.Fatalf("the saved config kept the paired devices or the Serve setup: %s", raw)
 	}
 }

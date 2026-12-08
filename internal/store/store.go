@@ -59,22 +59,6 @@ func holdsStore(dir string) bool {
 	return false
 }
 
-// IsHomeDefault reports whether dir is the owner's real store: PENGUPOOL_HOME must be unset and dir
-// must resolve to DefaultDir. Work that reaches outside the store (Tailscale Serve)
-// runs only then, so a throwaway daemon never touches the owner's machine setup.
-func IsHomeDefault(dir string) bool {
-	if os.Getenv("PENGUPOOL_HOME") != "" {
-		return false
-	}
-	want := DefaultDir()
-	cdir, cerr := filepath.EvalSymlinks(filepath.Clean(dir))
-	cwant, werr := filepath.EvalSymlinks(filepath.Clean(want))
-	if cerr != nil || werr != nil {
-		return filepath.Clean(dir) == filepath.Clean(want)
-	}
-	return cdir == cwant
-}
-
 // Store is the single writer of one PenguPool home directory.
 type Store struct {
 	dir string
@@ -278,14 +262,12 @@ func (s *Store) update(fn func(*State) error) error {
 }
 
 // UpdateConfig applies fn to a copy of the config under the store lock and, on success, writes it
-// atomically: a read-modify-write that cannot lose a concurrent change (a revoked Muse device stays
-// revoked). The device list and the decision model's map and list are copied; fn must not mutate
-// other shared maps in place.
+// atomically: a read-modify-write that cannot lose a concurrent change. The decision model's map and
+// list are copied; fn must not mutate other shared maps in place.
 func (s *Store) UpdateConfig(fn func(*Config) error) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	next := s.cfg
-	next.MuseDevices = append([]MuseDevice(nil), s.cfg.MuseDevices...)
 	next.Decision.Providers = maps.Clone(next.Decision.Providers) // fn may edit them in place
 	next.Decision.Removed = slices.Clone(next.Decision.Removed)
 	if err := fn(&next); err != nil {
@@ -302,14 +284,11 @@ func (s *Store) UpdateConfig(fn func(*Config) error) error {
 	return nil
 }
 
-// SaveConfig writes config.json atomically. It keeps the paired Muse devices as they are now: a caller
-// holding an older copy (a settings or backup save racing a revoke) can never bring a revoked device
-// back. Devices change only through UpdateConfig. It replaces the rest of the config whole: a caller
+// SaveConfig writes config.json atomically. It replaces the config whole: a caller
 // that read it earlier would undo any change made since, so the pool edits through UpdateConfig.
 func (s *Store) SaveConfig(cfg Config) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	cfg.MuseDevices = s.cfg.MuseDevices
 	cfg.Version = Version
 	cfg.UpdatedAt = time.Now().UTC()
 	// For the release of the rename the settings are written under both keys, so a downgrade keeps them.

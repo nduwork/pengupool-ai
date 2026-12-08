@@ -47,4 +47,4 @@ The commands in this table can be allowed without a prompt (see
 each call either way: requests that change teams, approvals or the Compass come from agents only as
 requests you answer.
 
-For the phone and agent-client APIs, see [Phone access](phone.md).
+For agent clients, see [the owner WebSocket API](websocket-api.md).

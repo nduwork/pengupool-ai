@@ -282,7 +282,7 @@ func TestAskAnswerForOwner(t *testing.T) {
 	p.requireOwnerInput = true
 }
 
-// A phone answer racing the lead's leaves exactly one answer.
+// An answer in the app racing the lead's leaves exactly one answer.
 func TestAskAnswerForOwnerRace(t *testing.T) {
 	p, _ := twoTeams(t)
 	p.requireOwnerInput = true
@@ -324,10 +324,10 @@ func TestAskAnswerForOwnerRace(t *testing.T) {
 			defer wg.Done()
 			_, errs[0] = p.askAnswerFor(ctx, askAnswerForIn{SessionID: lead, ID: id, Option: 1})
 		}()
-		go func() { defer wg.Done(); _, errs[1] = p.answerAsk(id, "No", "owner's phone") }()
+		go func() { defer wg.Done(); _, errs[1] = p.answerAsk(id, "No", "owner") }()
 		wg.Wait()
 		if (errs[0] == nil) == (errs[1] == nil) {
-			t.Fatalf("want exactly one answer: lead %v, phone %v", errs[0], errs[1])
+			t.Fatalf("want exactly one answer: lead %v, app %v", errs[0], errs[1])
 		}
 		a, _ := p.approval(id)
 		if want := map[bool]string{true: "Yes", false: "No"}[errs[0] == nil]; a.Answer != want {

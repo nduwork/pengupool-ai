@@ -57,7 +57,7 @@ func TestBindSession(t *testing.T) {
 	if err := p.bindSession(me, req("webaaaaaaaaa")); err != nil { // no pid recorded: cannot tell
 		t.Errorf("session without a pid refused: %v", err)
 	}
-	for _, c := range []gateway.Caller{{PeerPID: os.Getpid(), Owner: true}, {PeerPID: os.Getpid(), Owner: true, Unix: true}, {PeerPID: os.Getpid(), Phone: true}, {}} {
+	for _, c := range []gateway.Caller{{PeerPID: os.Getpid(), Owner: true}, {PeerPID: os.Getpid(), Owner: true, Unix: true}, {}} {
 		if err := p.bindSession(c, req("leadaaaaaaaa")); err != nil {
 			t.Errorf("%+v refused: %v", c, err)
 		}
@@ -82,10 +82,6 @@ func TestBindSession(t *testing.T) {
 				t.Errorf("%+v was taken as an agent", c)
 			}
 		}
-	}
-	// a phone is never an agent: without a paired device it reaches nothing
-	if _, err := p.RPC(t.Context(), gateway.Caller{Phone: true}, "search", req("leadaaaaaaaa")); err == nil || !strings.Contains(err.Error(), "for the owner") {
-		t.Errorf("a phone called an agent request: %v", err)
 	}
 	// through RPC: search as the lead from a process that is not the lead's
 	if _, err := p.RPC(t.Context(), me, "search", req("leadaaaaaaaa")); err == nil || !strings.Contains(err.Error(), "does not come from session") {

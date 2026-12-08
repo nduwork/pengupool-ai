@@ -83,7 +83,7 @@ func (p *Pool) teamStart(ctx context.Context, in teamStartIn) (any, error) {
 		names = append(names, sk.Name)
 	}
 	team := protocol.Team{ID: protocol.NewID(), Name: firstNonEmpty(repo.Name, "team") + ": " + strings.Join(names, ", "), State: "active",
-		Harness: agent, RepoID: repo.ID, IOSAccess: true, CreatedAt: now()}
+		Harness: agent, RepoID: repo.ID, CreatedAt: now()}
 	if err := p.update(func(st *store.State) error { st.Domain.Teams = append(st.Domain.Teams, team); return nil }); err != nil {
 		return nil, err
 	}

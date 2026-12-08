@@ -2,6 +2,11 @@
 
 Every PenguPool AI release, newest first. Each entry describes that release as it shipped; later releases may have changed or removed what it describes. Downloads are on [GitHub Releases](https://github.com/nduwork/pengupool-ai/releases).
 
+## Unreleased
+
+- **The Muse app connection is removed.** PenguPool no longer pairs phones running the Muse app: Settings › Muse app, the device API under `/api/muse/v1`, the team sheet's **Allow iOS access** switch, the Muse companion under `tools/muse` and the Phone access page are gone. Questions, check-ins and approvals are answered in the app. The owner WebSocket API for agent clients is now documented in [docs/websocket-api.md](docs/websocket-api.md).
+- **Settings › Tailscale is removed.** PenguPool no longer sets up or watches Tailscale Serve, and it answers only on this machine or through an SSH port forward. SSH hosts never used it: they need only a host they can reach. PenguPool leaves your Tailscale configuration alone. If you turned Serve on from PenguPool and no longer want it, run `tailscale serve status` to see the route and `tailscale serve --https=443 off` (or `--http=80 off`) to turn it off. The paired devices and the Serve name in `config.json`, and each team's iOS access, are dropped the next time PenguPool saves them, so going back to 0.13.3 after that means pairing the phone and setting up Serve again.
+
 ## 0.13.3
 
 - **This window in a browser.** Settings › SSH hosts shows the address of the host this window uses and its sign-in token (hidden until **Show**), with **Copy token** and **Open in browser**. Open goes to the bare address, never a `#token=` link, so the token stays out of browser history; the browser's new sign-in page takes the pasted token or the whole link `serve` printed, and says so when a tab's saved sign-in stopped working because the host restarted. In the app, Copy token copies the app's own token and clears the clipboard after 30 seconds, or when the app quits, if nothing else was copied; a clipboard manager or Universal Clipboard may keep a copy. This brings back a way to open the app's host in a browser, which 0.13.1 removed with Host › Open in Browser.

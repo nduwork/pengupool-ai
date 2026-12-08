@@ -91,7 +91,7 @@ reads: the Compass. Only the owner's own words become Compass lines, and each li
 
 ## 5. The gateway model
 
-The owner talks to the Lead in natural, messy language, from the Mac or a paired phone app. The
+The owner talks to the Lead in natural, messy language, from the Mac. The
 Lead turns it into organized prompts for the team. The Lead plans and distributes the work. Results
 come back compressed: one decision for the owner at a time.
 

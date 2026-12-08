@@ -262,16 +262,6 @@ func TestHostOffersLostSessionsForRestore(t *testing.T) {
 	}
 }
 
-// The Serve name is the only phone host.
-func TestPhoneHosts(t *testing.T) {
-	if got := phoneHosts("https://mac.tail1.ts.net/"); !slices.Equal(got, []string{"mac.tail1.ts.net"}) {
-		t.Errorf("phoneHosts = %v", got)
-	}
-	if got := phoneHosts(""); !slices.Equal(got, []string{""}) {
-		t.Errorf("phoneHosts without Serve = %v", got)
-	}
-}
-
 // `ask "Q" --option A --option B`: options after the question are options, not words of it.
 func TestParseInterspersed(t *testing.T) {
 	fs := flag.NewFlagSet("ask", flag.ContinueOnError)
@@ -300,9 +290,7 @@ func TestLocalNetworkRemoved(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if got := st.Config().Network.Tailscale; got != "mac.tail1.ts.net" {
-		t.Errorf("config with network.lan did not load: tailscale = %q", got)
-	}
+	_ = st
 	for _, addr := range []string{"0.0.0.0:7787", "[::]:7787", "0:7787", "192.168.1.5:7787", "mac.local:7787", "[::ffff:0.0.0.0]:7787"} {
 		if err := cmdDaemon([]string{"--store", t.TempDir(), "--http", addr}); err == nil || !strings.Contains(err.Error(), "no listener on the local network") {
 			t.Errorf("--http %s: %v, want refused", addr, err)

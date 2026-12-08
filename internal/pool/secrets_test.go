@@ -170,11 +170,11 @@ func TestASessionNeverInheritsADecisionKey(t *testing.T) {
 	}
 }
 
-// No agent reaches a secret: every secrets.* call, node.connect and node.signin (a remote host's token) and
-// muse.pair (a device token) are refused from an agent session's CLI.
+// No agent reaches a secret: every secrets.* call, node.connect and node.signin (a remote host's token)
+// are refused from an agent session's CLI.
 func TestAgentsCannotReachSecrets(t *testing.T) {
 	p := testPool(t)
-	for _, typ := range []string{"secrets.list", "secrets.set", "secrets.delete", "node.connect", "node.signin", "muse.pair", "provider.save", "decision.providers"} {
+	for _, typ := range []string{"secrets.list", "secrets.set", "secrets.delete", "node.connect", "node.signin", "provider.save", "decision.providers"} {
 		for _, c := range []gateway.Caller{{}, {Kind: "cli"}} {
 			if _, err := p.RPC(context.Background(), c, typ, json.RawMessage(`{}`)); err == nil || !strings.Contains(err.Error(), "for the owner") {
 				t.Errorf("%s from an agent: %v", typ, err)

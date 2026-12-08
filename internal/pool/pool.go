@@ -63,13 +63,12 @@ type NodeManager interface {
 
 // Pool is the domain service behind every pool request.
 type Pool struct {
-	serveMu sync.Mutex // serialises Tailscale Serve changes: settings clicks and the start-up heal
-	st      *store.Store
-	hub     *hub.Hub
-	exe     string
-	env     []string
-	logf    func(string, ...any)
-	nodes   NodeManager
+	st    *store.Store
+	hub   *hub.Hub
+	exe   string
+	env   []string
+	logf  func(string, ...any)
+	nodes NodeManager
 
 	mu                sync.Mutex
 	permErr           map[string]string            // agent -> why its permission rules could not be written, guarded by mu
@@ -139,32 +138,19 @@ type Pool struct {
 	// testScreen stands in for the hub's followed screens in tests.
 	testScreen func(id string) (string, bool)
 	// testSend stands in for delivering text to a session in tests, testKeys for typing into one.
-	testSend        func(id, text string) error
-	testNotice      func(id, text string) error // stands in for a wording notice's delivery (wordingAtIdle)
-	testKeys        func(id, keys string) error
-	museMu          sync.Mutex                // guards the muse pairing/answer caches below
-	museCodes       map[string]*musePairCode  // one-time pairing codes
-	musePairFails   int                       // wrong codes since the last success: throttles guessing
-	musePairBlocked time.Time                 // pairing refused until then, after too many wrong codes
-	museAnswered    map[string]museAnswerDone // device\x00key -> first answer: replays return it
-	museInflight    map[string]bool           // device\x00key -> an answer still running
-	museWake        chan struct{}             // closed when the set of waiting asks may have changed (museChanged)
-	lastNext        map[string]string         // device -> the card museNext last logged for it
-	museRefused     []museRefusal             // the last museRefusedMax refused device-API requests, oldest first
-	museRevoked     []museRevokedHash         // the last museRefusedMax revoked token hashes, to tell revoked from unknown
-	serveKick       chan struct{}             // wakes the Serve watchdog now (settings.serveCheck)
-	serveWatchMu    sync.Mutex                // guards serveWatch
-	serveWatch      serveWatchResult          // the watchdog's last round
-	db              *agentdb.DB               // agents.db: the Compass and logs; nil if it could not open
-	formMu          sync.Mutex                // formation changes apply one at a time
-	saving          sync.Map                  // worktree (real path) → a Commit, push and remove running there: one at a time
-	starting        sync.Map                  // *startMark → true, from spawn's first check until the hub records it running
-	startMu         sync.Mutex                // held by spawn from its mark to its folder check, and by a clone's removal from its check of the marks to the end
-	madeMu          sync.Mutex                // counts and makes agent-made cards one at a time (agentworktree.go)
-	keysDir         string                    // Options.KeyDir: empty means the store's secrets folder
-	hubNotes        atomic.Pointer[[]string]  // what the last library sync or helper migration left undone, for the Helper hub
-	setupDone       chan struct{}             // closed once secrets v1's clean setup is over (its Keychain deletes run in the background)
-	keySaveMu       sync.Mutex                // one API key write, delete or provider save at a time: a delete never races a save that names the key
+	testSend   func(id, text string) error
+	testNotice func(id, text string) error // stands in for a wording notice's delivery (wordingAtIdle)
+	testKeys   func(id, keys string) error
+	db         *agentdb.DB              // agents.db: the Compass and logs; nil if it could not open
+	formMu     sync.Mutex               // formation changes apply one at a time
+	saving     sync.Map                 // worktree (real path) → a Commit, push and remove running there: one at a time
+	starting   sync.Map                 // *startMark → true, from spawn's first check until the hub records it running
+	startMu    sync.Mutex               // held by spawn from its mark to its folder check, and by a clone's removal from its check of the marks to the end
+	madeMu     sync.Mutex               // counts and makes agent-made cards one at a time (agentworktree.go)
+	keysDir    string                   // Options.KeyDir: empty means the store's secrets folder
+	hubNotes   atomic.Pointer[[]string] // what the last library sync or helper migration left undone, for the Helper hub
+	setupDone  chan struct{}            // closed once secrets v1's clean setup is over (its Keychain deletes run in the background)
+	keySaveMu  sync.Mutex               // one API key write, delete or provider save at a time: a delete never races a save that names the key
 
 	reposCache atomic.Pointer[ghRepos] // the GitHub account's repositories
 	// syncFor is the sync repository checked this run (private, writable) and the account's
@@ -199,12 +185,11 @@ func New(o Options) *Pool {
 		env = withUserPath(agentEnv(os.Environ()), os.Getenv("HOME"))
 	}
 	p := &Pool{
-		triageErr: triageUnchecked, serveKick: make(chan struct{}, 1),
-		st: o.Store, hub: o.Hub, exe: o.Exe, env: env, logf: logf, nodes: o.Nodes, version: o.Version, shutdown: o.Shutdown, keysDir: o.KeyDir,
+		triageErr: triageUnchecked,
+		st:        o.Store, hub: o.Hub, exe: o.Exe, env: env, logf: logf, nodes: o.Nodes, version: o.Version, shutdown: o.Shutdown, keysDir: o.KeyDir,
 		msgSock: map[string]claudeInbox{}, crossOK: map[sessionPair]time.Time{}, injected: map[string]map[string]string{},
 		lastInput: map[string]time.Time{}, pending: map[string][]protocol.TeamMessage{},
 		ownerEnter: map[string][]credit{}, requireOwnerInput: o.RequireOwnerInput,
-		museCodes: map[string]*musePairCode{}, museAnswered: map[string]museAnswerDone{}, museInflight: map[string]bool{},
 	}
 	p.loadInboxes()
 	p.expireStaleApprovals()
@@ -226,7 +211,6 @@ func New(o Options) *Pool {
 		ls, _ := db.Lines(p.owner(), "", "", 0)
 		p.sweepDropped(ls) // lines dropped before the Compass stopped keeping them
 	}
-	p.st.OnChange(p.museChanged) // approvals, asks, team asks and sessions all live in state
 	return p
 }
 
@@ -338,12 +322,10 @@ func (p *Pool) RPC(ctx context.Context, c gateway.Caller, typ string, params jso
 	if !ok {
 		return nil, protocol.Errorf(protocol.CodeUnsupported, "unsupported message type %q", typ)
 	}
-	// Default deny: everything is the owner's (the app, or the phone for its few requests) except
-	// what an agent does for itself. Agents' CLI calls arrive on the unix socket, which never counts
+	// Default deny: everything is the owner's (the app) except what an agent does for itself. Agents' CLI calls arrive on the unix socket, which never counts
 	// as the owner, so no agent can decide an approval, change the Compass or the team, or reconfigure
 	// the host, whatever it sends.
-	// A paired device is never an agent: its own requests only.
-	if !c.Owner && !(c.Phone && (typ == "muse.pair" || c.Device != "" && museAllowed[typ])) && !(agentAllowed[typ] && !c.Phone) {
+	if !c.Owner && !agentAllowed[typ] {
 		return nil, protocol.Errorf(protocol.CodeForbidden, "this is for the owner, in the PenguPool app")
 	}
 	if err := p.bindSession(c, params); err != nil {
@@ -360,7 +342,7 @@ var agentAllowed = map[string]bool{
 	"hook.event": true, "message.send": true, "team.request": true, "search": true, "memory.search": true, "experience.search": true, "experience.show": true,
 	"compass.word":         true, // an asked session words the owner's preference once (compassWord)
 	"decision.ask":         true, // asks the owner's decision model typed questions; it decides nothing for the owner
-	"ask.create":           true, // puts a question to the owner; only the owner or a paired device answers it
+	"ask.create":           true, // puts a question to the owner; only the owner answers it
 	"ask.wait":             true, // waits for the answer to the session's own ask
 	"ask.answer_for_owner": true, // carries the owner's own words in this session to a child's ask (askAnswerFor)
 	"ask.per_compass":      true, // asks the host to decide a subtree item from the owner's Compass; the host decides, not the agent
@@ -470,7 +452,6 @@ func (p *Pool) handlers() map[string]handler {
 		"team.close":            bind(p.teamClose),
 		"team.create":           bind(p.teamCreate),
 		"team.add_session":      bind(p.teamAddSession),
-		"team.policy":           bind(p.teamPolicy),
 		"message.send":          bind(p.messageSend),
 		"ask.settle":            bind(p.askSettle), // the owner's, from Needs you
 		"hook.event":            bind(p.hookEvent),
@@ -483,7 +464,6 @@ func (p *Pool) handlers() map[string]handler {
 		"secrets.list":          bind(p.secretsList),
 		"secrets.set":           bind(p.secretsSet),
 		"secrets.delete":        bind(p.secretsDelete),
-		"settings.tailscale":    bind(p.settingsTailscale),
 		"settings.get":          bind(p.settingsGet),
 		"triage.status":         bind(p.triageStatus),
 		"settings.save":         bind(p.settingsSave),
@@ -492,20 +472,6 @@ func (p *Pool) handlers() map[string]handler {
 		"sync.now":              bind(p.syncNow),
 		"sync.repos":            bind(p.syncRepos),
 		"sync.compact":          bind(p.syncCompact),
-		"muse.next":             museBoundary(p.museNext),
-		"muse.answer":           museBoundary(p.museAnswer),
-		"muse.say":              museBoundary(p.museSay),
-		"muse.sessions":         museBoundary(p.museSessions),
-		"muse.compass":          museBoundary(p.museCompass),
-		"muse.action":           museBoundary(p.museAction),
-		"muse.member":           museBoundary(p.museMember),
-		"muse.pair":             museBoundary(p.musePair),
-		"muse.pairCode":         p.musePairCode,
-		"muse.status":           museBoundary(p.museStatus),
-		"muse.connection":       p.museConnection,
-		"settings.serveCheck":   bind(p.settingsServeCheck),
-		"muse.devices":          p.museDevices,
-		"muse.revoke":           p.museRevoke,
 		"backup.get":            bind(p.syncGet), // the old names, kept one release
 		"backup.set":            bind(p.syncSet),
 		"backup.now":            bind(p.syncNow),

@@ -24,9 +24,6 @@ func TestDefaultDir(t *testing.T) {
 	if got := DefaultDir(); got != filepath.Join(base, "v2") {
 		t.Fatalf("existing v2 store: %s", got)
 	}
-	if !IsHomeDefault(filepath.Join(base, "v2")) || IsHomeDefault(base) {
-		t.Fatal("IsHomeDefault does not follow DefaultDir")
-	}
 	// The choice sticks (#172 review): state.json moved aside (as ErrCorrupt suggests) leaves config.json,
 	// still a store; a store in ~/.pengupool-ai wins over a v2 an older build makes later.
 	os.Rename(filepath.Join(base, "v2", "state.json"), filepath.Join(base, "v2", "state.json.moved"))

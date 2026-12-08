@@ -93,8 +93,7 @@ Choose **Start in a folder**, select a small demo repository and pick **Claude C
 the project and propose one small improvement, with a clear question for you before changing it.
 
 When it needs you (a question, a permission prompt, or a check-in at the end of a turn) it appears
-under the bell as **Waiting on you**, and as a notification. Answer the question there, or pair the
-Muse app and answer it from your phone: see [Phone access → Try it](phone.md#try-it). Permission prompts
+under the bell as **Waiting on you**, and as a notification. Answer the question there. Permission prompts
 are answered in the agent's terminal.
 
 Each agent uses its own default model; PenguPool passes one only when you set it. To start a session

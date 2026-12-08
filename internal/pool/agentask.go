@@ -16,8 +16,7 @@ import (
 
 // An agent's ask: a question the agent puts to the owner itself (`pengupool ask`), with optional
 // choices. It is an approval of kind ask, so it reaches the owner where the other asks do (the app's
-// Approvals, the Muse app's /next card) and is answered once, by the owner or a paired device, never
-// by an agent. The agent waits for the answer and gets it as data; one answered while it was not
+// Approvals) and is answered once, by the owner, never by an agent. The agent waits for the answer and gets it as data; one answered while it was not
 // waiting reaches it as a notice instead. One the owner leaves unanswered for askExpiry expires: the
 // agent is told, from its wait or as a notice, and goes on with a safe default of its own.
 
