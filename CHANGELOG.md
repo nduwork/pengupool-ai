@@ -2,7 +2,7 @@
 
 Every PenguPool AI release, newest first. Each entry describes that release as it shipped; later releases may have changed or removed what it describes. Downloads are on [GitHub Releases](https://github.com/nduwork/pengupool-ai/releases).
 
-## Unreleased
+## 0.13.4
 
 - **Copy sign-in link.** Settings › SSH hosts › This window in a browser has **Copy sign-in link** next to Copy token, in the app's window on this machine: the whole `http://127.0.0.1:PORT/#token=…` link of this machine's host, for another PenguPool app's SSH hosts › **Paste sign-in link**, so you no longer type the address and paste the token apart. The app copies it, like the token, from its own connection, not from the page, and takes it off the clipboard after 30 seconds or when it quits. It isn't offered in an SSH host's window or in a browser, where the address may be a forward's port.
 - **Switching environments quickly no longer shows the wrong host.** A slow connect to an SSH host that the owner switched away from (and even back to) no longer answers for the new page, and a first connect that fails falls back to this machine with the page reloaded as this machine's, not left showing the SSH host's name.
