@@ -14,7 +14,7 @@ contextBridge.exposeInMainWorld("pengupool", {
   pickFolder: () => ipcRenderer.invoke("dialog:pickFolder"),
   pathForFile: (file: File) => webUtils.getPathForFile(file),
   openExternal: (url: string) => ipcRenderer.send("shell:openExternal", url),
-  copySecret: (text: string) => ipcRenderer.invoke("clipboard:copySecret", text),
+  copySecret: () => ipcRenderer.invoke("clipboard:copySecret"),
   revealPath: (path: string) => ipcRenderer.send("shell:reveal", path),
   notify: (title: string, body: string, key?: string) => ipcRenderer.send("app:notify", title, body, key ?? ""),
   unnotify: (keys: string[]) => ipcRenderer.send("app:unnotify", keys),

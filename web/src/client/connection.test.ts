@@ -71,3 +71,26 @@ describe("Connection sign-in", () => {
     vi.unstubAllGlobals();
   });
 });
+
+describe("Connection sign-in, overlapping tries", () => {
+  it("a slower refusal of an earlier try can't put the page back to unauthorized over a later sign-in", async () => {
+    vi.stubGlobal("WebSocket", { OPEN: 1 });
+    vi.stubGlobal("window", { setTimeout, clearTimeout });
+    const c = new Connection({ baseURL: "http://127.0.0.1:1", token: "" });
+    const internals = c as unknown as { probeUnauthorized(): Promise<boolean>; open(): void; opts: { token: string } };
+    let answerFirst: (refused: boolean) => void = () => {};
+    let opened = 0;
+    internals.probeUnauthorized = () =>
+      internals.opts.token === "wrong" ? new Promise<boolean>((r) => (answerFirst = r)) : Promise.resolve(false);
+    internals.open = () => void opened++;
+    c.retarget("", "wrong");
+    c.retarget("", "right");
+    await vi.waitFor(() => expect(opened).toBe(1));
+    answerFirst(true);
+    await new Promise((r) => setTimeout(r, 0));
+    expect(c.status.status).not.toBe("unauthorized");
+    expect(opened).toBe(1);
+    c.stop();
+    vi.unstubAllGlobals();
+  });
+});

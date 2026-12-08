@@ -60,7 +60,9 @@ export function App(): ReactElement {
   const [refusals, setRefusals] = useState(0);
   useEffect(() => {
     if (info.status === "unauthorized") setRefusals((n) => n + 1);
-  }, [info]);
+    // A pasted token is kept for this tab only once the host took it.
+    if (info.status === "connected" && desktop === undefined) saveToken(connection.token);
+  }, [info, connection]);
   const [view, setView] = useState<SessionsView>(() => ({ rev: 0, epoch: "", sessions: [], domain: EMPTY_DOMAIN }));
   const [selected, setSelected] = useState<string | null>(null);
   const [, setAttachState] = useState<AttachState | null>(null);
@@ -417,10 +419,7 @@ export function App(): ReactElement {
       <Login
         stale={connection.token !== ""}
         refusals={refusals}
-        onSignIn={(token) => {
-          saveToken(token);
-          connection.retarget("", token);
-        }}
+        onSignIn={(token) => connection.retarget("", token)}
       />
     );
 

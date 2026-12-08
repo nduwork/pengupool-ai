@@ -601,12 +601,15 @@ function MuseApp({ openTailscale }: { openTailscale: () => void }): ReactElement
   );
 }
 
-/** Copies a sign-in token. The app takes it off the clipboard after 30 s if it is still there (any
- * program of this account can read the clipboard); a browser can't read the clipboard back to check,
- * so there the owner is asked to clear it. */
+/** Copies the sign-in token. The app copies its own (it names no text here) and takes it off the
+ * clipboard after 30 s or at quit, if it is still there; a browser can't read the clipboard back to
+ * check, so there the owner is asked to clear it. A clipboard manager or Universal Clipboard may keep
+ * a copy either way. */
 function copySecret(text: string): Promise<string> {
-  if (desktop?.copySecret !== undefined) return desktop.copySecret(text).then(() => "Sign-in token copied. The clipboard is cleared in 30 seconds.");
-  return navigator.clipboard.writeText(text).then(() => "Sign-in token copied. Clear your clipboard when you're done.");
+  if (desktop?.copySecret !== undefined)
+    return desktop.copySecret().then(() => "Sign-in token copied. The app clears the clipboard in 30 seconds; a clipboard manager may keep a copy.");
+  if (navigator.clipboard === undefined) return Promise.reject(new Error("no clipboard"));
+  return navigator.clipboard.writeText(text).then(() => "Sign-in token copied. Clear your clipboard when you're done; a clipboard manager may keep a copy.");
 }
 
 /** This window's host in a browser: its address, and the sign-in token masked until shown. The token

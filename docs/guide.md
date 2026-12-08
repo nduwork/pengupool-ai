@@ -127,7 +127,8 @@ PenguPool on an SSH host. Anything shown in a terminal or `tmux`, including the 
 address of the host this window uses (this machine's, or an SSH host's through its forward) and its
 sign-in token, hidden until you press **Show**. **Open in browser** opens the bare address; paste the
 token on its sign-in page (**Copy token** copies it, and the app clears it from the clipboard after 30
-seconds if nothing else was copied). The token is never put in a link, so it stays out of the
+seconds, or when the app quits, if nothing else was copied; a clipboard manager or Universal
+Clipboard may keep a copy). The token is never put in a link, so it stays out of the
 browser's history. While it is on the clipboard or shown on screen, programs running as you can read
 it, like the link `serve` prints; it changes each time that host starts.
 
