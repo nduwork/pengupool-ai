@@ -2,6 +2,10 @@
 
 Every PenguPool AI release, newest first. Each entry describes that release as it shipped; later releases may have changed or removed what it describes. Downloads are on [GitHub Releases](https://github.com/nduwork/pengupool-ai/releases).
 
+## Unreleased
+
+- **The guard on PenguPool's own files no longer blocks unrelated work.** An agent's edit anywhere whose text merely mentioned `agents.db` or `hub.token` (another project's `ribo-agents.db`, say) was refused as if it touched PenguPool's store. Now a file edit is judged by the file it changes, and a command by whether it names one of those files inside the store folder: by full path, through `~` or `$HOME`, or by name in a command that also names the store folder or runs in it. That also catches `~/…` and `$HOME/…` forms the old check missed.
+
 ## 0.13.4
 
 - **Copy sign-in link.** Settings › SSH hosts › This window in a browser has **Copy sign-in link** next to Copy token, in the app's window on this machine: the whole `http://127.0.0.1:PORT/#token=…` link of this machine's host, for another PenguPool app's SSH hosts › **Paste sign-in link**, so you no longer type the address and paste the token apart. The app copies it, like the token, from its own connection, not from the page, and takes it off the clipboard after 30 seconds or when it quits. It isn't offered in an SSH host's window or in a browser, where the address may be a forward's port.

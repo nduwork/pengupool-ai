@@ -625,7 +625,7 @@ func (p *Pool) toolGuards(s store.Session, payload []byte, pl map[string]any) (H
 	if name, _ := pl["tool_name"].(string); name == "SendMessage" {
 		return p.guardSendMessage(s, pl), true
 	}
-	if out, deny := p.guardStore(payload); deny {
+	if out, deny := p.guardStore(s, pl); deny {
 		return out, true
 	}
 	if out, deny := p.guardSkill(s, pl); deny {
@@ -641,20 +641,108 @@ func (p *Pool) toolGuards(s store.Session, payload []byte, pl map[string]any) (H
 	return HookOut{}, false
 }
 
-// guardStore refuses an agent's tool call that names the host's own files: agents.db (the Compass
-// and logs), the run logs, state.json (teams and approvals) and the host token. Those change only
-// through the host, which checks the owner's switches. ponytail: a name match; a command that
-// builds the path at run time gets past it. Running agents as another OS user is the hard boundary.
-func (p *Pool) guardStore(payload []byte) (HookOut, bool) {
-	text := string(payload)
-	dir := p.st.Dir()
-	for _, f := range []string{"agents.db", gateway.TokenFile, filepath.Join(dir, store.StateFile), filepath.Join(dir, store.LogsDir) + string(filepath.Separator)} {
-		if strings.Contains(text, f) {
-			return hookJSON(map[string]any{"hookSpecificOutput": map[string]any{
-				"hookEventName":            "PreToolUse",
-				"permissionDecision":       "deny",
-				"permissionDecisionReason": "PenguPool: the host's own files (" + f + ") change only through PenguPool. The record is PenguPool's: search it with `" + p.cli() + " search`.",
-			}}), true
+// guardStore refuses an agent's tool call that acts on the host's own files in its store folder:
+// agents.db (the Compass and logs, with its -wal and -shm), the run logs, state.json (teams and
+// approvals) and the old host token. Those change only through the host, which checks the owner's
+// switches. A file tool is judged by the path it acts on, resolved against the session's folder, never
+// by its text: an edit elsewhere that mentions agents.db (another project's ribo-agents.db, say) is
+// none of this guard's business. Any other tool (a shell command) is refused when its input names one
+// of those files inside the store: by full path, through ~ or $HOME, or by name in a command that also
+// names the store folder or runs in it. A command that only mentions a name is let through.
+// ponytail: a text match for commands; one that builds the path at run time gets past it. Running
+// agents as another OS user is the hard boundary.
+func (p *Pool) guardStore(s store.Session, pl map[string]any) (HookOut, bool) {
+	dir := filepath.Clean(p.st.Dir())
+	names := []string{"agents.db", filepath.Join(store.RunDir, gateway.TokenFile), store.StateFile, store.LogsDir + string(filepath.Separator)}
+	deny := func(n string) (HookOut, bool) {
+		f := filepath.Join(dir, n)
+		return hookJSON(map[string]any{"hookSpecificOutput": map[string]any{
+			"hookEventName":            "PreToolUse",
+			"permissionDecision":       "deny",
+			"permissionDecisionReason": "PenguPool: the host's own files (" + f + ") change only through PenguPool. The record is PenguPool's: search it with `" + p.cli() + " search`.",
+		}}), true
+	}
+	dirs := []string{dir}
+	if r := realPath(dir); r != dir {
+		dirs = append(dirs, r)
+	}
+	// The file a path names, if it is one of the host's own.
+	own := func(path string) string {
+		for _, d := range dirs {
+			for _, ap := range []string{path, realPath(path)} {
+				rel, err := filepath.Rel(d, ap)
+				if err != nil || rel == ".." || strings.HasPrefix(rel, ".."+string(filepath.Separator)) {
+					continue
+				}
+				for _, n := range names {
+					if strings.HasPrefix(rel, n) || rel+string(filepath.Separator) == n {
+						return n
+					}
+				}
+			}
+		}
+		return ""
+	}
+	in, _ := pl["tool_input"].(map[string]any)
+	named := false
+	for _, k := range []string{"file_path", "filePath", "notebook_path", "path", "file"} {
+		v, _ := in[k].(string)
+		if v == "" {
+			continue
+		}
+		if !filepath.IsAbs(v) {
+			if s.Cwd == "" {
+				continue
+			}
+			v = filepath.Join(s.Cwd, v)
+		}
+		named = true
+		if n := own(filepath.Clean(v)); n != "" {
+			return deny(n)
+		}
+	}
+	if name, _ := pl["tool_name"].(string); named && writesFiles(name) {
+		return HookOut{}, false // its content is text being written, not an action on the store
+	}
+	var text strings.Builder
+	var leaves func(v any)
+	leaves = func(v any) {
+		switch x := v.(type) {
+		case string:
+			text.WriteString(x)
+			text.WriteByte('\n')
+		case []any:
+			for _, e := range x {
+				leaves(e)
+			}
+		case map[string]any:
+			for _, e := range x {
+				leaves(e)
+			}
+		}
+	}
+	leaves(in)
+	t := text.String()
+	forms := append([]string{}, dirs...)
+	if home, err := os.UserHomeDir(); err == nil {
+		for _, d := range dirs {
+			if rest, ok := strings.CutPrefix(d, filepath.Clean(home)+string(filepath.Separator)); ok {
+				forms = append(forms, "~/"+rest, "$HOME/"+rest, "${HOME}/"+rest)
+			}
+		}
+	}
+	inStore := s.Cwd != "" && within(filepath.Clean(s.Cwd), dir)
+	for _, f := range forms {
+		inStore = inStore || strings.Contains(t, f)
+	}
+	for _, n := range names {
+		for _, f := range forms {
+			if strings.Contains(t, f+string(filepath.Separator)+n) {
+				return deny(n)
+			}
+		}
+		if inStore && strings.Contains(t, filepath.Base(strings.TrimSuffix(n, string(filepath.Separator)))) {
+			return deny(n)
 		}
 	}
 	return HookOut{}, false
