@@ -28,3 +28,9 @@ export function isStoreDaemon(cmd: string, store: string): boolean {
   const rest = cmd.slice(i + " --store ".length);
   return rest === store || rest.startsWith(store + " ");
 }
+
+/** The signed-in link, in the form pengupool-ai serve prints (http://127.0.0.1:PORT/#token=…), for
+ * another PenguPool app's Settings › SSH hosts › Paste sign-in link. */
+export function signInLink(url: string, token: string): string {
+  return `${url.replace(/\/+$/, "")}/#token=${token}`;
+}

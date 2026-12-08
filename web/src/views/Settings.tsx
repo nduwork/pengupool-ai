@@ -1,4 +1,4 @@
-import { Bot, Check, Copy, ExternalLink, Eye, EyeOff, GitBranch, KeyRound, Loader2, Lock, MonitorUp, RefreshCw, RotateCw, Server, Settings2, Sparkles, Terminal, X } from "lucide-react";
+import { Bot, Check, Copy, ExternalLink, Eye, EyeOff, GitBranch, KeyRound, Link2, Loader2, Lock, MonitorUp, RefreshCw, RotateCw, Server, Settings2, Sparkles, Terminal, X } from "lucide-react";
 import { useEffect, useState, type ReactElement, type ReactNode } from "react";
 import { toast } from "sonner";
 
@@ -10,6 +10,7 @@ import { SCROLLBACK_DEFAULT, clampScrollback } from "../components/termCache";
 import { Badge, Card, Input, Label, Select, Switch } from "../components/ui/controls";
 import { Sheet } from "../components/ui/dialog";
 import type { NodeView, Update } from "../protocol/domain";
+import { offersSignInLink } from "../client/token";
 import { cn, shortTime } from "../lib/utils";
 import { GitHubAccount } from "./GitHub";
 import { UpdateSheet, updateLine } from "./Update";
@@ -530,20 +531,25 @@ function TerminalHistory(): ReactElement {
   );
 }
 
-/** Copies the sign-in token. The app copies its own (it names no text here) and takes it off the
- * clipboard after 30 s or at quit, if it is still there; a browser can't read the clipboard back to
- * check, so there the owner is asked to clear it. A clipboard manager or Universal Clipboard may keep
- * a copy either way. */
-function copySecret(text: string): Promise<string> {
-  if (desktop?.copySecret !== undefined)
-    return desktop.copySecret().then(() => "Sign-in token copied. The app clears it after 30 seconds, unless you've copied something else; a clipboard manager may keep a copy.");
+/** Copies the sign-in token, or in the app's window on this machine the whole signed-in link. In the
+ * app the main process copies them from its own connection (the page names no text) and takes them off
+ * the clipboard after 30 s, or when it quits, if still there; a browser can't read the clipboard back
+ * to check, so there the owner is asked to clear it. A clipboard manager or Universal Clipboard may
+ * keep a copy either way. */
+function copySignIn(what: "token" | "link", token: string): Promise<string> {
+  const said = what === "link" ? "Sign-in link" : "Sign-in token";
+  if (desktop?.copySignIn !== undefined)
+    return desktop.copySignIn(what).then(() => `${said} copied. The app clears it after 30 seconds, unless you've copied something else; a clipboard manager may keep a copy.`);
   if (navigator.clipboard === undefined) return Promise.reject(new Error("no clipboard"));
-  return navigator.clipboard.writeText(text).then(() => "Sign-in token copied. Clear your clipboard when you're done; a clipboard manager may keep a copy.");
+  return navigator.clipboard.writeText(token).then(() => `${said} copied. Clear your clipboard when you're done; a clipboard manager may keep a copy.`);
 }
 
 /** This window's host in a browser: its address, and the sign-in token masked until shown. The token
  * is never put in a link (a browser keeps those in its history, which any program of this account can
- * read): Open opens the bare address, whose sign-in page takes the token Copy copies. It goes to no
+ * read): Open opens the bare address, whose sign-in page takes the token Copy copies. Copy sign-in
+ * link is for another PenguPool app's Paste sign-in link, and only in the app's window on this machine,
+ * where the address is this host's own loopback port: in an SSH host's window it is this machine's
+ * forward, and in a browser whatever port the browser came in on (a forward, say). Neither goes to a
  * log, toast or tooltip. */
 function BrowserAddress(): ReactElement {
   const app = useApp();
@@ -558,9 +564,16 @@ function BrowserAddress(): ReactElement {
       <p className="mt-0.5 text-caption text-muted-foreground">
         {env !== null ? <>{env.name}'s host, reached through an SSH forward on this machine.</> : <>The host on this machine.</>} Open it in a browser here,
         then paste the token on its sign-in page. The token signs the browser in: treat it like a password.
+        {offersSignInLink(desktop) ? (
+          <>
+            {" "}
+            To use this host from PenguPool on another machine over SSH, press <span className="font-medium">Copy sign-in link</span>, then in that app go to
+            Settings › SSH hosts and paste it on this host's row (Paste sign-in link, or Paste a new link if it was signed in before). Don't open the link in a browser: a browser keeps links in its history.
+          </>
+        ) : null}
       </p>
       <div className="mt-3 flex flex-wrap items-center gap-2">
-        <code className={cn("min-w-0 flex-1 rounded-md bg-muted px-2 py-1 font-mono text-caption", reveal ? "basis-full whitespace-normal break-all" : "truncate")}>
+        <code className={cn("min-w-0 flex-1 basis-full rounded-md bg-muted px-2 py-1 font-mono text-caption", reveal ? "whitespace-normal break-all" : "truncate")}>
           {base}
           {token !== "" ? (
             <>
@@ -580,7 +593,7 @@ function BrowserAddress(): ReactElement {
               variant="ghost"
               size="sm"
               onClick={() =>
-                void copySecret(token).then(
+                void copySignIn("token", token).then(
                   (said) => toast.success(said),
                   () => toast.error("Couldn't copy the token. Press Show, then select it and copy it by hand."),
                 )
@@ -589,6 +602,21 @@ function BrowserAddress(): ReactElement {
               <Copy className="size-3.5" />
               Copy token
             </Button>
+            {offersSignInLink(desktop) ? (
+              <Button
+                variant="ghost"
+                size="sm"
+                onClick={() =>
+                  void copySignIn("link", token).then(
+                    (said) => toast.success(said),
+                    () => toast.error("Couldn't copy the link. Press Show, then copy the address and the token by hand."),
+                  )
+                }
+              >
+                <Link2 className="size-3.5" />
+                Copy sign-in link
+              </Button>
+            ) : null}
           </>
         ) : null}
         <Button variant="ghost" size="sm" onClick={open}>
