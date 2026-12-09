@@ -2,6 +2,10 @@
 
 Every PenguPool AI release, newest first. Each entry describes that release as it shipped; later releases may have changed or removed what it describes. Downloads are on [GitHub Releases](https://github.com/nduwork/pengupool-ai/releases).
 
+## Unreleased
+
+- **The guard on PenguPool's own files no longer blocks unrelated work.** An agent's edit anywhere whose text merely mentioned `agents.db` (another project's `ribo-agents.db`, say) was refused as if it touched PenguPool's store. Now a file edit is judged by the file it changes, and a command by the paths in it: each word naming a protected file is resolved, through symlinks, against the folder the command runs in and any store it names, so `kubectl logs` or `cat config.json` in a worktree that sits inside a store goes through, while a symlink to a store does not. Deleting or moving a whole data folder (`rm -rf ~/.pengupool-ai`, `mv` of a store, `find <store> -delete`) is now refused too; a helper's own worktree or temp folder is not one. The hosts' `run/` folder is protected too, and the guard refuses a call it can't check within 1.5 seconds instead of letting it run unchecked. Every store is guarded: this host's, the default `~/.pengupool-ai`, and those of the other hosts running. `config.json` is now protected too, and on macOS paths are compared without case.
+
 ## 0.13.4
 
 - **Copy sign-in link.** Settings › SSH hosts › This window in a browser has **Copy sign-in link** next to Copy token, in the app's window on this machine: the whole `http://127.0.0.1:PORT/#token=…` link of this machine's host, for another PenguPool app's SSH hosts › **Paste sign-in link**, so you no longer type the address and paste the token apart. The app copies it, like the token, from its own connection, not from the page, and takes it off the clipboard after 30 seconds or when it quits. It isn't offered in an SSH host's window or in a browser, where the address may be a forward's port.
