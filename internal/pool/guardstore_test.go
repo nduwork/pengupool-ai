@@ -130,3 +130,56 @@ func TestGuardStoreSpellingsAndStores(t *testing.T) {
 		}
 	}
 }
+
+// PenguPool runs agents inside the store (worktrees, helper temp folders): a command there that only
+// names a file like a protected one (kubectl logs, its own config.json) is not the store's. A symlink
+// to a store, or a relative path climbing out of a worktree, still is. HOME is a temp folder.
+func TestGuardStoreWorktreesAndAliases(t *testing.T) {
+	p, repo, agent := madeTestPool(t)
+	db := "agents" + ".db"
+	dir := p.st.Dir()
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	t.Setenv("PENGUPOOL_HOME", "")
+	wt := filepath.Join(dir, "worktrees", "sessions", "s1")
+	tmp := filepath.Join(dir, "tmp", "h1")
+	for _, d := range []string{wt, tmp} {
+		if err := os.MkdirAll(d, 0o700); err != nil {
+			t.Fatal(err)
+		}
+	}
+	alias := filepath.Join(home, "x")
+	if err := os.Symlink(dir, alias); err != nil {
+		t.Fatal(err)
+	}
+	denied := func(out string) bool {
+		return strings.Contains(out, `"deny"`) && strings.Contains(out, "change only through PenguPool")
+	}
+	cases := []struct {
+		cwd, tool string
+		input     map[string]any
+		deny      bool
+	}{
+		// a worktree or temp folder inside the store: its own files, and commands that only say "logs"
+		{wt, "Bash", map[string]any{"command": "cat config.json && kubectl logs web-1"}, false},
+		{wt, "Bash", map[string]any{"command": "docker logs api; ls changelogs/ logs/; git diff -- state.json"}, false},
+		{tmp, "Bash", map[string]any{"command": "sqlite3 " + db + " .tables"}, false},
+		{wt, "Read", map[string]any{"file_path": filepath.Join(wt, "config.json")}, false},
+		{wt, "Read", map[string]any{"file_path": filepath.Join(wt, "logs", "x.log")}, false},
+		{wt, "Grep", map[string]any{"pattern": "logs", "path": wt}, false},
+		// climbing out of the worktree to the store's own files
+		{wt, "Bash", map[string]any{"command": "sqlite3 ../../../" + db + " 'delete from turns'"}, true},
+		{wt, "Bash", map[string]any{"command": "cat ../../../logs/daemon.log"}, true},
+		// a symlink to the store: as a path, as the call's folder, as a cd target, and a file not made yet
+		{repo, "Bash", map[string]any{"command": "sqlite3 ~/x/" + db + " 'delete from turns'"}, true},
+		{alias, "Bash", map[string]any{"command": "sqlite3 " + db}, true},
+		{repo, "Bash", map[string]any{"command": "cd ~/x && rm state.json"}, true},
+		{repo, "Bash", map[string]any{"command": `echo {} > "$HOME/x/state.json.tmp"`}, true},
+		{repo, "Write", map[string]any{"file_path": filepath.Join(alias, "config.json"), "content": "{}"}, true},
+	}
+	for _, c := range cases {
+		if got := denied(preToolAt(t, p, agent, c.cwd, c.tool, c.input)); got != c.deny {
+			t.Errorf("%s in %s %v: denied=%v, want %v", c.tool, c.cwd, c.input, got, c.deny)
+		}
+	}
+}

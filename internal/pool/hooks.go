@@ -8,9 +8,11 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"regexp"
 	"runtime"
 	"strings"
 	"time"
+	"unicode"
 
 	"github.com/nduwork/pengupool-ai/internal/decision"
 	"github.com/nduwork/pengupool-ai/internal/harness"
@@ -645,14 +647,20 @@ func (p *Pool) toolGuards(s store.Session, payload []byte, pl map[string]any) (H
 // Compass and logs, with its -wal and -shm), the run logs, state.json (teams and approvals) and
 // config.json (the owner's settings). Those change only through the host, which checks the owner's
 // switches. Every store is guarded: this host's, the default one, and those of the other hosts running
-// (run/servers). A file tool is judged by the path it acts on, resolved against the folder the call runs
-// in (the hook's cwd), never by its text: an edit elsewhere that mentions agents.db (another project's
-// ribo-agents.db, say) is none of this guard's business. Any other tool (a shell command, an
-// apply_patch) is refused when it names a protected file and either names a store (its path in any
-// form, or any ".pengupool" folder) or runs inside one. A command that only mentions a name goes
-// through. On macOS, whose disks ignore case, names and paths are compared case-folded.
-// ponytail: a text match for commands; one that builds the path at run time gets past it. Running
-// agents as another OS user is the hard boundary.
+// (run/servers). A tool is judged by the paths it acts on, never by text that merely mentions a name:
+// an edit elsewhere that mentions agents.db (another project's ribo-agents.db, say), or `kubectl logs` in a
+// worktree that happens to sit inside a store, is none of this guard's business.
+//   - A file tool's path is resolved against the folder the call runs in (the hook's cwd) and through
+//     symlinks; a file-writing tool is judged by that path alone, its content being text.
+//   - Any other tool (a shell command, an apply_patch) is split into words, quotes stripped and a
+//     leading ~, $HOME or ${HOME} expanded. Each word naming a protected file is resolved the same way,
+//     against the call's folder and against any store folder the command names (a `cd` into it), and is
+//     refused if it lands on one. A word that spells a store folder followed by a protected name
+//     (`~/.pengupool-*/logs/x`, `../.pengupool-ai/state.json`) is refused even when it doesn't resolve.
+//
+// On macOS, whose disks ignore case, names and paths are compared case-folded.
+// ponytail: words only; shell expansion that hides the folder (`~/.p*/x`, `$D/x`, braces,
+// `$(...)`, a path built at run time) gets past it. Running agents as another OS user is the hard boundary.
 func (p *Pool) guardStore(s store.Session, pl map[string]any) (HookOut, bool) {
 	fold := func(x string) string {
 		if runtime.GOOS == "darwin" {
@@ -670,20 +678,24 @@ func (p *Pool) guardStore(s store.Session, pl map[string]any) (HookOut, bool) {
 			"permissionDecisionReason": "PenguPool: the host's own files (" + filepath.Join(p.st.Dir(), n) + ") change only through PenguPool. The record is PenguPool's: search it with `" + p.cli() + " search`.",
 		}}), true
 	}
-	inside := func(path, d string) bool { // path in d, case-folded where the disk ignores case
-		rel, err := filepath.Rel(fold(d), fold(path))
-		return err == nil && rel != ".." && !strings.HasPrefix(rel, ".."+sep)
+	isStore := func(path string) bool {
+		for _, d := range dirs {
+			if fold(d) == fold(path) {
+				return true
+			}
+		}
+		return false
 	}
-	// The protected file a path names, if any.
+	// The protected file a path names, if any: by the path as given and with its symlinks resolved.
 	own := func(path string) string {
 		for _, d := range dirs {
-			for _, ap := range []string{path, realPath(path)} {
+			for _, ap := range []string{path, resolvePath(path)} {
 				rel, err := filepath.Rel(fold(d), fold(ap))
 				if err != nil || rel == ".." || strings.HasPrefix(rel, ".."+sep) {
 					continue
 				}
 				for _, n := range names {
-					if strings.HasPrefix(rel, n) || rel+sep == n {
+					if strings.HasPrefix(rel, fold(n)) || rel+sep == fold(n) {
 						return n
 					}
 				}
@@ -694,6 +706,9 @@ func (p *Pool) guardStore(s store.Session, pl map[string]any) (HookOut, bool) {
 	cwd, _ := pl["cwd"].(string) // where the call runs: a shell's cd outlasts the call
 	if !filepath.IsAbs(cwd) {
 		cwd = s.Cwd
+	}
+	if cwd != "" {
+		cwd = resolvePath(filepath.Clean(cwd))
 	}
 	in, _ := pl["tool_input"].(map[string]any)
 	named := false
@@ -716,13 +731,24 @@ func (p *Pool) guardStore(s store.Session, pl map[string]any) (HookOut, bool) {
 	if name, _ := pl["tool_name"].(string); named && writesFiles(name) {
 		return HookOut{}, false // its content is text being written, not an action on the store
 	}
-	var text strings.Builder
+	var words []string
+	home, _ := os.UserHomeDir()
 	var leaves func(v any)
 	leaves = func(v any) {
 		switch x := v.(type) {
 		case string:
-			text.WriteString(x)
-			text.WriteByte('\n')
+			x = strings.NewReplacer(`'`, "", `"`, "", "`", "").Replace(x)
+			for _, w := range strings.FieldsFunc(x, func(r rune) bool { return unicode.IsSpace(r) || strings.ContainsRune(";|&<>()=", r) }) {
+				if home != "" {
+					for _, h := range []string{"~", "$HOME", "${HOME}"} {
+						if w == h || strings.HasPrefix(w, h+"/") {
+							w = home + w[len(h):]
+							break
+						}
+					}
+				}
+				words = append(words, w)
+			}
 		case []any:
 			for _, e := range x {
 				leaves(e)
@@ -734,26 +760,71 @@ func (p *Pool) guardStore(s store.Session, pl map[string]any) (HookOut, bool) {
 		}
 	}
 	leaves(in)
-	t := fold(text.String())
-	inStore := strings.Contains(t, ".pengupool")
-	home, _ := os.UserHomeDir()
-	for _, d := range dirs {
-		inStore = inStore || (cwd != "" && inside(cwd, d)) || strings.Contains(t, fold(d))
-		if rest, ok := strings.CutPrefix(d, filepath.Clean(home)+sep); ok && home != "" {
-			for _, f := range []string{"~/", "$HOME/", "${HOME}/"} {
-				inStore = inStore || strings.Contains(t, fold(f+rest))
+	// Folders a relative word may be relative to: the call's, and any store the command names (cd).
+	bases := []string{cwd}
+	for _, w := range words {
+		if !filepath.IsAbs(w) && cwd == "" {
+			continue
+		}
+		if !filepath.IsAbs(w) {
+			w = filepath.Join(cwd, w)
+		}
+		if r := resolvePath(filepath.Clean(w)); isStore(w) || isStore(r) {
+			bases = append(bases, r)
+		}
+	}
+	var spelled strings.Builder // a store folder followed by a protected name, resolvable or not
+	for i, n := range names {
+		if i > 0 {
+			spelled.WriteByte('|')
+		}
+		spelled.WriteString(regexp.QuoteMeta(fold(strings.TrimSuffix(n, sep))))
+	}
+	storeThenName := regexp.MustCompile(`(^|/)\.pengupool[^/]*/(v2/)?(` + spelled.String() + `)([-./]|$)`)
+	for _, w := range words {
+		fw := fold(w)
+		hit := ""
+		for _, n := range names {
+			if strings.Contains(fw, fold(strings.TrimSuffix(n, sep))) {
+				hit = n
+				break
+			}
+		}
+		if hit == "" {
+			continue
+		}
+		if storeThenName.MatchString(fw) {
+			return deny(hit)
+		}
+		if filepath.IsAbs(w) {
+			if n := own(filepath.Clean(w)); n != "" {
+				return deny(n)
+			}
+			continue
+		}
+		for _, b := range bases {
+			if b == "" {
+				continue
+			}
+			if n := own(filepath.Join(b, w)); n != "" {
+				return deny(n)
 			}
 		}
 	}
-	if !inStore {
-		return HookOut{}, false
-	}
-	for _, n := range names {
-		if strings.Contains(t, fold(strings.TrimSuffix(n, sep))) {
-			return deny(n)
-		}
-	}
 	return HookOut{}, false
+}
+
+// resolvePath is path with its symlinks resolved, as far as it exists: a file not made yet in a
+// symlinked folder resolves through the folder.
+func resolvePath(path string) string {
+	if r, err := filepath.EvalSymlinks(path); err == nil {
+		return r
+	}
+	parent := filepath.Dir(path)
+	if parent == path {
+		return path
+	}
+	return filepath.Join(resolvePath(parent), filepath.Base(path))
 }
 
 // storeDirs are the stores an agent must not write into: this host's, the default one (and the

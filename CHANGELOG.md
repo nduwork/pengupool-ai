@@ -4,7 +4,7 @@ Every PenguPool AI release, newest first. Each entry describes that release as i
 
 ## Unreleased
 
-- **The guard on PenguPool's own files no longer blocks unrelated work.** An agent's edit anywhere whose text merely mentioned `agents.db` (another project's `ribo-agents.db`, say) was refused as if it touched PenguPool's store. Now a file edit is judged by the file it changes, and a command by whether it names a protected file and a store (by path in any form, or any `.pengupool` folder) or runs in one. Every store is guarded: this host's, the default `~/.pengupool-ai`, and those of the other hosts running. `config.json` is now protected too, and on macOS paths are compared without case.
+- **The guard on PenguPool's own files no longer blocks unrelated work.** An agent's edit anywhere whose text merely mentioned `agents.db` (another project's `ribo-agents.db`, say) was refused as if it touched PenguPool's store. Now a file edit is judged by the file it changes, and a command by the paths in it: each word naming a protected file is resolved, through symlinks, against the folder the command runs in and any store it names, so `kubectl logs` or `cat config.json` in a worktree that sits inside a store goes through, while a symlink to a store does not. Every store is guarded: this host's, the default `~/.pengupool-ai`, and those of the other hosts running. `config.json` is now protected too, and on macOS paths are compared without case.
 
 ## 0.13.4
 
