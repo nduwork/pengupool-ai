@@ -6,6 +6,7 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"strconv"
 	"strings"
 	"testing"
 
@@ -117,6 +118,20 @@ func TestGuardStoreSpellingsAndStores(t *testing.T) {
 		{repo, "Bash", map[string]any{"command": "ls ~/.pengupool-ai/skills"}, false},
 		{repo, "Bash", map[string]any{"command": "sqlite3 ribo-agents.db .tables && grep -rn state.json internal/"}, false},
 		{repo, "Edit", map[string]any{"file_path": filepath.Join(repo, "internal/pool/sync.go"), "old_string": "ribo-agents.db", "new_string": "~/.pengupool-ai/agents.db"}, false},
+		// prose: a shell call's description, a patch's body, a command naming a store and a name apart
+		{repo, "Bash", map[string]any{"command": "git log -3", "description": "Show ~/.pengupool-ai/state.json"}, false},
+		{repo, "apply_patch", map[string]any{"input": "*** Begin Patch\n*** Update File: CHANGELOG.md\n+ sqlite3 ~/.pengupool-ai/agents.db\n*** End Patch"}, false},
+		{repo, "Bash", map[string]any{"command": "du -sh ~/.pengupool-ai && git diff -- state.json"}, false},
+		// the whole data folder: deleting or moving a store, or a folder holding one
+		{repo, "Bash", map[string]any{"command": "rm -rf ~/.pengupool-ai"}, true},
+		{repo, "Bash", map[string]any{"command": "mv ~/.pengupool-ai ~/old"}, true},
+		{repo, "Bash", map[string]any{"command": "rm -rf ~/.pengupool-ai/v2/*"}, true},
+		{repo, "Bash", map[string]any{"command": "cd ~/.pengupool-ai && rm -rf v2"}, true},
+		{repo, "Bash", map[string]any{"command": "find ~/.pengupool-ai -name x -delete"}, true},
+		{repo, "Bash", map[string]any{"command": "rmdir " + home}, true},
+		{def, "Bash", map[string]any{"command": "rm -rf *"}, true},
+		{repo, "Bash", map[string]any{"command": "rm -rf build ~/.pengupool-ai/skills/x && mv notes.txt ~"}, false},
+		{repo, "Bash", map[string]any{"command": "find . -name '*.o' -delete"}, false},
 	}
 	if runtime.GOOS == "darwin" { // its disks ignore case
 		cases = append(cases,
@@ -176,10 +191,43 @@ func TestGuardStoreWorktreesAndAliases(t *testing.T) {
 		{repo, "Bash", map[string]any{"command": "cd ~/x && rm state.json"}, true},
 		{repo, "Bash", map[string]any{"command": `echo {} > "$HOME/x/state.json.tmp"`}, true},
 		{repo, "Write", map[string]any{"file_path": filepath.Join(alias, "config.json"), "content": "{}"}, true},
+		// backslash escapes the shell drops
+		{repo, "Bash", map[string]any{"command": "sqlite3 " + dir + "/" + strings.Replace(db, ".", `\.`, 1)}, true},
+		{repo, "Bash", map[string]any{"command": `cat ~/x/state\.json; rm -r ~/x/log\s/`}, true},
+		// a variable or glob carrying a protected name, in a command that names a store or runs in one
+		{repo, "Bash", map[string]any{"command": "D=" + dir + "; sqlite3 $D/" + db}, true},
+		{dir, "Bash", map[string]any{"command": "rm -f $X/state.json"}, true},
+		{repo, "Bash", map[string]any{"command": "D=" + repo + "; sqlite3 $D/" + db + " .tables"}, false},
+		// a helper removing its own temp or worktree folder inside the store
+		{tmp, "Bash", map[string]any{"command": "rm -rf " + tmp + " " + wt}, false},
+		{repo, "Bash", map[string]any{"command": "rm -rf ~/x"}, false}, // the link itself, not the store
+		{repo, "Bash", map[string]any{"command": "rm -rf ~/x/"}, true},
 	}
 	for _, c := range cases {
 		if got := denied(preToolAt(t, p, agent, c.cwd, c.tool, c.input)); got != c.deny {
 			t.Errorf("%s in %s %v: denied=%v, want %v", c.tool, c.cwd, c.input, got, c.deny)
 		}
+	}
+}
+
+// A command with more paths to look up than the guard can check before the CLI's hook deadline is
+// refused, not left to time out (which would let it run unchecked). Fewer go through as usual.
+func TestGuardStoreLookupBudget(t *testing.T) {
+	p, repo, agent := madeTestPool(t)
+	t.Setenv("HOME", t.TempDir())
+	t.Setenv("PENGUPOOL_HOME", "")
+	cmd := func(n int) string {
+		var b strings.Builder
+		b.WriteString("cat")
+		for i := 0; i < n; i++ {
+			b.WriteString(" d" + strconv.Itoa(i) + "/logs/x")
+		}
+		return b.String()
+	}
+	if out := preToolAt(t, p, agent, repo, "Bash", map[string]any{"command": cmd(resolveBudget)}); strings.Contains(out, `"deny"`) {
+		t.Errorf("%d paths: refused: %s", resolveBudget, out)
+	}
+	if out := preToolAt(t, p, agent, repo, "Bash", map[string]any{"command": cmd(resolveBudget + 1)}); !strings.Contains(out, "split it into smaller commands") {
+		t.Errorf("%d paths: not refused: %s", resolveBudget+1, out)
 	}
 }
