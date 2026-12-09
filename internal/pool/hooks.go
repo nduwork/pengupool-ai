@@ -1243,8 +1243,8 @@ func removalTargets(ws []string) []string {
 		o := ws[j]
 		if mv && (o == "--target-directory" || (len(o) > 1 && o[0] == '-' && o[1] != '-' && strings.Contains(o, "t"))) {
 			target = true
-			if o == "--target-directory" || strings.HasSuffix(o, "t") {
-				j++ // DEST is the next word; otherwise it is attached
+			if o == "--target-directory" || strings.IndexByte(o, 't') == len(o)-1 {
+				j++ // DEST is the next word; otherwise it is attached (-tDEST, even one ending in t)
 			}
 			continue
 		}

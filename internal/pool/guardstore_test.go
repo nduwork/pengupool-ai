@@ -272,6 +272,10 @@ func TestGuardStoreRound4(t *testing.T) {
 		{repo, "Bash", map[string]any{"command": "mv -t~/old ~/.pengupool-ai"}, true},
 		{repo, "Bash", map[string]any{"command": "mv -ft ~/old ~/.pengupool-ai"}, true},
 		{repo, "Bash", map[string]any{"command": "mv -f notes.md ~"}, false},
+		// an attached DEST ending in t: the source after it is still the store
+		{repo, "Bash", map[string]any{"command": "mv -t/tmp/out ~/.pengupool-ai"}, true},
+		{repo, "Bash", map[string]any{"command": "mv -t~/dist ~/.pengupool-ai"}, true},
+		{repo, "Bash", map[string]any{"command": "mv -t/mnt ~/.pengupool-ai/v2"}, true},
 		// R1, R2
 		{repo, "Bash", map[string]any{"command": "mv -t ~/old ~/.pengupool-ai"}, true},
 		{repo, "Bash", map[string]any{"command": "mv --target-directory=~/old ~/.pengupool-ai/v2"}, true},
