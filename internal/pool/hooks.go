@@ -8,11 +8,11 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"time"
 
 	"github.com/nduwork/pengupool-ai/internal/decision"
-	"github.com/nduwork/pengupool-ai/internal/gateway"
 	"github.com/nduwork/pengupool-ai/internal/harness"
 	"github.com/nduwork/pengupool-ai/internal/protocol"
 	"github.com/nduwork/pengupool-ai/internal/store"
@@ -641,47 +641,59 @@ func (p *Pool) toolGuards(s store.Session, payload []byte, pl map[string]any) (H
 	return HookOut{}, false
 }
 
-// guardStore refuses an agent's tool call that acts on the host's own files in its store folder:
-// agents.db (the Compass and logs, with its -wal and -shm), the run logs, state.json (teams and
-// approvals) and the old host token. Those change only through the host, which checks the owner's
-// switches. A file tool is judged by the path it acts on, resolved against the session's folder, never
-// by its text: an edit elsewhere that mentions agents.db (another project's ribo-agents.db, say) is
-// none of this guard's business. Any other tool (a shell command) is refused when its input names one
-// of those files inside the store: by full path, through ~ or $HOME, or by name in a command that also
-// names the store folder or runs in it. A command that only mentions a name is let through.
+// guardStore refuses an agent's tool call that acts on a PenguPool store's own files: agents.db (the
+// Compass and logs, with its -wal and -shm), the run logs, state.json (teams and approvals) and
+// config.json (the owner's settings). Those change only through the host, which checks the owner's
+// switches. Every store is guarded: this host's, the default one, and those of the other hosts running
+// (run/servers). A file tool is judged by the path it acts on, resolved against the folder the call runs
+// in (the hook's cwd), never by its text: an edit elsewhere that mentions agents.db (another project's
+// ribo-agents.db, say) is none of this guard's business. Any other tool (a shell command, an
+// apply_patch) is refused when it names a protected file and either names a store (its path in any
+// form, or any ".pengupool" folder) or runs inside one. A command that only mentions a name goes
+// through. On macOS, whose disks ignore case, names and paths are compared case-folded.
 // ponytail: a text match for commands; one that builds the path at run time gets past it. Running
 // agents as another OS user is the hard boundary.
 func (p *Pool) guardStore(s store.Session, pl map[string]any) (HookOut, bool) {
-	dir := filepath.Clean(p.st.Dir())
-	names := []string{"agents.db", filepath.Join(store.RunDir, gateway.TokenFile), store.StateFile, store.LogsDir + string(filepath.Separator)}
+	fold := func(x string) string {
+		if runtime.GOOS == "darwin" {
+			return strings.ToLower(x)
+		}
+		return x
+	}
+	sep := string(filepath.Separator)
+	names := []string{"agents.db", store.StateFile, store.ConfigFile, store.LogsDir + sep}
+	dirs := storeDirs(p.st.Dir())
 	deny := func(n string) (HookOut, bool) {
-		f := filepath.Join(dir, n)
 		return hookJSON(map[string]any{"hookSpecificOutput": map[string]any{
 			"hookEventName":            "PreToolUse",
 			"permissionDecision":       "deny",
-			"permissionDecisionReason": "PenguPool: the host's own files (" + f + ") change only through PenguPool. The record is PenguPool's: search it with `" + p.cli() + " search`.",
+			"permissionDecisionReason": "PenguPool: the host's own files (" + filepath.Join(p.st.Dir(), n) + ") change only through PenguPool. The record is PenguPool's: search it with `" + p.cli() + " search`.",
 		}}), true
 	}
-	dirs := []string{dir}
-	if r := realPath(dir); r != dir {
-		dirs = append(dirs, r)
+	inside := func(path, d string) bool { // path in d, case-folded where the disk ignores case
+		rel, err := filepath.Rel(fold(d), fold(path))
+		return err == nil && rel != ".." && !strings.HasPrefix(rel, ".."+sep)
 	}
-	// The file a path names, if it is one of the host's own.
+	// The protected file a path names, if any.
 	own := func(path string) string {
 		for _, d := range dirs {
 			for _, ap := range []string{path, realPath(path)} {
-				rel, err := filepath.Rel(d, ap)
-				if err != nil || rel == ".." || strings.HasPrefix(rel, ".."+string(filepath.Separator)) {
+				rel, err := filepath.Rel(fold(d), fold(ap))
+				if err != nil || rel == ".." || strings.HasPrefix(rel, ".."+sep) {
 					continue
 				}
 				for _, n := range names {
-					if strings.HasPrefix(rel, n) || rel+string(filepath.Separator) == n {
+					if strings.HasPrefix(rel, n) || rel+sep == n {
 						return n
 					}
 				}
 			}
 		}
 		return ""
+	}
+	cwd, _ := pl["cwd"].(string) // where the call runs: a shell's cd outlasts the call
+	if !filepath.IsAbs(cwd) {
+		cwd = s.Cwd
 	}
 	in, _ := pl["tool_input"].(map[string]any)
 	named := false
@@ -691,10 +703,10 @@ func (p *Pool) guardStore(s store.Session, pl map[string]any) (HookOut, bool) {
 			continue
 		}
 		if !filepath.IsAbs(v) {
-			if s.Cwd == "" {
+			if cwd == "" {
 				continue
 			}
-			v = filepath.Join(s.Cwd, v)
+			v = filepath.Join(cwd, v)
 		}
 		named = true
 		if n := own(filepath.Clean(v)); n != "" {
@@ -722,30 +734,61 @@ func (p *Pool) guardStore(s store.Session, pl map[string]any) (HookOut, bool) {
 		}
 	}
 	leaves(in)
-	t := text.String()
-	forms := append([]string{}, dirs...)
-	if home, err := os.UserHomeDir(); err == nil {
-		for _, d := range dirs {
-			if rest, ok := strings.CutPrefix(d, filepath.Clean(home)+string(filepath.Separator)); ok {
-				forms = append(forms, "~/"+rest, "$HOME/"+rest, "${HOME}/"+rest)
+	t := fold(text.String())
+	inStore := strings.Contains(t, ".pengupool")
+	home, _ := os.UserHomeDir()
+	for _, d := range dirs {
+		inStore = inStore || (cwd != "" && inside(cwd, d)) || strings.Contains(t, fold(d))
+		if rest, ok := strings.CutPrefix(d, filepath.Clean(home)+sep); ok && home != "" {
+			for _, f := range []string{"~/", "$HOME/", "${HOME}/"} {
+				inStore = inStore || strings.Contains(t, fold(f+rest))
 			}
 		}
 	}
-	inStore := s.Cwd != "" && within(filepath.Clean(s.Cwd), dir)
-	for _, f := range forms {
-		inStore = inStore || strings.Contains(t, f)
+	if !inStore {
+		return HookOut{}, false
 	}
 	for _, n := range names {
-		for _, f := range forms {
-			if strings.Contains(t, f+string(filepath.Separator)+n) {
-				return deny(n)
-			}
-		}
-		if inStore && strings.Contains(t, filepath.Base(strings.TrimSuffix(n, string(filepath.Separator)))) {
+		if strings.Contains(t, fold(strings.TrimSuffix(n, sep))) {
 			return deny(n)
 		}
 	}
 	return HookOut{}, false
+}
+
+// storeDirs are the stores an agent must not write into: this host's, the default one (and the
+// ~/.pengupool-ai/v2 an older install keeps), and those the other running hosts record in run/servers.
+// Each also by its real path.
+func storeDirs(own string) []string {
+	ds := []string{own, store.DefaultDir()}
+	reg := filepath.Join(os.Getenv("PENGUPOOL_HOME"), "run", "servers")
+	if os.Getenv("PENGUPOOL_HOME") == "" {
+		if home, err := os.UserHomeDir(); err == nil {
+			base := filepath.Join(home, ".pengupool-ai")
+			ds = append(ds, base, filepath.Join(base, "v2"))
+			reg = filepath.Join(base, "run", "servers")
+		}
+	}
+	files, _ := filepath.Glob(filepath.Join(reg, "*.json"))
+	for _, f := range files {
+		var r struct {
+			Store string `json:"store"`
+		}
+		if b, err := os.ReadFile(f); err == nil && json.Unmarshal(b, &r) == nil && filepath.IsAbs(r.Store) {
+			ds = append(ds, r.Store)
+		}
+	}
+	seen := map[string]bool{}
+	var out []string
+	for _, d := range ds {
+		for _, x := range []string{filepath.Clean(d), realPath(filepath.Clean(d))} {
+			if !seen[x] {
+				seen[x] = true
+				out = append(out, x)
+			}
+		}
+	}
+	return out
 }
 
 // guardSkill refuses a file edit (Write, Edit, MultiEdit, NotebookEdit and the other agents' write

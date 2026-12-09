@@ -1,7 +1,11 @@
 package pool
 
 import (
+	"context"
+	"encoding/json"
+	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 
@@ -15,8 +19,11 @@ func TestGuardStoreOnlyTheStore(t *testing.T) {
 	p, repo, agent := madeTestPool(t)
 	dir := p.st.Dir()
 	t.Setenv("HOME", filepath.Dir(dir)) // so ~/<store> names the temp store
+	t.Setenv("PENGUPOOL_HOME", "")
 	tilde := "~/" + filepath.Base(dir)
-	denied := func(out string) bool { return strings.Contains(out, `"deny"`) && strings.Contains(out, "change only through PenguPool") }
+	denied := func(out string) bool {
+		return strings.Contains(out, `"deny"`) && strings.Contains(out, "change only through PenguPool")
+	}
 	cases := []struct {
 		tool  string
 		input map[string]any
@@ -31,7 +38,7 @@ func TestGuardStoreOnlyTheStore(t *testing.T) {
 		{"Edit", map[string]any{"file_path": filepath.Join(dir, "agents.db-wal"), "old_string": "a", "new_string": "b"}, true},
 		{"Write", map[string]any{"file_path": filepath.Join(dir, store.StateFile), "content": "{}"}, true},
 		{"Write", map[string]any{"file_path": filepath.Join(dir, store.LogsDir, "daemon.log"), "content": "x"}, true},
-		{"Write", map[string]any{"file_path": filepath.Join(dir, store.RunDir, "hub.token"), "content": "x"}, true},
+		{"Write", map[string]any{"file_path": filepath.Join(dir, store.ConfigFile), "content": "{}"}, true},
 		{"Read", map[string]any{"file_path": filepath.Join(dir, store.StateFile)}, true},
 		// commands that write into the store
 		{"Bash", map[string]any{"command": "sqlite3 " + filepath.Join(dir, "agents.db") + " 'delete from turns'"}, true},
@@ -46,6 +53,80 @@ func TestGuardStoreOnlyTheStore(t *testing.T) {
 	for _, c := range cases {
 		if got := denied(preTool(t, p, agent, c.tool, c.input)); got != c.deny {
 			t.Errorf("%s %v: denied=%v, want %v", c.tool, c.input, got, c.deny)
+		}
+	}
+}
+
+func preToolAt(t *testing.T, p *Pool, id, cwd, tool string, input map[string]any) string {
+	t.Helper()
+	b, _ := json.Marshal(map[string]any{"tool_name": tool, "tool_input": input, "tool_use_id": "use-" + tool, "cwd": cwd})
+	out, err := p.hookEvent(context.Background(), hookIn{SessionID: id, Harness: "claude", Event: "PreToolUse", Payload: b})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return out.(HookOut).Stdout
+}
+
+// The folder the call runs in is the hook's cwd (a shell's cd outlasts the call), every store is
+// guarded (the default one and other running hosts' too), and a store spelled relative, in another
+// case on macOS, quoted, or inside a patch is still a store. HOME is a temp folder: never the real one.
+func TestGuardStoreSpellingsAndStores(t *testing.T) {
+	p, repo, agent := madeTestPool(t)
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	t.Setenv("PENGUPOOL_HOME", "")
+	def := filepath.Join(home, ".pengupool-ai")
+	other := t.TempDir()
+	reg := filepath.Join(def, "run", "servers")
+	if err := os.MkdirAll(filepath.Join(def, "v2"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(reg, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	b, _ := json.Marshal(map[string]any{"pid": 1, "store": other})
+	if err := os.WriteFile(filepath.Join(reg, "1.json"), b, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	dir := p.st.Dir()
+	denied := func(out string) bool {
+		return strings.Contains(out, `"deny"`) && strings.Contains(out, "change only through PenguPool")
+	}
+	type tc struct {
+		cwd, tool string
+		input     map[string]any
+		deny      bool
+	}
+	cases := []tc{
+		// a cd in an earlier call: the hook's cwd is the store, the session's is the repo
+		{dir, "Bash", map[string]any{"command": "sqlite3 agents.db 'delete from turns'"}, true},
+		{dir, "Bash", map[string]any{"command": "rm state.json"}, true},
+		{dir, "Write", map[string]any{"file_path": "config.json", "content": "{}"}, true},
+		{repo, "Bash", map[string]any{"command": "sqlite3 agents.db .tables"}, false},
+		// relative, quoted and patched spellings of a store
+		{home, "Bash", map[string]any{"command": "sqlite3 .pengupool-ai/v2/agents.db 'delete from turns'"}, true},
+		{repo, "Bash", map[string]any{"command": `cat > "$HOME"/.pengupool-ai/state.json`}, true},
+		{repo, "Bash", map[string]any{"command": "rm ~/.pengupool-*/logs/daemon.log"}, true},
+		{repo, "apply_patch", map[string]any{"input": "*** Begin Patch\n*** Update File: ../.pengupool-ai/agents.db\n*** End Patch"}, true},
+		// the default store and another running host's store
+		{repo, "Write", map[string]any{"file_path": filepath.Join(def, store.StateFile), "content": "{}"}, true},
+		{repo, "Write", map[string]any{"file_path": filepath.Join(def, "v2", "agents.db"), "content": "x"}, true},
+		{repo, "Edit", map[string]any{"file_path": filepath.Join(other, "agents.db"), "old_string": "a", "new_string": "b"}, true},
+		{repo, "Bash", map[string]any{"command": "sqlite3 " + filepath.Join(other, "agents.db")}, true},
+		// mentions only: no protected file, or no store
+		{repo, "Bash", map[string]any{"command": "ls ~/.pengupool-ai/skills"}, false},
+		{repo, "Bash", map[string]any{"command": "sqlite3 ribo-agents.db .tables && grep -rn state.json internal/"}, false},
+		{repo, "Edit", map[string]any{"file_path": filepath.Join(repo, "internal/pool/sync.go"), "old_string": "ribo-agents.db", "new_string": "~/.pengupool-ai/agents.db"}, false},
+	}
+	if runtime.GOOS == "darwin" { // its disks ignore case
+		cases = append(cases,
+			tc{repo, "Bash", map[string]any{"command": "sqlite3 ~/.PenguPool-AI/agents.db"}, true},
+			tc{repo, "Write", map[string]any{"file_path": filepath.Join(home, ".PenguPool-AI", "State.json"), "content": "{}"}, true},
+		)
+	}
+	for _, c := range cases {
+		if got := denied(preToolAt(t, p, agent, c.cwd, c.tool, c.input)); got != c.deny {
+			t.Errorf("%s in %s %v: denied=%v, want %v", c.tool, c.cwd, c.input, got, c.deny)
 		}
 	}
 }
