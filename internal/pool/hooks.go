@@ -628,7 +628,7 @@ func (p *Pool) toolGuards(s store.Session, payload []byte, pl map[string]any) (H
 	if name, _ := pl["tool_name"].(string); name == "SendMessage" {
 		return p.guardSendMessage(s, pl), true
 	}
-	if out, deny := p.guardStore(s, pl); deny {
+	if out, deny := p.guardStoreInTime(s, pl); deny {
 		return out, true
 	}
 	if out, deny := p.guardSkill(s, pl); deny {
@@ -646,14 +646,14 @@ func (p *Pool) toolGuards(s store.Session, payload []byte, pl map[string]any) (H
 
 // guardStore refuses an agent's tool call that acts on a PenguPool store's own files: agents.db (the
 // Compass and logs, with its -wal and -shm), the run logs, state.json (teams and approvals) and
-// config.json (the owner's settings). Those change only through the host, which checks the owner's
+// config.json (the owner's settings), and run/ (the hosts' registry and sockets). Those change only through the host, which checks the owner's
 // switches. Every store is guarded: this host's, the default one, and those of the other hosts running
 // (run/servers). A tool is judged by the paths it acts on, never by text that merely mentions a name:
 // an edit elsewhere that mentions agents.db (another project's ribo-agents.db, say), or `kubectl logs` in a
 // worktree that happens to sit inside a store, is none of this guard's business.
 //   - A file tool's path is resolved against the folder the call runs in (the hook's cwd) and through
 //     symlinks; a file-writing tool is judged by that path alone, its content being text.
-//   - Any other tool (a shell command; an apply_patch, by its header paths) is split into words, quotes
+//   - Any other tool (a shell command; a patch tool's patch, by its header paths) is split into words, quotes
 //     and backslashes dropped and a leading ~, $HOME, ${HOME} or $PENGUPOOL_HOME expanded; a shell
 //     call's description is prose and skipped. Each word naming a protected file is resolved the same
 //     way, against the call's folder and any store folder the command changes into (cd, pushd, -C), and
@@ -667,10 +667,16 @@ func (p *Pool) toolGuards(s store.Session, payload []byte, pl map[string]any) (H
 //     not one.
 //
 // On macOS, whose disks ignore case, names and paths are compared case-folded.
-// ponytail: words only; what the shell builds gets past it: a folder hidden by a glob or a variable
-// set elsewhere, a glob for the file name (`<store>/*.json` from outside it), `$(...)`, a cd carried
+// The disk work runs under storeGuardWait (guardStoreInTime): a call it can't finish in time is refused.
+// ponytail: words only; what the shell builds gets past it: a folder hidden by a glob (`~/.p*`, `~/.*`)
+// or a variable set elsewhere, a glob for the file name (`<store>/*.json` from outside it), `$(...)`, a cd carried
 // into logs/ or chained relative cds, a remover the command doesn't start with (xargs rm). Running agents as another OS user is the hard boundary.
 func (p *Pool) guardStore(s store.Session, pl map[string]any) (HookOut, bool) {
+	return p.guardStoreWith(s, pl, guardLookup)
+}
+
+// guardStoreWith is guardStore, looking paths up with lookup.
+func (p *Pool) guardStoreWith(s store.Session, pl map[string]any, lookup func(string) string) (HookOut, bool) {
 	fold := func(x string) string {
 		if runtime.GOOS == "darwin" {
 			return strings.ToLower(x)
@@ -678,15 +684,9 @@ func (p *Pool) guardStore(s store.Session, pl map[string]any) (HookOut, bool) {
 		return x
 	}
 	sep := string(filepath.Separator)
-	names := []string{"agents.db", store.StateFile, store.ConfigFile, store.LogsDir + sep}
+	names := []string{"agents.db", store.StateFile, store.ConfigFile, store.LogsDir + sep, store.RunDir + sep}
 	dirs := storeDirs(p.st.Dir())
-	refuse := func(why string) (HookOut, bool) {
-		return hookJSON(map[string]any{"hookSpecificOutput": map[string]any{
-			"hookEventName":            "PreToolUse",
-			"permissionDecision":       "deny",
-			"permissionDecisionReason": "PenguPool: " + why + " The record is PenguPool's: search it with `" + p.cli() + " search`.",
-		}}), true
-	}
+	refuse := func(why string) (HookOut, bool) { return p.storeRefusal(why), true }
 	deny := func(n string) (HookOut, bool) {
 		return refuse("the host's own files (" + filepath.Join(p.st.Dir(), n) + ") change only through PenguPool.")
 	}
@@ -719,7 +719,7 @@ func (p *Pool) guardStore(s store.Session, pl map[string]any) (HookOut, bool) {
 				overBudget = true
 				return path
 			}
-			r = resolvePath(path)
+			r = lookup(path)
 			resolved[path] = r
 		}
 		return r
@@ -803,12 +803,14 @@ func (p *Pool) guardStore(s store.Session, pl map[string]any) (HookOut, bool) {
 			removed = append(removed, removalTargets(ws)...)
 		}
 	}
+	tool, _ := pl["tool_name"].(string)
+	patchTool := strings.Contains(strings.ToLower(tool), "patch")
 	var leaves func(v any)
 	leaves = func(v any) {
 		switch x := v.(type) {
 		case string:
-			if !strings.Contains(x, "*** Begin Patch") {
-				split(x)
+			if !(patchTool || strings.HasPrefix(strings.TrimSpace(x), "*** Begin Patch")) || !strings.Contains(x, "*** Begin Patch") {
+				split(x) // a command that merely contains the marker is still a command
 				break
 			}
 			for _, m := range patchFileRe.FindAllStringSubmatch(x, -1) { // a patch acts on its header paths
@@ -905,7 +907,7 @@ func (p *Pool) guardStore(s store.Session, pl map[string]any) (HookOut, bool) {
 		w, fw := x.w, fold(x.w)
 		hit := ""
 		for _, n := range names {
-			if strings.Contains(fw, fold(strings.TrimSuffix(n, sep))) {
+			if namesFile(fw, fold(n)) {
 				hit = n
 				break
 			}
@@ -937,6 +939,54 @@ func (p *Pool) guardStore(s store.Session, pl map[string]any) (HookOut, bool) {
 	return HookOut{}, false
 }
 
+// namesFile reports whether word w names protected name n: a file name anywhere in it (state.json.bak,
+// or another project's same-suffix database: where it lands decides), a folder name (one ending in /)
+// only as a whole path segment, so "running" or "changelogs" isn't "run/" or "logs/".
+func namesFile(w, n string) bool {
+	d, isDir := strings.CutSuffix(n, "/")
+	if !isDir {
+		return strings.Contains(w, n)
+	}
+	return w == d || strings.HasPrefix(w, n) || strings.Contains(w, "/"+n) || strings.HasSuffix(w, "/"+d)
+}
+
+func (p *Pool) storeRefusal(why string) HookOut {
+	return hookJSON(map[string]any{"hookSpecificOutput": map[string]any{
+		"hookEventName":            "PreToolUse",
+		"permissionDecision":       "deny",
+		"permissionDecisionReason": "PenguPool: " + why + " The record is PenguPool's: search it with `" + p.cli() + " search`.",
+	}})
+}
+
+// storeGuardWait bounds guardStore's disk work (lookups, the run/servers registry): the CLI waits a
+// few seconds for PreToolUse and then lets the call run with no guard at all, so a slow disk or a hung
+// network path is refused here rather than left to time out.
+var storeGuardWait = 1500 * time.Millisecond
+
+// guardLookup resolves a path for guardStore; a test swaps in a slow one.
+var guardLookup = resolvePath
+
+// guardStoreInTime is guardStore under storeGuardWait.
+// ponytail: a lookup still hung at the deadline leaves its goroutine behind until the disk answers.
+func (p *Pool) guardStoreInTime(s store.Session, pl map[string]any) (HookOut, bool) {
+	type answer struct {
+		out  HookOut
+		deny bool
+	}
+	ch := make(chan answer, 1)
+	lookup := guardLookup // read here: the goroutine may outlive this call
+	go func() {
+		out, deny := p.guardStoreWith(s, pl, lookup)
+		ch <- answer{out, deny}
+	}()
+	select {
+	case a := <-ch:
+		return a.out, a.deny
+	case <-time.After(storeGuardWait):
+		return p.storeRefusal("the guard on PenguPool's own files couldn't check this call in time (a slow disk, or too many paths); split it into smaller commands."), true
+	}
+}
+
 // resolveBudget caps the paths guardStore looks up on disk for one call (about 25 µs each).
 const resolveBudget = 2000
 
@@ -956,6 +1006,8 @@ func resolvePath(path string) string {
 // storeDirs are the stores an agent must not write into: this host's, the default one (and the
 // ~/.pengupool-ai/v2 an older install keeps), and those the other running hosts record in run/servers.
 // Each also by its real path.
+const maxRegistry = 64
+
 func storeDirs(own string) []string {
 	ds := []string{own, store.DefaultDir()}
 	reg := filepath.Join(os.Getenv("PENGUPOOL_HOME"), "run", "servers")
@@ -967,9 +1019,15 @@ func storeDirs(own string) []string {
 		}
 	}
 	files, _ := filepath.Glob(filepath.Join(reg, "*.json"))
+	if len(files) > maxRegistry { // hosts write a handful; thousands would only slow every hook down
+		files = files[:maxRegistry]
+	}
 	for _, f := range files {
 		var r struct {
 			Store string `json:"store"`
+		}
+		if fi, err := os.Stat(f); err != nil || fi.Size() > 4096 {
+			continue
 		}
 		if b, err := os.ReadFile(f); err == nil && json.Unmarshal(b, &r) == nil && filepath.IsAbs(r.Store) {
 			ds = append(ds, r.Store)
@@ -1173,21 +1231,39 @@ func removalTargets(ws []string) []string {
 		return nil
 	}
 	var ops []string
-	for _, o := range ws[i+1:] {
+	target := false // mv -t DEST / --target-directory DEST: every other operand is a source
+	for j := i + 1; j < len(ws); j++ {
+		o := ws[j]
+		if o == "-t" || o == "--target-directory" {
+			target = true
+			j++ // DEST
+			continue
+		}
 		if !strings.HasPrefix(o, "-") {
 			ops = append(ops, o)
 		}
 	}
 	switch filepath.Base(ws[i]) {
 	case "mv":
-		if len(ops) > 0 {
+		if !target && len(ops) > 0 {
 			ops = ops[:len(ops)-1]
 		}
 	case "find":
+		args := ws[i+1:]
+		for len(args) > 0 { // find's own leading options: -H -L -P, -O<n>, -D <debug>
+			if a := args[0]; a == "-H" || a == "-L" || a == "-P" || strings.HasPrefix(a, "-O") {
+				args = args[1:]
+			} else if a == "-D" && len(args) > 1 {
+				args = args[2:]
+			} else {
+				break
+			}
+		}
 		deletes := false
 		var starts []string
-		for j, o := range ws[i+1:] {
-			deletes = deletes || o == "-delete" || ((o == "-exec" || o == "-execdir") && i+j+2 < len(ws) && filepath.Base(ws[i+j+2]) == "rm")
+		for j, o := range args {
+			runs := o == "-exec" || o == "-execdir" || o == "-ok" || o == "-okdir"
+			deletes = deletes || o == "-delete" || (runs && j+1 < len(args) && filepath.Base(args[j+1]) == "rm")
 			if !deletes && len(starts) == j && !strings.HasPrefix(o, "-") && o != "!" {
 				starts = append(starts, o)
 			}

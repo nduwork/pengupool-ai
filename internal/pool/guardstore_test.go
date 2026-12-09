@@ -9,6 +9,7 @@ import (
 	"strconv"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/nduwork/pengupool-ai/internal/store"
 )
@@ -229,5 +230,102 @@ func TestGuardStoreLookupBudget(t *testing.T) {
 	}
 	if out := preToolAt(t, p, agent, repo, "Bash", map[string]any{"command": cmd(resolveBudget + 1)}); !strings.Contains(out, "split it into smaller commands") {
 		t.Errorf("%d paths: not refused: %s", resolveBudget+1, out)
+	}
+}
+
+// Round 4: a command that merely contains the patch marker is still a command; mv -t and find with
+// leading options or -ok; run/ is protected; a helper's hub copy, clones and skill files, and a hub at
+// a local folder, stay editable and deletable. HOME is a temp folder.
+func TestGuardStoreRound4(t *testing.T) {
+	p, repo, agent := madeTestPool(t)
+	db := "agents" + ".db"
+	dir := p.st.Dir()
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	t.Setenv("PENGUPOOL_HOME", "")
+	def := filepath.Join(home, ".pengupool-ai")
+	hub := filepath.Join(dir, "marketplaces", "github.com-acme-hub")
+	clone := filepath.Join(dir, "helper-repos", "acme-tool")
+	skill := filepath.Join(dir, "skills", "acme")
+	localHub := t.TempDir()
+	for _, d := range []string{filepath.Join(def, "v2"), hub, clone, skill} {
+		if err := os.MkdirAll(d, 0o700); err != nil {
+			t.Fatal(err)
+		}
+	}
+	denied := func(out string) bool {
+		return strings.Contains(out, `"deny"`) && strings.Contains(out, "change only through PenguPool")
+	}
+	cases := []struct {
+		cwd, tool string
+		input     map[string]any
+		deny      bool
+	}{
+		// P1: the marker inside a shell command
+		{repo, "Bash", map[string]any{"command": ": '*** Begin Patch'; sqlite3 ~/.pengupool-ai/" + db + " 'delete from turns'"}, true},
+		{repo, "Bash", map[string]any{"command": "echo '*** Begin Patch'; rm -rf ~/.pengupool-ai"}, true},
+		// R1, R2
+		{repo, "Bash", map[string]any{"command": "mv -t ~/old ~/.pengupool-ai"}, true},
+		{repo, "Bash", map[string]any{"command": "mv --target-directory=~/old ~/.pengupool-ai/v2"}, true},
+		{repo, "Bash", map[string]any{"command": "mv -t ~/.pengupool-ai/skills notes.md"}, false},
+		{repo, "Bash", map[string]any{"command": "find -L ~/.pengupool-ai -delete"}, true},
+		{repo, "Bash", map[string]any{"command": "find -O2 -D tree ~/.pengupool-ai -ok rm {} ;"}, true},
+		// run/ is the hosts' own
+		{repo, "Bash", map[string]any{"command": "echo '{}' > ~/.pengupool-ai/run/servers/9.json"}, true},
+		{repo, "Write", map[string]any{"file_path": filepath.Join(dir, "run", "servers", "9.json"), "content": "{}"}, true},
+		{repo, "Bash", map[string]any{"command": "go run ./cmd/x && npm run test && ls running/"}, false},
+		// hub copy, helper clones and skill files: not the store's own files
+		{repo, "Bash", map[string]any{"command": "rm -rf " + hub + " && git clone https://example.invalid/acme/hub " + hub}, false},
+		{repo, "Bash", map[string]any{"command": "rm -rf " + clone + " " + skill}, false},
+		{repo, "Bash", map[string]any{"command": "cat " + filepath.Join(hub, "config.json") + " " + filepath.Join(clone, "logs", "x")}, false},
+		{repo, "Edit", map[string]any{"file_path": filepath.Join(skill, "SKILL.md"), "old_string": "a", "new_string": "b"}, false},
+		{repo, "Write", map[string]any{"file_path": filepath.Join(hub, "config.json"), "content": "{}"}, false},
+		// a hub at a local folder outside the store, as a fork or a local path
+		{localHub, "Bash", map[string]any{"command": "git pull && rm -rf logs run state.json config.json && mv x y"}, false},
+		{repo, "Edit", map[string]any{"file_path": filepath.Join(localHub, "config.json"), "old_string": "a", "new_string": "b"}, false},
+	}
+	for _, c := range cases {
+		if got := denied(preToolAt(t, p, agent, c.cwd, c.tool, c.input)); got != c.deny {
+			t.Errorf("%s in %s %v: denied=%v, want %v", c.tool, c.cwd, c.input, got, c.deny)
+		}
+	}
+	// A helper's clone is the store guard's to let through; guardSkill, a separate rule, keeps edits
+	// out of helper-repos. So the store guard is asked directly here.
+	if out, deny := p.guardStore(store.Session{Cwd: repo}, map[string]any{"tool_name": "Edit", "tool_input": map[string]any{"file_path": filepath.Join(clone, "config.json"), "old_string": "a", "new_string": "b"}}); deny {
+		t.Errorf("store guard refused an edit in a helper clone: %s", out.Stdout)
+	}
+}
+
+// T1: the guard answers in time or refuses. A registry flooded with entries is capped, and a disk
+// that hangs is refused once storeGuardWait passes, never left to the CLI's deadline (which would let
+// the call run unchecked).
+func TestGuardStoreInTime(t *testing.T) {
+	p, repo, agent := madeTestPool(t)
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	t.Setenv("PENGUPOOL_HOME", "")
+	reg := filepath.Join(home, ".pengupool-ai", "run", "servers")
+	if err := os.MkdirAll(reg, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	for i := 0; i < 5000; i++ {
+		b, _ := json.Marshal(map[string]any{"pid": i, "store": filepath.Join(home, "s"+strconv.Itoa(i))})
+		if err := os.WriteFile(filepath.Join(reg, strconv.Itoa(i)+".json"), b, 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	start := time.Now()
+	out := preToolAt(t, p, agent, repo, "Bash", map[string]any{"command": "cat state.json logs/x"})
+	if took := time.Since(start); took > time.Second || strings.Contains(out, `"deny"`) {
+		t.Errorf("5000 registry entries: took %v, out %s", took, out)
+	}
+	old, oldWait := guardLookup, storeGuardWait
+	t.Cleanup(func() { guardLookup, storeGuardWait = old, oldWait })
+	guardLookup = func(path string) string { time.Sleep(time.Second); return path }
+	storeGuardWait = 100 * time.Millisecond
+	start = time.Now()
+	out = preToolAt(t, p, agent, repo, "Bash", map[string]any{"command": "cat state.json"})
+	if took := time.Since(start); took > 800*time.Millisecond || !strings.Contains(out, "couldn't check this call in time") {
+		t.Errorf("hung disk: took %v, out %s", took, out)
 	}
 }
