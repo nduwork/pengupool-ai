@@ -264,6 +264,14 @@ func TestGuardStoreRound4(t *testing.T) {
 		// P1: the marker inside a shell command
 		{repo, "Bash", map[string]any{"command": ": '*** Begin Patch'; sqlite3 ~/.pengupool-ai/" + db + " 'delete from turns'"}, true},
 		{repo, "Bash", map[string]any{"command": "echo '*** Begin Patch'; rm -rf ~/.pengupool-ai"}, true},
+		// P1b: shell text starting with the marker is still a command; Codex's argv form is a patch
+		{repo, "Bash", map[string]any{"command": "*** Begin Patch\nrm -rf ~/.pengupool-ai\n*** End Patch"}, true},
+		{repo, "Bash", map[string]any{"command": "*** Begin Patch\nsqlite3 ~/.pengupool-ai/" + db + " 'delete from turns'"}, true},
+		{repo, "shell", map[string]any{"command": []any{"apply_patch", "*** Begin Patch\n*** Update File: CHANGELOG.md\n+ rm -rf ~/.pengupool-ai\n*** End Patch"}}, false},
+		{repo, "shell", map[string]any{"command": []any{"apply_patch", "*** Begin Patch\n*** Update File: ../.pengupool-ai/state.json\n*** End Patch"}}, true},
+		{repo, "Bash", map[string]any{"command": "mv -t~/old ~/.pengupool-ai"}, true},
+		{repo, "Bash", map[string]any{"command": "mv -ft ~/old ~/.pengupool-ai"}, true},
+		{repo, "Bash", map[string]any{"command": "mv -f notes.md ~"}, false},
 		// R1, R2
 		{repo, "Bash", map[string]any{"command": "mv -t ~/old ~/.pengupool-ai"}, true},
 		{repo, "Bash", map[string]any{"command": "mv --target-directory=~/old ~/.pengupool-ai/v2"}, true},

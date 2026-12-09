@@ -805,12 +805,14 @@ func (p *Pool) guardStoreWith(s store.Session, pl map[string]any, lookup func(st
 	}
 	tool, _ := pl["tool_name"].(string)
 	patchTool := strings.Contains(strings.ToLower(tool), "patch")
-	var leaves func(v any)
-	leaves = func(v any) {
+	// A patch is read by its headers only in a patch tool's input, or as the argument right after
+	// apply_patch in an argv (Codex's shell form). Shell text is always a command, marker or not.
+	var leaves func(v any, patch bool)
+	leaves = func(v any, patch bool) {
 		switch x := v.(type) {
 		case string:
-			if !(patchTool || strings.HasPrefix(strings.TrimSpace(x), "*** Begin Patch")) || !strings.Contains(x, "*** Begin Patch") {
-				split(x) // a command that merely contains the marker is still a command
+			if !patch || !strings.Contains(x, "*** Begin Patch") {
+				split(x)
 				break
 			}
 			for _, m := range patchFileRe.FindAllStringSubmatch(x, -1) { // a patch acts on its header paths
@@ -820,18 +822,22 @@ func (p *Pool) guardStoreWith(s store.Session, pl map[string]any, lookup func(st
 				split(m[1])
 			}
 		case []any:
-			for _, e := range x {
-				leaves(e)
+			for i, e := range x {
+				prev := ""
+				if i > 0 {
+					prev, _ = x[i-1].(string)
+				}
+				leaves(e, patch || filepath.Base(prev) == "apply_patch")
 			}
 		case map[string]any:
 			for _, e := range x {
-				leaves(e)
+				leaves(e, patch)
 			}
 		}
 	}
 	for k, v := range in {
 		if k != "description" { // a shell call's description is prose, not a command
-			leaves(v)
+			leaves(v, patchTool)
 		}
 	}
 	// Folders a relative word may be relative to: the call's, and a store the command changes into (cd,
@@ -1231,12 +1237,15 @@ func removalTargets(ws []string) []string {
 		return nil
 	}
 	var ops []string
-	target := false // mv -t DEST / --target-directory DEST: every other operand is a source
+	mv := filepath.Base(ws[i]) == "mv"
+	target := false // mv -t DEST, -tDEST, -ft DEST, --target-directory DEST: every other operand is a source
 	for j := i + 1; j < len(ws); j++ {
 		o := ws[j]
-		if o == "-t" || o == "--target-directory" {
+		if mv && (o == "--target-directory" || (len(o) > 1 && o[0] == '-' && o[1] != '-' && strings.Contains(o, "t"))) {
 			target = true
-			j++ // DEST
+			if o == "--target-directory" || strings.HasSuffix(o, "t") {
+				j++ // DEST is the next word; otherwise it is attached
+			}
 			continue
 		}
 		if !strings.HasPrefix(o, "-") {
