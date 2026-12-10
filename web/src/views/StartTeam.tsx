@@ -2,7 +2,7 @@ import { Check, FolderOpen, Loader2, Search, X } from "lucide-react";
 import { useEffect, useMemo, useRef, useState, type ReactElement } from "react";
 import { toast } from "sonner";
 
-import { AGENTS, checkFailed, pickable, useApp, usePersisted, type Found } from "../app/ctx";
+import { agentOptions, checkFailed, choosePick, launchAgent, pickHint, pickable, useApp, usePersisted, type Found } from "../app/ctx";
 import { localDesktop } from "../app/desktop";
 import { FolderBrowser } from "../components/FolderBrowser";
 import { Button } from "../components/ui/button";
@@ -69,8 +69,8 @@ export function StartTeamSheet({ onClose, onStarted }: { onClose: () => void; on
   useEffect(() => {
     void app.conn.request<Found>("harness.probe").then(setFound, () => setFound(checkFailed())); // a failed check never blocks a start
   }, []);
-  const options = pickable(found, AGENTS);
-  const pick = agent !== "" ? agent : (options[0]?.value ?? "");
+  const options = pickable(found);
+  const pick = choosePick(options, agent, false);
   const shown = q.trim() !== "" ? matching(all, q) : showAll ? all : suggested(all);
   const needFolder = picked.length > 0; // every helper but the lead works in a repository
   const names = picked.map((id) => all.find((s) => s.id === id)?.name ?? id);
@@ -81,7 +81,7 @@ export function StartTeamSheet({ onClose, onStarted }: { onClose: () => void; on
   const start = async (): Promise<void> => {
     if (!canStart) return;
     setBusy(true);
-    const params = { skill_ids: picked, folder: needFolder ? folder.trim() : "", harness: pick };
+    const params = { skill_ids: picked, folder: needFolder ? folder.trim() : "", ...launchAgent(pick) };
     // Without the lead, the host first installs it from the Helper hub (a clone), so it gets longer than
     // the usual two minutes: a retry after a timeout could start a second team.
     const r =
@@ -103,7 +103,7 @@ export function StartTeamSheet({ onClose, onStarted }: { onClose: () => void; on
   const retry = async (skillId: string): Promise<void> => {
     if (result === null || retrying !== "") return;
     setRetrying(skillId);
-    const m = await app.call<{ session_id: string }>("team.formation", { team_id: result.team_id, change: { op: "add", skill_id: skillId, harness: pick } });
+    const m = await app.call<{ session_id: string }>("team.formation", { team_id: result.team_id, change: { op: "add", skill_id: skillId, ...launchAgent(pick) } });
     setRetrying("");
     if (m !== undefined) setResult({ ...result, members: result.members.map((x) => (x.skill_id === skillId ? { ...x, ok: true, error: undefined, session_id: m.session_id } : x)) });
   };
@@ -262,14 +262,10 @@ export function StartTeamSheet({ onClose, onStarted }: { onClose: () => void; on
             ) : null}
           </Label>
         ) : null}
-        <Label hint={found === null ? "Checking…" : options.length === 0 ? "None of the agents can run here." : "The lead and each helper run on it."}>
+        <Label hint={found === null ? "Checking…" : options.length === 0 ? "None of the agents can run here." : ["The lead and each helper run on it", pickHint(options, found, pick)].join(" · ")}>
           Agent
           <Select value={pick} onChange={(e) => setAgent(e.target.value)} disabled={found === null || options.length === 0}>
-            {options.map((o) => (
-              <option key={o.value} value={o.value}>
-                {o.label}
-              </option>
-            ))}
+            {agentOptions(options)}
           </Select>
         </Label>
       </div>

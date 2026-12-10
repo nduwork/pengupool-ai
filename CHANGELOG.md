@@ -2,6 +2,10 @@
 
 Every PenguPool AI release, newest first. Each entry describes that release as it shipped; later releases may have changed or removed what it describes. Downloads are on [GitHub Releases](https://github.com/nduwork/pengupool-ai/releases).
 
+## Unreleased
+
+- **Team members and helpers can run on Claude Code (Ollama).** Until now only New session offered it. Start with a helper now offers it too, and the lead and every helper start on it. So do adding a team member or helper, approving a member's request to add one, and starting a helper on its own. It is the same full Claude Code session through `ollama launch claude`, with hooks, teams, Compass and resume, and a resumed member stays on Ollama. When Ollama can't start a model, the choice is shown but can't be picked, with the reason.
+
 ## 0.13.5
 
 - **The guard on PenguPool's own files no longer blocks unrelated work.** An agent's edit anywhere whose text merely mentioned `agents.db` (another project's `ribo-agents.db`, say) was refused as if it touched PenguPool's store. Now a file edit is judged by the file it changes, and a command by the paths in it: each word naming a protected file is resolved, through symlinks, against the folder the command runs in and any store it names, so `kubectl logs` or `cat config.json` in a worktree that sits inside a store goes through, while a symlink to a store does not. Deleting or moving a whole data folder (`rm -rf ~/.pengupool-ai`, `mv` of a store, `find <store> -delete`) is now refused too; a helper's own worktree or temp folder is not one. The hosts' `run/` folder is protected too, and the guard refuses a call it can't check within 1.5 seconds instead of letting it run unchecked. Every store is guarded: this host's, the default `~/.pengupool-ai`, and those of the other hosts running. `config.json` is now protected too, and on macOS paths are compared without case.

@@ -218,7 +218,7 @@ func (p *Pool) applyFormation(ctx context.Context, a protocol.Approval) (any, er
 // own worktree.
 func (p *Pool) addMember(ctx context.Context, teamID string, c protocol.FormationChange, by string) (protocol.Member, error) {
 	if c.SkillID != "" {
-		r, err := p.placeHelper(ctx, placeIn{TeamID: teamID, SkillID: c.SkillID, Assignment: c.Assignment, Harness: c.Harness, Model: c.Model, Parent: c.Parent, by: by})
+		r, err := p.placeHelper(ctx, placeIn{TeamID: teamID, SkillID: c.SkillID, Assignment: c.Assignment, Harness: c.Harness, Model: c.Model, Via: c.Via, Parent: c.Parent, by: by})
 		if err != nil {
 			return protocol.Member{}, err
 		}
@@ -262,7 +262,7 @@ func (p *Pool) addMember(ctx context.Context, teamID string, c protocol.Formatio
 			_ = removeWorktree(p.childEnv(), repo.Path, folder, map[bool]string{true: c.Branch}[c.NewBranch], true)
 		}
 	}
-	m, err := p.startMember(ctx, team, *repo, task, protocol.ProposedMember{Name: slug(repo.Name), Role: "sme", Assignment: assignment, Harness: c.Harness, Model: c.Model, Folder: folder}, "")
+	m, err := p.startMember(ctx, team, *repo, task, protocol.ProposedMember{Name: slug(repo.Name), Role: "sme", Assignment: assignment, Harness: c.Harness, Model: c.Model, Via: c.Via, Folder: folder}, "")
 	if err != nil {
 		drop()
 		return m, err

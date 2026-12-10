@@ -145,16 +145,17 @@ type Pick = { value: string; label: string; agent: string; disabled?: string };
 
 const installed = (found: Found, id: string): boolean => found[id] !== undefined && found[id].error === undefined;
 
-/** What a picker offers: installed agents only (once the check answered), and with ollama Claude Code
- * (Ollama) right after Claude Code; when Ollama has no model to start, it is shown disabled with why. */
-export function pickable(found: Found | null, agents: readonly { id: string; label: string; hidden: boolean }[] = AGENTS, ollama = false): Pick[] {
+/** What a picker offers (New session, Start with a helper, adding a member or helper, starting a
+ * helper): installed agents only (once the check answered), and Claude Code (Ollama) right after
+ * Claude Code; when Ollama has no model to start, it is shown disabled with why. */
+export function pickable(found: Found | null, agents: readonly { id: string; label: string; hidden: boolean }[] = AGENTS): Pick[] {
   const out: Pick[] = [];
   if (found === null) return out;
   for (const a of agents) {
     if (a.hidden || !installed(found, a.id)) continue;
     out.push({ value: a.id, label: a.label, agent: a.id });
     const o = found.ollama;
-    if (ollama && a.id === "claude" && o !== undefined && (o.error === undefined || o.version !== ""))
+    if (a.id === "claude" && o !== undefined && (o.error === undefined || o.version !== ""))
       out.push({ value: CLAUDE_OLLAMA, label: "Claude Code (Ollama)", agent: "claude", disabled: o.error });
   }
   return out;
@@ -173,6 +174,23 @@ export function choosePick(options: readonly Pick[], want: string, ollamaDefault
   if (ok(want)) return want;
   if (ollamaDefault && ok(CLAUDE_OLLAMA)) return CLAUDE_OLLAMA;
   return options.find((o) => o.disabled === undefined)?.value ?? "";
+}
+
+/** A picker's hint for its pick: the agent, its version, Ollama's model when it runs through Ollama, and
+ * why Claude Code (Ollama) can't start while it is shown but not picked. */
+export function pickHint(options: readonly Pick[], found: Found, pick: string, probeFailed = false): string {
+  const onOllama = pick === CLAUDE_OLLAMA;
+  const agent = onOllama ? "claude" : pick;
+  const off = options.find((o) => o.value === CLAUDE_OLLAMA)?.disabled;
+  return [
+    AGENTS.find((a) => a.id === agent)?.hint,
+    found[agent]?.version,
+    onOllama ? `through Ollama on ${found.ollama?.model ?? "its default model"}` : undefined,
+    !onOllama && off !== undefined ? `Claude Code (Ollama): ${off}` : undefined, // Ollama down, or the model to pull
+    probeFailed ? "Couldn't check which agents are installed; all are offered." : undefined,
+  ]
+    .filter((x) => x !== undefined && x !== "")
+    .join(" · ");
 }
 
 /** New session may start only once both the install check and the settings have answered: before

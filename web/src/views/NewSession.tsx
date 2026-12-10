@@ -1,7 +1,7 @@
 import { FolderCheck, FolderGit2, FolderOpen, GitBranch } from "lucide-react";
 import { useEffect, useId, useRef, useState, type ReactElement } from "react";
 
-import { AGENTS, CLAUDE_OLLAMA, agentOptions, checkFailed, choosePick, harnessLabel, pickReady, launchAgent, parentPick, pickable, useApp, usePersisted, type Found } from "../app/ctx";
+import { CLAUDE_OLLAMA, agentOptions, checkFailed, choosePick, harnessLabel, pickHint, pickReady, launchAgent, parentPick, pickable, useApp, usePersisted, type Found } from "../app/ctx";
 import { localDesktop } from "../app/desktop";
 import { FolderBrowser } from "../components/FolderBrowser";
 import { Button } from "../components/ui/button";
@@ -134,7 +134,7 @@ export function NewSessionDialog({ onClose, initialPath, parentId, initialKind =
   }, []);
   // What is shown is what is sent: a remembered pick that is gone gives way to Claude Code (Ollama)
   // when it is the default, else the first installed agent.
-  const options = pickable(found, AGENTS, true);
+  const options = pickable(found);
   const harness = choosePick(options, want, ollamaDefault === true);
   const onOllama = harness === CLAUDE_OLLAMA;
   const agent = onOllama ? "claude" : harness;
@@ -280,16 +280,7 @@ export function NewSessionDialog({ onClose, initialPath, parentId, initialKind =
               ? "Checking which agents are installed…"
               : options.length === 0
                 ? "No agent is installed here. Install one; Settings › Agents shows which."
-                : [
-                    AGENTS.find((a) => a.id === agent)?.hint,
-                    found[agent]?.version,
-                    onOllama ? `through Ollama on ${found.ollama?.model ?? "its default model"}` : undefined,
-                    // Claude Code (Ollama) shown but unable to start: why (Ollama down, the model to pull).
-                    ((d) => (!onOllama && d !== undefined ? `Claude Code (Ollama): ${d}` : undefined))(options.find((o) => o.value === CLAUDE_OLLAMA)?.disabled),
-                    probeFailed ? "Couldn't check which agents are installed; all are offered." : undefined,
-                  ]
-                    .filter((x) => x !== undefined && x !== "")
-                    .join(" · ")
+                : pickHint(options, found, harness, probeFailed)
           }
         >
           Agent
