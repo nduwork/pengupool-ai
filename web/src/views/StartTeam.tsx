@@ -2,7 +2,7 @@ import { Check, FolderOpen, Loader2, Search, X } from "lucide-react";
 import { useEffect, useMemo, useRef, useState, type ReactElement } from "react";
 import { toast } from "sonner";
 
-import { agentOptions, checkFailed, choosePick, launchAgent, pickHint, pickable, useApp, useOllamaDefault, usePersisted, type Found } from "../app/ctx";
+import { agentOptions, checkFailed, choosePick, launchAgent, pickHint, pickReady, pickable, useApp, useOllamaDefault, usePersisted, type Found } from "../app/ctx";
 import { localDesktop } from "../app/desktop";
 import { FolderBrowser } from "../components/FolderBrowser";
 import { Button } from "../components/ui/button";
@@ -81,7 +81,7 @@ export function StartTeamSheet({ onClose, onStarted }: { onClose: () => void; on
   const names = picked.map((id) => all.find((s) => s.id === id)?.name ?? id);
   const toggle = (id: string): void => setPicked(picked.includes(id) ? picked.filter((x) => x !== id) : [...picked, id]);
   const plural = new Intl.PluralRules("en").select(picked.length) === "one" ? "helper" : "helpers";
-  const canStart = found !== null && pick !== "" && !busy && (!needFolder || folder.trim() !== "");
+  const canStart = pickReady(found, ollamaDefault !== null) && pick !== "" && !busy && (!needFolder || folder.trim() !== "");
 
   const start = async (): Promise<void> => {
     if (!canStart) return;

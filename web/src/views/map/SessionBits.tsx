@@ -38,7 +38,7 @@ export function SessionHover({ s }: { s: SessionView }): ReactElement {
       {s.hooks_missing === true ? (
         <span className="flex items-start gap-1 text-foreground">
           <Unplug className="mt-0.5 size-3 shrink-0" aria-hidden />
-          {HOOKS_LONG} {hooksAction(s.harness)}
+          {HOOKS_LONG} {hooksAction(s.harness, s.via)}
         </span>
       ) : null}
       {last !== "" ? <span className="text-muted-foreground [overflow-wrap:anywhere]">{last}</span> : null}

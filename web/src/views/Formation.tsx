@@ -1,6 +1,6 @@
 import { useEffect, useId, useState, type ReactElement } from "react";
 
-import { AGENTS, agentOptions, checkFailed, choosePick, launchAgent, memberPick, pickHint, pickable, skillName, useApp, useOllamaDefault, type Found } from "../app/ctx";
+import { AGENTS, agentOptions, checkFailed, choosePick, launchAgent, memberPick, pickHint, pickReady, pickable, skillName, useApp, useOllamaDefault, type Found } from "../app/ctx";
 import { Button } from "../components/ui/button";
 import { cn } from "../lib/utils";
 import { Input, Label, Select, Textarea, type Role } from "../components/ui/controls";
@@ -146,7 +146,7 @@ export function FormationSheet({ team, change, onDone, approvalId }: { team: Tea
           <Button variant="ghost" onClick={close}>
             Cancel
           </Button>
-          <Button variant="default" disabled={busy || (adding && usable.length === 0) || !placed} onClick={() => void submit()}>
+          <Button variant="default" disabled={busy || (adding && (usable.length === 0 || !pickReady(found, ollamaDefault !== null))) || !placed} onClick={() => void submit()}>
             {adding ? (busy ? "Adding…" : approvalId !== undefined ? "Approve and add" : "Add member") : busy ? "Applying…" : "Approve change"}
           </Button>
         </>
@@ -371,7 +371,7 @@ export function StartHelperSheet({ skillId }: { skillId: string }): ReactElement
           <Button variant="ghost" onClick={close}>
             Cancel
           </Button>
-          <Button variant="default" disabled={busy || usable.length === 0} onClick={() => void submit()}>
+          <Button variant="default" disabled={busy || usable.length === 0 || !pickReady(found, ollamaDefault !== null)} onClick={() => void submit()}>
             {busy ? "Starting…" : "Start helper"}
           </Button>
         </>

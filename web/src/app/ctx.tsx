@@ -299,13 +299,13 @@ export function ago(iso: string | undefined): string {
 
 /** The "no hooks" note's long text, and what the owner can do about it. */
 export const HOOKS_LONG = "PenguPool's hooks aren't reaching this agent: no Compass or team context.";
-export function hooksAction(h: string | undefined): string {
-  return `Restart the session. If it stays, update ${harnessLabel(h)} or check its PenguPool install (Settings ▸ Agents).`;
+export function hooksAction(h: string | undefined, via?: string): string {
+  return `Restart the session. If it stays, update ${harnessLabel(h, via)} or check its PenguPool install (Settings ▸ Agents).`;
 }
 
 /** A session's agent as the owner reads it: Claude Code through Ollama is "Claude Code (Ollama)". */
-export function harnessLabel(h: string | undefined, via?: string): string {
-  if (h === "claude" && via === "ollama") return "Claude Code (Ollama)";
+export function harnessLabel(h: string | undefined, via?: string, short = false): string {
+  if (h === "claude" && via === "ollama") return short ? "Claude/Ollama" : "Claude Code (Ollama)"; // short: a map card's line
   return AGENTS.find((a) => a.id === h)?.label ?? { shell: "Shell", custom: "Command" }[h ?? "shell"] ?? h ?? "Shell";
 }
 

@@ -40,6 +40,7 @@ describe("the agent list (New session, Start with a helper, adding a member or h
     expect(harnessLabel("claude", "ollama")).toBe("Claude Code (Ollama)");
     expect(harnessLabel("claude")).toBe("Claude Code");
     expect(harnessLabel("codex", "ollama")).toBe("Codex");
+    expect(harnessLabel("claude", "ollama", true)).toBe("Claude/Ollama"); // fits a map card
   });
   it("never offers a hidden agent, even when installed", () => {
     expect(pickable({ claude: yes, copilot: yes, gemini: yes }).map((o) => o.value)).toEqual(["claude"]);

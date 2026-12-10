@@ -299,7 +299,7 @@ export function TeamMap(): ReactElement {
               {/* Gives way before the branch does (shrink 3 vs 1): the branch tells cards apart, and the
                   agent is in the title and the hover card too. */}
               <span className="min-w-[3ch] truncate [flex-shrink:3]">
-                {harnessLabel(s.harness, s.via)}
+                {harnessLabel(s.harness, s.via, true)}
                 {s.hooks_missing === true ? (
                   <span className="ml-1 inline-flex items-center gap-0.5 align-bottom text-foreground">
                     <Unplug className="size-2.5 shrink-0" aria-hidden />
