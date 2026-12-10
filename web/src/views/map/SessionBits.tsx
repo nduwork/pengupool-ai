@@ -32,13 +32,13 @@ export function SessionHover({ s }: { s: SessionView }): ReactElement {
     <div className="grid max-w-72 grid-cols-1 gap-0.5">
       <strong>{s.name}</strong>
       <span className={statusStyle(shownStatus(s, app.gates, app.domain.approvals)).text}>
-        {statusStyle(shownStatus(s, app.gates, app.domain.approvals)).label} · {harnessLabel(s.harness)}
+        {statusStyle(shownStatus(s, app.gates, app.domain.approvals)).label} · {harnessLabel(s.harness, s.via)}
       </span>
       {s.question !== undefined && s.question !== "" ? <span className="text-foreground [overflow-wrap:anywhere]">{s.question}</span> : null}
       {s.hooks_missing === true ? (
         <span className="flex items-start gap-1 text-foreground">
           <Unplug className="mt-0.5 size-3 shrink-0" aria-hidden />
-          {HOOKS_LONG} {hooksAction(s.harness)}
+          {HOOKS_LONG} {hooksAction(s.harness, s.via)}
         </span>
       ) : null}
       {last !== "" ? <span className="text-muted-foreground [overflow-wrap:anywhere]">{last}</span> : null}

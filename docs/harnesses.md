@@ -28,8 +28,13 @@ Muse Code and OpenCode are no longer supported: their old sessions say so and do
 
 ## Claude Code (Ollama)
 
-Offered when Claude Code and the `ollama` CLI are both installed. It is a full Claude Code session
-(hooks, Compass, teams, resume) started as
+Offered when Claude Code and the `ollama` CLI are both installed, wherever an agent is picked: New
+session, Start with a helper (the lead and every helper start on it), adding a team member or helper,
+approving a member's request to add one, and starting a helper on its own. A helper that may run on
+Claude Code may run on it. When Ollama can't start a model, it is shown but can't be picked, with the
+reason.
+
+It is a full Claude Code session (hooks, Compass, teams, resume) started as
 `ollama launch claude --model <M> --yes -- <Claude's own arguments>`. `<M>` is the model Ollama would
 pick for Claude, read from Ollama's own record (the model last used with `ollama launch claude`, else
 Ollama's last model, else the first it lists). A model Ollama doesn't have is refused with the

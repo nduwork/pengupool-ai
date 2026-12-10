@@ -396,6 +396,7 @@ type decideIn struct {
 	// A member's add request: the agent and model the owner picked while approving it.
 	Harness string `json:"harness,omitempty"`
 	Model   string `json:"model,omitempty"`
+	Via     string `json:"via,omitempty"` // "ollama": Claude Code on Ollama
 	// A member's request for a builder: the folder the owner picked while approving it.
 	Folder    string `json:"folder,omitempty"`
 	Branch    string `json:"branch,omitempty"`
@@ -436,6 +437,7 @@ func (p *Pool) approvalDecide(ctx context.Context, c gateway.Caller, raw json.Ra
 		if ap.Change != nil && ap.Change.Op == "add" {
 			ch := *ap.Change
 			ch.Harness, ch.Model = firstNonEmpty(in.Harness, ch.Harness), firstNonEmpty(in.Model, ch.Model)
+			ch.Via = in.Via // the launcher is only ever the owner's pick, as the folder is
 			// The folder is only ever the owner's pick, made here: a requesting agent's own never counts.
 			ch.Folder, ch.Branch, ch.NewBranch, ch.From = in.Folder, in.Branch, in.NewBranch, in.From
 			ap.Change = &ch
@@ -617,7 +619,7 @@ func (p *Pool) startMember(ctx context.Context, team *protocol.Team, repo protoc
 		cwd = m.Worktree
 	}
 	_, err := p.spawn(ctx, spawnReq{
-		ID: id, Name: pm.Name, Harness: firstNonEmpty(pm.Harness, team.Harness), Model: pm.Model, Cwd: cwd, SkillID: pm.SkillID, ReadDirs: readDirs, TeamID: team.ID,
+		ID: id, Name: pm.Name, Harness: firstNonEmpty(pm.Harness, team.Harness), Model: pm.Model, Via: pm.Via, Cwd: cwd, SkillID: pm.SkillID, ReadDirs: readDirs, TeamID: team.ID,
 		TrustFrom: map[bool]string{true: repo.Path}[m.Worktree != ""],
 		Decorate: func(s *store.Session) {
 			s.TeamID, s.Role, s.SkillID = team.ID, pm.Role, pm.SkillID
@@ -660,13 +662,14 @@ type placeIn struct {
 	Assignment string `json:"assignment,omitempty"`
 	Harness    string `json:"harness,omitempty"`
 	Model      string `json:"model,omitempty"`
+	Via        string `json:"via,omitempty"`
 	Parent     string `json:"parent,omitempty"` // the member it goes under (dropped on that card); empty: the main member
 	by         string
 }
 
 // placeHelperRPC is the Agent pool drop: an owner formation change, approved in the same step.
 func (p *Pool) placeHelperRPC(ctx context.Context, in placeIn) (any, error) {
-	return p.teamFormation(ctx, formationIn{TeamID: in.TeamID, Change: protocol.FormationChange{Op: "add", SkillID: in.SkillID, Assignment: in.Assignment, Harness: in.Harness, Model: in.Model, Parent: in.Parent}})
+	return p.teamFormation(ctx, formationIn{TeamID: in.TeamID, Change: protocol.FormationChange{Op: "add", SkillID: in.SkillID, Assignment: in.Assignment, Harness: in.Harness, Model: in.Model, Via: in.Via, Parent: in.Parent}})
 }
 
 // placeHelper starts a freelancer (a skill helper) in the team, once its formation change is approved.
@@ -697,7 +700,7 @@ func (p *Pool) placeHelper(ctx context.Context, in placeIn) (any, error) {
 	// A skill may assist a team more than once, each copy in its own session: a second copy gets
 	// its own name (pr-review-agent-2), and with it its own folder and worktree.
 	copyN := p.nextCopy(team, *sk)
-	pm := protocol.ProposedMember{SkillID: sk.ID, Name: teamMemberName(team, sk.Name, copyN), Role: "helper", Assignment: assignment, Harness: ag, Model: in.Model, Copy: copyN}
+	pm := protocol.ProposedMember{SkillID: sk.ID, Name: teamMemberName(team, sk.Name, copyN), Role: "helper", Assignment: assignment, Harness: ag, Model: in.Model, Via: in.Via, Copy: copyN}
 	var m protocol.Member
 	var err error
 	if hub || repo == nil {
@@ -802,7 +805,7 @@ func (p *Pool) startHub(ctx context.Context, team *protocol.Team, sk protocol.Sk
 		}
 	}
 	_, err := p.spawn(ctx, spawnReq{
-		ID: id, Name: pm.Name, Harness: firstNonEmpty(pm.Harness, team.Harness), Model: pm.Model, Cwd: cwd, SkillID: pm.SkillID, TeamID: team.ID,
+		ID: id, Name: pm.Name, Harness: firstNonEmpty(pm.Harness, team.Harness), Model: pm.Model, Via: pm.Via, Cwd: cwd, SkillID: pm.SkillID, TeamID: team.ID,
 		Decorate: func(s *store.Session) {
 			s.TeamID, s.Role, s.SkillID = team.ID, pm.Role, pm.SkillID
 		},

@@ -20,6 +20,7 @@ type teamStartIn struct {
 	SkillIDs []string `json:"skill_ids"`
 	Folder   string   `json:"folder,omitempty"`  // the work repository; needed when a picked helper works in one
 	Harness  string   `json:"harness,omitempty"` // "" the lead's own choice; the whole team runs on it
+	Via      string   `json:"via,omitempty"`     // "ollama": the lead and the helpers start as Claude Code on Ollama
 }
 
 type teamStartMember struct {
@@ -95,7 +96,7 @@ func (p *Pool) teamStart(ctx context.Context, in teamStartIn) (any, error) {
 		_ = os.RemoveAll(p.workDir(team.ID))
 	}
 	m, err := p.startHub(ctx, &team, *lead, protocol.ProposedMember{SkillID: lead.ID, Name: slug(lead.Name), Role: "main",
-		Assignment: "Lead the team: " + strings.Join(names[1:], ", "), Harness: agent})
+		Assignment: "Lead the team: " + strings.Join(names[1:], ", "), Harness: agent, Via: in.Via})
 	if err != nil {
 		drop()
 		return nil, fmt.Errorf("%s did not start: %v; no team was created", teamStartLead, err)
@@ -120,7 +121,7 @@ func (p *Pool) teamStart(ctx context.Context, in teamStartIn) (any, error) {
 	members := []teamStartMember{}
 	for _, sk := range picks {
 		r := teamStartMember{SkillID: sk.ID, Name: sk.Name}
-		res, err := p.teamFormation(ctx, formationIn{TeamID: team.ID, Change: protocol.FormationChange{Op: "add", SkillID: sk.ID, Harness: agent}})
+		res, err := p.teamFormation(ctx, formationIn{TeamID: team.ID, Change: protocol.FormationChange{Op: "add", SkillID: sk.ID, Harness: agent, Via: in.Via}})
 		if err != nil {
 			r.Error = err.Error()
 		} else {

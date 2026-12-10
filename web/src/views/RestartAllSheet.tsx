@@ -73,7 +73,7 @@ export function RestartAllSheet({ onStarted }: { onStarted?: (items: RestartItem
                 <span className="min-w-0 truncate" title={s.name}>
                   {s.name}
                 </span>
-                <span className="shrink-0 text-muted-foreground">· {harnessLabel(s.harness)}</span>
+                <span className="shrink-0 text-muted-foreground">· {harnessLabel(s.harness, s.via)}</span>
                 <span className={inRun.has(s.id) ? "ml-auto shrink-0 text-faint" : waits ? "ml-auto shrink-0 text-info" : "ml-auto shrink-0 text-muted-foreground"}>
                   {inRun.has(s.id) ? "already in this run" : waits ? "waits for its turn to end" : "restarts in turn"}
                 </span>

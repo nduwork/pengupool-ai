@@ -1,6 +1,6 @@
 import { useEffect, useId, useState, type ReactElement } from "react";
 
-import { AGENTS, agentOptions, checkFailed, launchAgent, pickable, skillName, useApp, type Found } from "../app/ctx";
+import { AGENTS, agentOptions, checkFailed, choosePick, launchAgent, memberPick, pickHint, pickReady, pickable, skillName, useApp, useOllamaDefault, type Found } from "../app/ctx";
 import { Button } from "../components/ui/button";
 import { cn } from "../lib/utils";
 import { Input, Label, Select, Textarea, type Role } from "../components/ui/controls";
@@ -87,12 +87,17 @@ export function FormationSheet({ team, change, onDone, approvalId }: { team: Tea
       });
   }, [adding]);
   const hintId = useId();
-  const [want, setHarness] = useState(change.harness ?? skill?.harness ?? (team.harness || "claude"));
-  // What is shown is what is sent: a wanted agent the helper may not run on, or that is not
-  // installed, gives way to the first one that is. A helper runs on an installed agent itself.
+  // Claude Code starts through Ollama when the member it joins runs there (its parent, the asker, else
+  // the main member), or when that is the default; the owner's own pick wins.
+  const ollamaDefault = useOllamaDefault();
+  const joins = change.parent ?? change.requested_by ?? team.members.find((m) => m.role === "main")?.session_id;
+  const joinsOllama = app.sessions.find((s) => s.id === joins)?.via === "ollama";
+  const [chosen, setHarness] = useState<string | null>(null);
+  const want = chosen ?? memberPick(change.harness ?? skill?.harness ?? (team.harness || "claude"), joinsOllama || ollamaDefault === true);
+  // What is shown is what is sent: a wanted agent the helper may not run on, that is not installed,
+  // or that can't start (Claude Code (Ollama) with no model), gives way to the first one that can.
   const usable = pickable(found, allowed);
-  const harness = usable.some((o) => o.value === want) ? want : (usable[0]?.value ?? want);
-  const agent = harness;
+  const harness = choosePick(usable, want, false) || want;
   const picked = adding ? launchAgent(harness) : {};
   // A builder's folder, which the owner picks here: one of the repository's free worktrees, or a new
   // worktree made now. Never the main checkout, and never one PenguPool picks.
@@ -141,7 +146,7 @@ export function FormationSheet({ team, change, onDone, approvalId }: { team: Tea
           <Button variant="ghost" onClick={close}>
             Cancel
           </Button>
-          <Button variant="default" disabled={busy || (adding && usable.length === 0) || !placed} onClick={() => void submit()}>
+          <Button variant="default" disabled={busy || (adding && (usable.length === 0 || !pickReady(found, ollamaDefault !== null))) || !placed} onClick={() => void submit()}>
             {adding ? (busy ? "Adding…" : approvalId !== undefined ? "Approve and add" : "Add member") : busy ? "Applying…" : "Approve change"}
           </Button>
         </>
@@ -167,11 +172,9 @@ export function FormationSheet({ team, change, onDone, approvalId }: { team: Tea
                 ? "Checking which agents are installed…"
                 : usable.length === 0
                   ? `None of the agents ${skill?.name ?? "it"} runs on is installed here.`
-                  : allowed.length === 1
-                    ? `Only ${allowed[0].label} can run ${skill?.name ?? "this helper"}.`
-                    : [AGENTS.find((a) => a.id === agent)?.hint, found[agent]?.version, probeFailed ? "Couldn't check which agents are installed; all are offered." : undefined]
-                        .filter((x) => x !== undefined && x !== "")
-                        .join(" · ")
+                  : [allowed.length === 1 ? `Only ${allowed[0].label} can run ${skill?.name ?? "this helper"}` : undefined, pickHint(usable, found, harness, probeFailed)]
+                      .filter((x) => x !== undefined && x !== "")
+                      .join(" · ")
             }
           >
             Agent
@@ -338,8 +341,10 @@ export function StartHelperSheet({ skillId }: { skillId: string }): ReactElement
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
   const usable = pickable(found, allowed);
-  const [want, setHarness] = useState(skill?.harness ?? "claude");
-  const harness = usable.some((o) => o.value === want) ? want : (usable[0]?.value ?? want);
+  const ollamaDefault = useOllamaDefault();
+  const [chosen, setHarness] = useState<string | null>(null);
+  const want = chosen ?? memberPick(skill?.harness ?? "claude", ollamaDefault === true);
+  const harness = choosePick(usable, want, false) || want;
   const [busy, setBusy] = useState(false);
   const [failed, setFailed] = useState("");
   const hintId = useId();
@@ -366,7 +371,7 @@ export function StartHelperSheet({ skillId }: { skillId: string }): ReactElement
           <Button variant="ghost" onClick={close}>
             Cancel
           </Button>
-          <Button variant="default" disabled={busy || usable.length === 0} onClick={() => void submit()}>
+          <Button variant="default" disabled={busy || usable.length === 0 || !pickReady(found, ollamaDefault !== null)} onClick={() => void submit()}>
             {busy ? "Starting…" : "Start helper"}
           </Button>
         </>
@@ -379,7 +384,7 @@ export function StartHelperSheet({ skillId }: { skillId: string }): ReactElement
           void submit();
         }}
       >
-        <Label hintId={hintId} hint={found === null ? "Checking which agents are installed…" : usable.length === 0 ? `None of the agents ${skill?.name ?? "it"} runs on is installed here.` : AGENTS.find((a) => a.id === harness)?.hint}>
+        <Label hintId={hintId} hint={found === null ? "Checking which agents are installed…" : usable.length === 0 ? `None of the agents ${skill?.name ?? "it"} runs on is installed here.` : pickHint(usable, found, harness)}>
           Agent
           <Select value={harness} onChange={(e) => setHarness(e.target.value)} aria-label="Agent runtime" aria-describedby={hintId} autoFocus>
             {agentOptions(usable, (id) => (skill?.harness === id ? " (helper's default)" : ""))}

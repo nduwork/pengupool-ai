@@ -381,7 +381,7 @@ function SkillDetail({ s }: { s: Skill }): ReactElement {
           {(s.harness ?? "") !== "" || (s.requires ?? []).length > 0 ? (
             <p className="mt-1 flex flex-wrap gap-1">
               {s.harness !== undefined && s.harness !== "" ? <Badge tone="info">Prefers {harnessLabel(s.harness)}</Badge> : null}
-              {(s.requires ?? []).length > 0 ? <Badge tone="warning">Only runs on {(s.requires ?? []).map(harnessLabel).join(" or ")}</Badge> : null}
+              {(s.requires ?? []).length > 0 ? <Badge tone="warning">Only runs on {(s.requires ?? []).map((h) => harnessLabel(h)).join(" or ")}</Badge> : null}
             </p>
           ) : null}
         </div>
@@ -623,7 +623,7 @@ function Overview({ s }: { s: Skill }): ReactElement {
           <dt className="text-muted-foreground">Preferred agent</dt>
           <dd>{s.harness !== undefined && s.harness !== "" ? harnessLabel(s.harness) : "any"}</dd>
           <dt className="text-muted-foreground">Only runs on</dt>
-          <dd>{(s.requires ?? []).length > 0 ? (s.requires ?? []).map(harnessLabel).join(" or ") : "any agent"}</dd>
+          <dd>{(s.requires ?? []).length > 0 ? (s.requires ?? []).map((h) => harnessLabel(h)).join(" or ") : "any agent"}</dd>
           <dt className="text-muted-foreground">Profiles</dt>
           <dd>{(s.profiles ?? []).join(", ") || "—"}</dd>
           <dd className="col-start-2">

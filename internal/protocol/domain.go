@@ -115,6 +115,7 @@ type ProposedMember struct {
 	Coordinator bool   `json:"coordinator,omitempty"`
 	Model       string `json:"model,omitempty"`
 	Harness     string `json:"harness,omitempty"` // empty: the team's default
+	Via         string `json:"via,omitempty"`     // the launcher: "ollama" for Claude Code on Ollama
 	Copy        int    `json:"copy,omitempty"`    // the Member's Copy (placeHelper sets it)
 	Folder      string `json:"folder,omitempty"`  // a builder's folder, as the owner picked it
 }
@@ -227,6 +228,7 @@ type FormationChange struct {
 	RequestedBy string `json:"requested_by,omitempty"` // a member session id; empty: the owner
 	Harness     string `json:"harness,omitempty"`      // add: the agent to run it on; empty: the helper's default
 	Model       string `json:"model,omitempty"`        // add: the model; empty: the agent's default
+	Via         string `json:"via,omitempty"`          // add: the launcher, "ollama" for Claude Code on Ollama (the owner's pick)
 	Parent      string `json:"parent,omitempty"`       // add (helper): the member it goes under; empty: the main member
 	// add (builder): the folder the owner picked for it, an existing linked worktree of the repository
 	// (Folder), or a new worktree the owner makes while adding it (Branch, NewBranch, From). PenguPool

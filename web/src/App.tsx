@@ -442,12 +442,12 @@ export function App(): ReactElement {
                 <span className="text-label font-semibold">{NAV_TITLE[nav]}</span>
                 {nav === "workspace" && selectedView !== undefined ? (
                   <span className="truncate text-label text-muted-foreground">
-                    › {selectedView.name} <SessionRole id={selectedView.id} /> <span className="text-faint">· {harnessLabel(selectedView.harness)}</span>
+                    › {selectedView.name} <SessionRole id={selectedView.id} /> <span className="text-faint">· {harnessLabel(selectedView.harness, selectedView.via)}</span>
                   </span>
                 ) : null}
                 {nav === "workspace" && selectedView?.hooks_missing === true ? (
-                  <Tip label={hooksAction(selectedView.harness)}>
-                    <span tabIndex={0} aria-label={`${HOOKS_LONG} ${hooksAction(selectedView.harness)}`} className="inline-flex shrink-0 items-center gap-1 text-label text-foreground">
+                  <Tip label={hooksAction(selectedView.harness, selectedView.via)}>
+                    <span tabIndex={0} aria-label={`${HOOKS_LONG} ${hooksAction(selectedView.harness, selectedView.via)}`} className="inline-flex shrink-0 items-center gap-1 text-label text-foreground">
                       <Unplug className="size-3.5" aria-hidden />
                       No hooks
                     </span>
@@ -567,11 +567,11 @@ function TerminalHeader(): ReactElement {
       <span className="text-label font-semibold">{s.name}</span>
       <SessionRole id={s.id} className="dark" />
       <span className="font-mono text-micro text-[#8b949e]">
-        {harnessLabel(s.harness)} · {s.cols}×{s.rows}
+        {harnessLabel(s.harness, s.via)} · {s.cols}×{s.rows}
         {s.context_pct !== undefined ? ` · ${s.context_pct}% context` : ""}
       </span>
       {s.hooks_missing === true ? (
-        <span title={`${HOOKS_LONG} ${hooksAction(s.harness)}`} className="inline-flex shrink-0 items-center gap-1 text-micro text-[#c9d1d9]">
+        <span title={`${HOOKS_LONG} ${hooksAction(s.harness, s.via)}`} className="inline-flex shrink-0 items-center gap-1 text-micro text-[#c9d1d9]">
           <Unplug className="size-3" aria-hidden />
           No hooks
         </span>
