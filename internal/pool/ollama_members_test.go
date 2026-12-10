@@ -3,7 +3,9 @@ package pool
 import (
 	"context"
 	"encoding/json"
+	"path/filepath"
 	"slices"
+	"strings"
 	"testing"
 
 	"github.com/nduwork/pengupool-ai/internal/gateway"
@@ -82,4 +84,77 @@ func TestMembersStartOnOllama(t *testing.T) {
 		t.Fatal(err)
 	}
 	allOllama("resuming it", 1)
+}
+
+// The owner adds a builder on Claude Code (Ollama): its spawn goes through Ollama too.
+func TestBuilderStartsOnOllama(t *testing.T) {
+	p := testPool(t)
+	repo := t.TempDir()
+	gitIn(t, repo, "init", "-q", "-b", "main")
+	gitIn(t, repo, "commit", "-q", "--allow-empty", "-m", "base")
+	free := filepath.Join(t.TempDir(), "free")
+	gitIn(t, repo, "worktree", "add", "-q", "-b", "picked", free)
+	var vias []string
+	p.testSpawn = func(r spawnReq) (store.Session, error) {
+		vias = append(vias, r.Via)
+		return store.Session{ID: r.ID, Name: r.Name, Cwd: r.Cwd, TeamID: r.TeamID}, nil
+	}
+	_ = p.update(func(st *store.State) error {
+		st.Domain.Repos = append(st.Domain.Repos, protocol.Repo{ID: "r1", Name: "app", Path: repo, Git: true})
+		st.Domain.Teams = append(st.Domain.Teams, protocol.Team{ID: "team1", Name: "build", State: "active", RepoID: "r1", Members: []protocol.Member{{SessionID: "lead", Name: "lead", Role: "main", State: "active"}}})
+		return nil
+	})
+	change := map[string]any{"op": "add", "repo_id": "r1", "folder": free, "harness": "claude", "via": ViaOllama}
+	if _, err := call(t, p, true, "team.formation", map[string]any{"team_id": "team1", "change": change}); err != nil {
+		t.Fatal(err)
+	}
+	if len(vias) != 1 || vias[0] != ViaOllama {
+		t.Fatalf("builder launched via %q", vias)
+	}
+}
+
+// The launcher is only ever the owner's pick: a member's add request can't carry one, an approval
+// without one starts the plain agent, and an agent can't call the owner's launches at all.
+func TestAgentsCannotPickOllama(t *testing.T) {
+	p, st := startPool(t, nil)
+	base := p.testSpawn
+	var vias []string
+	p.testSpawn = func(r spawnReq) (store.Session, error) {
+		vias = append(vias, r.Via)
+		return base(r)
+	}
+	r, err := call(t, p, true, "team.start", map[string]any{"skill_ids": []string{}, "harness": "claude"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	out := r.(map[string]any)
+	teamID, lead := out["team_id"].(string), out["lead"].(string)
+	vias = nil
+	raw, _ := json.Marshal(map[string]any{"session_id": lead, "op": "add", "skill_id": "sk-res", "assignment": "look", "via": ViaOllama})
+	var in requestIn
+	_ = json.Unmarshal(raw, &in) // what the host reads of it: requestIn has no launcher
+	if _, err := p.teamRequest(context.Background(), in); err != nil {
+		t.Fatal(err)
+	}
+	d := st.State().Domain
+	i := slices.IndexFunc(d.Approvals, func(a protocol.Approval) bool { return a.Kind == "formation" && a.State == "pending" })
+	if i < 0 || d.Approvals[i].Change.Via != "" {
+		t.Fatalf("request %+v", d.Approvals)
+	}
+	ok, _ := json.Marshal(decideIn{ID: d.Approvals[i].ID, Decision: "approve"})
+	if _, err := p.approvalDecide(context.Background(), gateway.Caller{}, ok); err != nil {
+		t.Fatal(err)
+	}
+	if len(vias) != 1 || vias[0] != "" {
+		t.Fatalf("approved without a launcher, started via %q", vias)
+	}
+	for typ, params := range map[string]any{
+		"team.start":     map[string]any{"skill_ids": []string{}, "harness": "claude", "via": ViaOllama},
+		"team.formation": map[string]any{"team_id": teamID, "change": map[string]any{"op": "add", "skill_id": "sk-rev", "harness": "claude", "via": ViaOllama}},
+		"session.launch": map[string]any{"skill_id": "sk-rev", "harness": "claude", "via": ViaOllama},
+	} {
+		if _, err := call(t, p, false, typ, params); err == nil || !strings.Contains(err.Error(), "forbidden") {
+			t.Errorf("an agent's %s with via: %v", typ, err)
+		}
+	}
 }

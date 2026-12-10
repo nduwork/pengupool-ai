@@ -54,6 +54,7 @@ export function StartTeamSheet({ onClose, onStarted }: { onClose: () => void; on
   const [folder, setFolder] = useState(savedPath);
   const [browsing, setBrowsing] = useState(false);
   const [found, setFound] = useState<Found | null>(null);
+  const [probeFailed, setProbeFailed] = useState(false);
   const [agent, setAgent] = useState("");
   const [busy, setBusy] = useState(false);
   const [result, setResult] = useState<StartResult | null>(null);
@@ -67,7 +68,10 @@ export function StartTeamSheet({ onClose, onStarted }: { onClose: () => void; on
     return () => cancelAnimationFrame(f);
   }, [result]);
   useEffect(() => {
-    void app.conn.request<Found>("harness.probe").then(setFound, () => setFound(checkFailed())); // a failed check never blocks a start
+    void app.conn.request<Found>("harness.probe").then(setFound, () => {
+      setProbeFailed(true);
+      setFound(checkFailed()); // a failed check never blocks a start
+    });
   }, []);
   const options = pickable(found);
   const ollamaDefault = useOllamaDefault();
@@ -263,7 +267,7 @@ export function StartTeamSheet({ onClose, onStarted }: { onClose: () => void; on
             ) : null}
           </Label>
         ) : null}
-        <Label hint={found === null ? "Checking…" : options.length === 0 ? "None of the agents can run here." : ["The lead and each helper run on it", pickHint(options, found, pick)].join(" · ")}>
+        <Label hint={found === null ? "Checking…" : options.length === 0 ? "None of the agents can run here." : ["The lead and each helper run on it", pickHint(options, found, pick, probeFailed)].join(" · ")}>
           Agent
           <Select value={pick} onChange={(e) => setAgent(e.target.value)} disabled={found === null || options.length === 0}>
             {agentOptions(options)}
