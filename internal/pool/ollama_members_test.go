@@ -141,6 +141,8 @@ func TestAgentsCannotPickOllama(t *testing.T) {
 	if i < 0 || d.Approvals[i].Change.Via != "" {
 		t.Fatalf("request %+v", d.Approvals)
 	}
+	// Even a proposal that somehow carries a launcher starts the plain agent unless the owner picks one.
+	_ = p.update(func(st *store.State) error { st.Domain.Approvals[i].Change.Via = ViaOllama; return nil })
 	ok, _ := json.Marshal(decideIn{ID: d.Approvals[i].ID, Decision: "approve"})
 	if _, err := p.approvalDecide(context.Background(), gateway.Caller{}, ok); err != nil {
 		t.Fatal(err)
