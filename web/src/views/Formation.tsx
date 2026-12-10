@@ -1,6 +1,6 @@
 import { useEffect, useId, useState, type ReactElement } from "react";
 
-import { AGENTS, agentOptions, checkFailed, choosePick, launchAgent, pickHint, pickable, skillName, useApp, type Found } from "../app/ctx";
+import { AGENTS, agentOptions, checkFailed, choosePick, launchAgent, memberPick, pickHint, pickable, skillName, useApp, useOllamaDefault, type Found } from "../app/ctx";
 import { Button } from "../components/ui/button";
 import { cn } from "../lib/utils";
 import { Input, Label, Select, Textarea, type Role } from "../components/ui/controls";
@@ -87,7 +87,13 @@ export function FormationSheet({ team, change, onDone, approvalId }: { team: Tea
       });
   }, [adding]);
   const hintId = useId();
-  const [want, setHarness] = useState(change.harness ?? skill?.harness ?? (team.harness || "claude"));
+  // Claude Code starts through Ollama when the member it joins runs there (its parent, the asker, else
+  // the main member), or when that is the default; the owner's own pick wins.
+  const ollamaDefault = useOllamaDefault();
+  const joins = change.parent ?? change.requested_by ?? team.members.find((m) => m.role === "main")?.session_id;
+  const joinsOllama = app.sessions.find((s) => s.id === joins)?.via === "ollama";
+  const [chosen, setHarness] = useState<string | null>(null);
+  const want = chosen ?? memberPick(change.harness ?? skill?.harness ?? (team.harness || "claude"), joinsOllama || ollamaDefault === true);
   // What is shown is what is sent: a wanted agent the helper may not run on, that is not installed,
   // or that can't start (Claude Code (Ollama) with no model), gives way to the first one that can.
   const usable = pickable(found, allowed);
@@ -166,9 +172,9 @@ export function FormationSheet({ team, change, onDone, approvalId }: { team: Tea
                 ? "Checking which agents are installed…"
                 : usable.length === 0
                   ? `None of the agents ${skill?.name ?? "it"} runs on is installed here.`
-                  : allowed.length === 1
-                    ? `Only ${allowed[0].label} can run ${skill?.name ?? "this helper"}.`
-                    : pickHint(usable, found, harness, probeFailed)
+                  : [allowed.length === 1 ? `Only ${allowed[0].label} can run ${skill?.name ?? "this helper"}` : undefined, pickHint(usable, found, harness, probeFailed)]
+                      .filter((x) => x !== undefined && x !== "")
+                      .join(" · ")
             }
           >
             Agent
@@ -335,7 +341,9 @@ export function StartHelperSheet({ skillId }: { skillId: string }): ReactElement
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
   const usable = pickable(found, allowed);
-  const [want, setHarness] = useState(skill?.harness ?? "claude");
+  const ollamaDefault = useOllamaDefault();
+  const [chosen, setHarness] = useState<string | null>(null);
+  const want = chosen ?? memberPick(skill?.harness ?? "claude", ollamaDefault === true);
   const harness = choosePick(usable, want, false) || want;
   const [busy, setBusy] = useState(false);
   const [failed, setFailed] = useState("");

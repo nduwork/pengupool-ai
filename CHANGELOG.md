@@ -4,7 +4,7 @@ Every PenguPool AI release, newest first. Each entry describes that release as i
 
 ## Unreleased
 
-- **Team members and helpers can run on Claude Code (Ollama).** Until now only New session offered it. Start with a helper now offers it too, and the lead and every helper start on it. So do adding a team member or helper, approving a member's request to add one, and starting a helper on its own. It is the same full Claude Code session through `ollama launch claude`, with hooks, teams, Compass and resume, and a resumed member stays on Ollama. When Ollama can't start a model, the choice is shown but can't be picked, with the reason.
+- **Team members and helpers can run on Claude Code (Ollama).** Until now only New session offered it. Start with a helper now offers it too, and the lead and every helper start on it. So do adding a team member or helper, approving a member's request to add one, and starting a helper on its own. It is the same full Claude Code session through `ollama launch claude`, with hooks, teams, Compass and resume, and a resumed member stays on Ollama. When Ollama can't start a model, the choice is shown but can't be picked, with the reason. A new member joining one that runs on Ollama starts on it too, as does any member when Claude Code (Ollama) is the default, and cards, the sidebar and the title bar now say "Claude Code (Ollama)" for such sessions.
 
 ## 0.13.5
 

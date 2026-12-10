@@ -2,7 +2,7 @@ import { Check, FolderOpen, Loader2, Search, X } from "lucide-react";
 import { useEffect, useMemo, useRef, useState, type ReactElement } from "react";
 import { toast } from "sonner";
 
-import { agentOptions, checkFailed, choosePick, launchAgent, pickHint, pickable, useApp, usePersisted, type Found } from "../app/ctx";
+import { agentOptions, checkFailed, choosePick, launchAgent, pickHint, pickable, useApp, useOllamaDefault, usePersisted, type Found } from "../app/ctx";
 import { localDesktop } from "../app/desktop";
 import { FolderBrowser } from "../components/FolderBrowser";
 import { Button } from "../components/ui/button";
@@ -70,7 +70,8 @@ export function StartTeamSheet({ onClose, onStarted }: { onClose: () => void; on
     void app.conn.request<Found>("harness.probe").then(setFound, () => setFound(checkFailed())); // a failed check never blocks a start
   }, []);
   const options = pickable(found);
-  const pick = choosePick(options, agent, false);
+  const ollamaDefault = useOllamaDefault();
+  const pick = choosePick(options, agent, ollamaDefault === true);
   const shown = q.trim() !== "" ? matching(all, q) : showAll ? all : suggested(all);
   const needFolder = picked.length > 0; // every helper but the lead works in a repository
   const names = picked.map((id) => all.find((s) => s.id === id)?.name ?? id);

@@ -1,4 +1,4 @@
-import { createContext, useContext, useState, type ReactElement, type ReactNode } from "react";
+import { createContext, useContext, useEffect, useState, type ReactElement, type ReactNode } from "react";
 
 import type { Connection } from "../client/connection";
 import type { SessionView } from "../protocol/control";
@@ -197,6 +197,26 @@ export function pickHint(options: readonly Pick[], found: Found, pick: string, p
  * that the shown pick may still change (to Claude Code (Ollama), say). */
 export const pickReady = (found: Found | null, settingsLoaded: boolean): boolean => found !== null && settingsLoaded;
 
+/** A member's or helper's starting pick: Claude Code goes through Ollama when the member it joins runs
+ * there, or when Claude Code (Ollama) is the default (Settings); any other agent stays as it is. */
+export function memberPick(base: string, onOllama: boolean): string {
+  return base === "claude" && onOllama ? CLAUDE_OLLAMA : base;
+}
+
+/** Whether Claude Code (Ollama) is the default (Settings › Agents): null until settings.get answers. */
+export function useOllamaDefault(): boolean | null {
+  const app = useApp();
+  const [on, setOn] = useState<boolean | null>(null);
+  useEffect(() => {
+    void app.conn.request<{ ollama_default?: boolean }>("settings.get").then(
+      (r) => setOn(r.ollama_default === true),
+      () => setOn(false),
+    );
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+  return on;
+}
+
 /** What a picked option launches: an agent on its own default model, or Claude through Ollama on Ollama's model. */
 export function launchAgent(choice: string): { harness: string; via?: string } {
   return choice === CLAUDE_OLLAMA ? { harness: "claude", via: "ollama" } : { harness: choice };
@@ -283,7 +303,9 @@ export function hooksAction(h: string | undefined): string {
   return `Restart the session. If it stays, update ${harnessLabel(h)} or check its PenguPool install (Settings ▸ Agents).`;
 }
 
-export function harnessLabel(h: string | undefined): string {
+/** A session's agent as the owner reads it: Claude Code through Ollama is "Claude Code (Ollama)". */
+export function harnessLabel(h: string | undefined, via?: string): string {
+  if (h === "claude" && via === "ollama") return "Claude Code (Ollama)";
   return AGENTS.find((a) => a.id === h)?.label ?? { shell: "Shell", custom: "Command" }[h ?? "shell"] ?? h ?? "Shell";
 }
 

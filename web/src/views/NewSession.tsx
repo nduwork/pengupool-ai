@@ -1,7 +1,7 @@
 import { FolderCheck, FolderGit2, FolderOpen, GitBranch } from "lucide-react";
 import { useEffect, useId, useRef, useState, type ReactElement } from "react";
 
-import { CLAUDE_OLLAMA, agentOptions, checkFailed, choosePick, harnessLabel, pickHint, pickReady, launchAgent, parentPick, pickable, useApp, usePersisted, type Found } from "../app/ctx";
+import { CLAUDE_OLLAMA, agentOptions, checkFailed, choosePick, harnessLabel, pickHint, pickReady, launchAgent, parentPick, pickable, useApp, useOllamaDefault, usePersisted, type Found } from "../app/ctx";
 import { localDesktop } from "../app/desktop";
 import { FolderBrowser } from "../components/FolderBrowser";
 import { Button } from "../components/ui/button";
@@ -121,16 +121,12 @@ export function NewSessionDialog({ onClose, initialPath, parentId, initialKind =
   // is the default.
   const [found, setFound] = useState<Found | null>(null);
   const [probeFailed, setProbeFailed] = useState(false);
-  const [ollamaDefault, setOllamaDefault] = useState<boolean | null>(null); // null until settings.get answers
+  const ollamaDefault = useOllamaDefault(); // null until settings.get answers
   useEffect(() => {
     void app.conn.request<Found>("harness.probe").then(setFound, () => {
       setProbeFailed(true);
       setFound(checkFailed());
     });
-    void app.conn.request<{ ollama_default?: boolean }>("settings.get").then(
-      (r) => setOllamaDefault(r.ollama_default === true),
-      () => setOllamaDefault(false),
-    );
   }, []);
   // What is shown is what is sent: a remembered pick that is gone gives way to Claude Code (Ollama)
   // when it is the default, else the first installed agent.
@@ -241,7 +237,7 @@ export function NewSessionDialog({ onClose, initialPath, parentId, initialKind =
     <Sheet
       title={parent !== undefined ? `New session under ${parent.name}` : "New session"}
       description={
-        parent !== undefined ? `Joins ${parent.name}'s team on the map (${harnessLabel(parent.harness)}); any agent can be its child.` : "Start an agent in a repository, folder or worktree."
+        parent !== undefined ? `Joins ${parent.name}'s team on the map (${harnessLabel(parent.harness, parent.via)}); any agent can be its child.` : "Start an agent in a repository, folder or worktree."
       }
       onClose={sameFolder !== null ? back : onClose}
       footer={

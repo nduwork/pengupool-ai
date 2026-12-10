@@ -295,11 +295,11 @@ export function TeamMap(): ReactElement {
             <span className="line-clamp-2 pr-8 text-[12px] font-semibold text-foreground [overflow-wrap:anywhere]">{s.name}</span>
             {/* One line, kept inside the card: the agent and context give way first, then the branch, in
                 its middle (its end tells branches apart); then the repository or skill name. */}
-            <span className={cn("flex min-w-0 items-baseline overflow-hidden whitespace-nowrap text-muted-foreground", mine.length > 1 ? "pr-[4.5rem]" : mine.length > 0 && "pr-10")} title={[harnessLabel(s.harness), repoName, cardBranch(s)].filter((x) => x !== "").join(" · ")}>
+            <span className={cn("flex min-w-0 items-baseline overflow-hidden whitespace-nowrap text-muted-foreground", mine.length > 1 ? "pr-[4.5rem]" : mine.length > 0 && "pr-10")} title={[harnessLabel(s.harness, s.via), repoName, cardBranch(s)].filter((x) => x !== "").join(" · ")}>
               {/* Gives way before the branch does (shrink 3 vs 1): the branch tells cards apart, and the
                   agent is in the title and the hover card too. */}
               <span className="min-w-[3ch] truncate [flex-shrink:3]">
-                {harnessLabel(s.harness)}
+                {harnessLabel(s.harness, s.via)}
                 {s.hooks_missing === true ? (
                   <span className="ml-1 inline-flex items-center gap-0.5 align-bottom text-foreground">
                     <Unplug className="size-2.5 shrink-0" aria-hidden />

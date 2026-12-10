@@ -169,7 +169,7 @@ export function Sidebar(): ReactElement {
                             no hooks
                           </span>
                         ) : (
-                          <span className="ml-auto shrink-0 text-micro text-faint">{s.context_pct !== undefined ? `${s.context_pct}%` : harnessLabel(s.harness)}</span>
+                          <span className="ml-auto shrink-0 text-micro text-faint">{s.context_pct !== undefined ? `${s.context_pct}%` : harnessLabel(s.harness, s.via)}</span>
                         )}
                       </button>
                     ))}

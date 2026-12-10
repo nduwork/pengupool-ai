@@ -1226,7 +1226,7 @@ function RestartAll(): ReactElement {
                       ) : (
                         <span className="min-w-0 truncate">{it.name}</span>
                       )}
-                      <span className="shrink-0 text-muted-foreground">· {harnessLabel(it.harness)}</span>
+                      <span className="shrink-0 text-muted-foreground">· {harnessLabel(it.harness, s?.via)}</span>
                     </p>
                     {it.reason !== undefined && it.reason !== "" ? <p className="text-caption text-muted-foreground [overflow-wrap:anywhere]">{it.reason}</p> : null}
                   </div>

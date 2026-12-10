@@ -412,7 +412,7 @@ export function CloseSheet({ s }: { s: SessionView }): ReactElement {
         }
       >
         <p className="text-label text-muted-foreground">
-          {harnessLabel(s.harness)} · {s.cwd}
+          {harnessLabel(s.harness, s.via)} · {s.cwd}
         </p>
       </Sheet>
     );

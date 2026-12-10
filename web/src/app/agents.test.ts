@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 
-import { CLAUDE_OLLAMA, checkFailed, choosePick, pickHint, pickReady, launchAgent, parentPick, pickable, AGENTS, type Found } from "./ctx";
+import { CLAUDE_OLLAMA, checkFailed, choosePick, harnessLabel, memberPick, pickHint, pickReady, launchAgent, parentPick, pickable, AGENTS, type Found } from "./ctx";
 
 const yes = { version: "1.0" };
 const no = { version: "", error: "harness_unavailable: not on PATH" };
@@ -30,6 +30,16 @@ describe("the agent list (New session, Start with a helper, adding a member or h
     expect(pickHint(pickable(found), found, CLAUDE_OLLAMA)).toBe("Anthropic's coding agent · 1.0 · through Ollama on qwen3-coder");
     const off: Found = { claude: yes, ollama: { version: "/x/ollama", error: "run ollama pull glm" } };
     expect(pickHint(pickable(off), off, "claude")).toBe("Anthropic's coding agent · 1.0 · Claude Code (Ollama): run ollama pull glm");
+  });
+  it("a member starts through Ollama when the member it joins runs there, or that is the default", () => {
+    expect(memberPick("claude", true)).toBe(CLAUDE_OLLAMA);
+    expect(memberPick("claude", false)).toBe("claude");
+    expect(memberPick("codex", true)).toBe("codex"); // a helper that prefers another agent keeps it
+  });
+  it("names a session on Claude Code through Ollama as Claude Code (Ollama)", () => {
+    expect(harnessLabel("claude", "ollama")).toBe("Claude Code (Ollama)");
+    expect(harnessLabel("claude")).toBe("Claude Code");
+    expect(harnessLabel("codex", "ollama")).toBe("Codex");
   });
   it("never offers a hidden agent, even when installed", () => {
     expect(pickable({ claude: yes, copilot: yes, gemini: yes }).map((o) => o.value)).toEqual(["claude"]);
