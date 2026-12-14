@@ -22,11 +22,11 @@ func TestGitProbeNeverRunsTheMacStub(t *testing.T) {
 		return p
 	}
 	xcodeSelect = fake("no-clt", "exit 2")
-	if _, err := gitProbe([]string{"PATH=/usr/bin:/bin"}); err == nil || !strings.Contains(err.Error(), "Command Line Tools") {
+	if _, err := gitProbe([]string{"PATH=/usr/bin"}); err == nil || !strings.Contains(err.Error(), "Command Line Tools") {
 		t.Fatalf("no Command Line Tools: %v", err)
 	}
 	xcodeSelect = fake("clt", "echo /Library/Developer/CommandLineTools")
-	if v, err := gitProbe([]string{"PATH=/usr/bin:/bin"}); err != nil || v != "/usr/bin/git" {
+	if v, err := gitProbe([]string{"PATH=/usr/bin"}); err != nil || v != "/usr/bin/git" {
 		t.Fatalf("with the tools: %q %v", v, err)
 	}
 	xcodeSelect = fake("no-clt2", "exit 2")
