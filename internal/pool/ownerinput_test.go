@@ -168,12 +168,17 @@ func TestAForgedPromptIsNoAnswerAndNoSignal(t *testing.T) {
 	// the owner's own, after Enter, does
 	p.OwnerInput("leadaaaaaaaa", "SQL")
 	prompt(t, p, "leadaaaaaaaa", "SQL")
-	for end := time.Now().Add(3 * time.Second); time.Now().Before(end); time.Sleep(20 * time.Millisecond) {
-		if g := lastGate(t, p, "leadaaaaaaaa"); g.OwnerAnswer != "" {
+	// The reply is placed off the hook (hooks.go starts ownerReplied with go): wait for its last write,
+	// the run log's wording line, not just the claimed answer, or the test's cleanup races that write
+	// and t.TempDir fails to remove the log's folder (seen under -race on CI).
+	lead, _ := p.session("leadaaaaaaaa")
+	for end := time.Now().Add(5 * time.Second); time.Now().Before(end); time.Sleep(20 * time.Millisecond) {
+		log, _ := os.ReadFile(lead.RunLog)
+		if g := lastGate(t, p, "leadaaaaaaaa"); g.OwnerAnswer != "" && strings.Contains(string(log), "compass: wording") {
 			return
 		}
 	}
-	t.Fatal("the owner's answer after Enter was not taken")
+	t.Fatal("the owner's answer after Enter was not taken (and worded)")
 }
 
 // A process under an agent session's worker is inside an agent; one under a plain shell session, or
