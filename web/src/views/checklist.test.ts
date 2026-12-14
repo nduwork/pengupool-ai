@@ -23,4 +23,8 @@ describe("stepsOf", () => {
     expect(linux[0].detail).toBe("Not installed");
     expect(linux[4]).toMatchObject({ detail: "For clones, pull requests, sync and updates", action: "Sign in", section: "github" });
   });
+  it("shows GitHub as still checking, not done, while gh answers", () => {
+    const waiting = stepsOf({ git: "Installed", mac: true, agent: "Codex", decision: "x", permissions: "off", github: null, ghCli: true });
+    expect(waiting[4]).toMatchObject({ done: false, detail: "Checking…" });
+  });
 });

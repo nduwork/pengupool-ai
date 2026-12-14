@@ -49,9 +49,16 @@ const GH_RELEASES = "https://github.com/cli/cli/releases/latest";
  * whose links open on the Mac the owner sits at (an SSH host's window included). A browser or phone
  * window shows the code and the link instead: it would block a page opened without a click, and the
  * host's own browser may be on another machine. */
-export function deviceToOpen(s: Pick<GitHubStatus, "state" | "user_code" | "verification_uri"> | null, opened: string, inApp: boolean): string | undefined {
+export function deviceToOpen(s: Pick<GitHubStatus, "state" | "user_code"> | null, opened: string, inApp: boolean): string | undefined {
   if (!inApp || s?.state !== "authorizing" || s.user_code === undefined || s.user_code === "" || s.user_code === opened) return undefined;
-  return s.verification_uri !== undefined && s.verification_uri !== "" ? s.verification_uri : DEVICE_PAGE;
+  return DEVICE_PAGE; // pinned: a page opened without a click is never one the host names
+}
+
+/** One step of a sign-in window's opening: the page to open now (if any) and the code opened since. A new
+ * code opens its page once; the owner's own click on Sign in (clicked) opens a waiting code's page again. */
+export function signInOpen(s: Pick<GitHubStatus, "state" | "user_code"> | null, opened: string, inApp: boolean, clicked: boolean): { url?: string; opened: string } {
+  const url = deviceToOpen(s, clicked ? "" : opened, inApp);
+  return { url, opened: url !== undefined ? (s?.user_code ?? opened) : opened };
 }
 
 /** github.status, polled while a sign-in is waiting for the browser. */
@@ -87,17 +94,18 @@ export function GitHubAccount(): ReactElement {
   const [confirm, setConfirm] = useState("");
   // The code whose page this window opened: GitHub's page opens once, as soon as the code is here.
   const opened = useRef("");
-  useEffect(() => {
-    const u = deviceToOpen(s, opened.current, desktop !== undefined);
-    if (u === undefined) return;
-    opened.current = s?.user_code ?? "";
-    openURL(u);
-  }, [s?.state, s?.user_code]);
+  const step = (r: GitHubStatus | null, clicked: boolean): void => {
+    const o = signInOpen(r, opened.current, desktop !== undefined, clicked);
+    opened.current = o.opened;
+    if (o.url !== undefined) openURL(o.url);
+  };
+  useEffect(() => step(s, false), [s?.state, s?.user_code]);
   if (s === null) return <p className="text-label text-faint">Loading…</p>;
   // Signing in again while a sign-in waits keeps its code, and opens its page again in the app.
   const signIn = async (): Promise<void> => {
-    opened.current = "";
-    set(await app.call<GitHubStatus>("github.login"));
+    const r = await app.call<GitHubStatus>("github.login");
+    set(r);
+    step(r ?? null, true); // a sign-in already waiting: its code's page again; a new one opens when its code comes
   };
 
   return (
@@ -166,7 +174,7 @@ export function GitHubAccount(): ReactElement {
                 </Button>
               </div>
               <div className="flex gap-2">
-                <Button variant="default" onClick={() => openURL(s.verification_uri || DEVICE_PAGE)}>
+                <Button variant="default" onClick={() => openURL(DEVICE_PAGE)}>
                   <ExternalLink /> Open GitHub
                 </Button>
                 <Button variant="ghost" onClick={async () => set(await app.call<GitHubStatus>("github.cancel"))}>
@@ -175,8 +183,8 @@ export function GitHubAccount(): ReactElement {
               </div>
               <p className="text-caption text-muted-foreground">
                 Or open{" "}
-                <a href={s.verification_uri || DEVICE_PAGE} target="_blank" rel="noreferrer" className="font-mono text-foreground underline">
-                  {s.verification_uri || DEVICE_PAGE}
+                <a href={DEVICE_PAGE} target="_blank" rel="noreferrer" className="font-mono text-foreground underline">
+                  {DEVICE_PAGE}
                 </a>{" "}
                 on any device, and enter the code there.
               </p>

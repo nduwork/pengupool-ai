@@ -1032,8 +1032,8 @@ export const AGENT_INSTALL: Record<string, { cmd: string; needs?: string }> = {
   claude: { cmd: "curl -fsSL https://claude.ai/install.sh | bash" },
   grok: { cmd: "curl -fsSL https://x.ai/cli/install.sh | bash" },
   codex: { cmd: "npm install -g @openai/codex", needs: "Node.js 16 or later (nodejs.org)" },
-  pi: { cmd: "npm install -g @mariozechner/pi-coding-agent", needs: "Node.js 20.6 or later (nodejs.org)" },
-  omp: { cmd: "bun install -g @oh-my-pi/pi-coding-agent", needs: "Bun (bun.sh)" },
+  pi: { cmd: "npm install -g @earendil-works/pi-coding-agent", needs: "Node.js 22.19 or later (nodejs.org)" }, // @mariozechner/… is deprecated for it
+  omp: { cmd: "bun install -g @oh-my-pi/pi-coding-agent", needs: "Bun 1.4.4 or later (bun.sh)" },
 };
 /** Apple's Command Line Tools, which bring Git to a Mac. */
 export const CLT_INSTALL = "xcode-select --install";
@@ -1118,6 +1118,8 @@ function Agents(): ReactElement {
       </H>
       <Card className="mb-4 px-4">
         {failed ? <p className="border-b border-border py-3 text-caption text-danger">Couldn&apos;t check which agents are installed. Check again, or start a session: New session offers them all.</p> : null}
+        {/* An older host's check has no git: no row then, rather than Checking… forever. */}
+        {failed || r === null || git !== undefined ? (
         <Row
           title="Git"
           hint={
@@ -1126,7 +1128,7 @@ function Agents(): ReactElement {
               : git === undefined
                 ? "Checking…"
                 : git.error === undefined
-                  ? `${git.version}. Repositories, worktrees and clones use it.`
+                  ? `Installed (${git.version}). Repositories, worktrees and clones use it.`
                   : hostMac
                     ? "Repositories, worktrees and clones need it. On a Mac it comes with Apple's Command Line Tools: run the command below in Terminal, and macOS shows its own dialog. Click Install there (no Xcode needed; it takes a few minutes), then Check again."
                     : "Repositories, worktrees and clones need it. Install git with your distribution's package, then Check again."
@@ -1134,6 +1136,7 @@ function Agents(): ReactElement {
         >
           {status(git === undefined ? "" : git.error === undefined ? "installed" : "not installed", git?.error === undefined)}
         </Row>
+        ) : null}
         {AGENTS.filter((a) => !a.hidden).map((a) => {
           const v = r?.[a.id];
           return (

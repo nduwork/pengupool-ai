@@ -12,8 +12,9 @@ export interface Setup {
   decision: string;
   /** The Agent permissions choice: "" not decided yet, "allowed" or "off". */
   permissions: string;
-  /** The GitHub account signed in ("" none), and whether the GitHub CLI is installed at all. */
-  github: string;
+  /** The GitHub account signed in ("" none; null while gh answers, which can take a while), and whether
+   * the GitHub CLI is installed at all. */
+  github: string | null;
   ghCli: boolean;
 }
 
@@ -55,8 +56,8 @@ export const stepsOf = (s: Setup): Step[] => [
   {
     id: "github",
     label: "GitHub",
-    done: s.github !== "",
-    detail: s.github !== "" ? s.github : s.ghCli ? "For clones, pull requests, sync and updates" : "Install the GitHub CLI, then sign in",
+    done: s.github !== null && s.github !== "",
+    detail: s.github === null ? "Checking…" : s.github !== "" ? s.github : s.ghCli ? "For clones, pull requests, sync and updates" : "Install the GitHub CLI, then sign in",
     action: s.ghCli ? "Sign in" : "Set up",
     nav: "settings",
     section: "github",

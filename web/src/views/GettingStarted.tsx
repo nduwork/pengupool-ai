@@ -19,26 +19,28 @@ export function GettingStarted({ reserve = false }: { reserve?: boolean }): Reac
   const app = useApp();
   const [dismissed, setDismissed] = usePersisted("gettingStarted.dismissed", false);
   const [, setSection] = usePersisted("settings.section", "general");
-  const [found, setFound] = useState<Setup | null>(null);
+  const [found, setFound] = useState<Omit<Setup, "github" | "ghCli"> | null>(null);
+  // github.status asks gh (it may go to the network): read apart, so the other rows never wait for it.
+  const [gh, setGh] = useState<Pick<Setup, "github" | "ghCli">>({ github: null, ghCli: true });
   const mac = useHostIsMac();
   useEffect(() => {
     if (dismissed || !app.connected) return;
     // A background read: it waits for the connection and logs a failure rather than toasting it.
     const read = <R,>(type: string): Promise<R | undefined> => app.conn.request<R>(type, {}).catch((e) => void console.warn(type, e));
+    void read<{ state: string; user?: { login: string } }>("github.status").then((g) =>
+      setGh(g === undefined ? { github: "Not checked", ghCli: true } : { github: g.state === "signed_in" ? (g.user?.login ?? "Signed in") : "", ghCli: g.state !== "no_cli" }),
+    );
     void Promise.all([
       read<Record<string, { version: string; error?: string }>>("harness.probe"),
       read<{ active: string; providers: Record<string, { model?: string }> | null }>("decision.providers"),
       read<{ agent_permissions?: { choice: string } }>("settings.get"),
-      read<{ state: string; user?: { login: string } }>("github.status"),
-    ]).then(([h, d, s, g]) => {
+    ]).then(([h, d, s]) => {
       const ready = AGENTS.find((a) => !a.hidden && h?.[a.id] !== undefined && h[a.id].error === undefined);
       const active = d?.active ?? "";
       const model = active === "" ? "" : (d?.providers?.[active]?.model ?? "");
       setFound({
         git: h?.git === undefined ? "Not checked" : h.git.error !== undefined ? "" : "Installed", // a failed check never nags
         mac,
-        github: g === undefined ? "Not checked" : g.state === "signed_in" ? (g.user?.login ?? "Signed in") : "",
-        ghCli: g?.state !== "no_cli",
         agent: ready === undefined ? "" : `${ready.label} ${h?.[ready.id].version ?? ""}`.trim(),
         decision: active === "" ? "" : `${PROVIDER_LABEL[active] ?? active}${model !== "" ? ` · ${model}` : ""}`,
         permissions: s?.agent_permissions?.choice ?? "",
@@ -48,7 +50,7 @@ export function GettingStarted({ reserve = false }: { reserve?: boolean }): Reac
   const hold = reserve ? <div className="min-h-[124px] w-full" /> : null; // keeps what is under it from jumping
   if (dismissed) return null;
   if (found === null) return hold;
-  const steps = stepsOf(found);
+  const steps = stepsOf({ ...found, ...gh });
   if (steps.every((s) => s.done)) return null;
   return (
     <Card className="w-full p-3 text-left text-label">
