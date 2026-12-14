@@ -106,7 +106,9 @@ func TestOllamaModel(t *testing.T) {
 }
 
 // The install check covers the agents New session offers, plus Claude Code (Ollama): Copilot and
-// Gemini are hidden, still known (their old sessions resume), never probed.
+// Gemini are hidden, still known (their old sessions resume), never probed. Git is reported too; whether
+// it is there depends on the machine (a Mac's Command Line Tools), so TestGitProbeNeverRunsTheMacStub
+// covers it.
 func TestProbeOffersListedAgents(t *testing.T) {
 	st, err := store.Open(t.TempDir())
 	if err != nil {
@@ -117,12 +119,15 @@ func TestProbeOffersListedAgents(t *testing.T) {
 	var got []string
 	for k, v := range r.(map[string]map[string]string) {
 		got = append(got, k)
+		if k == "git" {
+			continue
+		}
 		if e := v["error"]; e == "" || regexp.MustCompile(`^[a-z_]+: `).MatchString(e) {
 			t.Errorf("%s: the owner reads %q (no install here, so a message without its code)", k, e)
 		}
 	}
 	slices.Sort(got)
-	if want := []string{"claude", "codex", "grok", "ollama", "omp", "pi"}; !slices.Equal(got, want) {
+	if want := []string{"claude", "codex", "git", "grok", "ollama", "omp", "pi"}; !slices.Equal(got, want) {
 		t.Fatalf("probed %v, want %v", got, want)
 	}
 	if !harness.IsAgent("copilot") || !harness.IsAgent("gemini") {

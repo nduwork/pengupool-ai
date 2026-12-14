@@ -20,16 +20,18 @@ store in `~/.pengupool-ai/v2`.
 
 ## First launch: the Setup card and Welcome
 
-An empty Workspace shows the map, with a **Setup** card in the sidebar. It has three rows, and each
+An empty Workspace shows the map, with a **Setup** card in the sidebar. It has five rows, and each
 row opens the setting that fixes it. **Welcome** adds two ways to start (*Start with a helper*,
 *Start in a folder*) beside the same card. It is off by default: open it from the empty map's
 *show Welcome* link or Settings → General → **Open Welcome**.
 
 | Setup row | Done when |
 | --- | --- |
-| Agent | at least one supported agent is installed |
+| Git | Git is installed. On a Mac it comes with Apple's Command Line Tools: Settings › Agents gives the command (`xcode-select --install`), and macOS then shows its own install dialog |
+| Agent | at least one supported agent is installed. Settings › Agents gives each missing agent's install command |
 | Decision model | a model is in use for triage (it passed its check) |
 | Agent permissions | you chose either way |
+| GitHub | a GitHub account is signed in through the GitHub CLI (Settings › GitHub). The sign-in page opens in the app by itself once GitHub's code is there; in a browser or on a phone, open the link shown with the code |
 
 Turn on *Show Welcome when Workspace is empty* in Settings → General to see Welcome whenever the
 Workspace is empty.
