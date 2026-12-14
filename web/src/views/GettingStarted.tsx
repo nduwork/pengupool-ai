@@ -52,6 +52,8 @@ export function GettingStarted({ reserve = false }: { reserve?: boolean }): Reac
   if (found === null) return hold;
   const steps = stepsOf({ ...found, ...gh });
   if (steps.every((s) => s.done)) return null;
+  // Everything else done and gh still answering: wait for it rather than flash a card that may vanish.
+  if (gh.github === null && steps.every((s) => s.done || s.id === "github")) return hold;
   return (
     <Card className="w-full p-3 text-left text-label">
       <div className="mb-1 flex items-center gap-2">
