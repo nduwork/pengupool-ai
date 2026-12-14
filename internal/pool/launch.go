@@ -694,7 +694,44 @@ func (p *Pool) harnessProbe(ctx context.Context, _ struct{}) (any, error) {
 		r["model"] = m
 	}
 	out["ollama"] = r
+	// Git, which repositories, worktrees and clones need: not an agent, so no picker offers it.
+	g := map[string]string{}
+	if v, err := gitProbe(p.env); err != nil {
+		g["version"], g["error"] = "", err.Error()
+	} else {
+		g["version"] = v
+	}
+	out["git"] = g
 	return out, nil
+}
+
+// xcodeSelect is macOS's xcode-select (tests point it at a fake).
+var xcodeSelect = "/usr/bin/xcode-select"
+
+// gitProbe says where git is, without ever running a git that isn't installed: on a Mac /usr/bin/git
+// is a stub that pops up Apple's Command Line Tools dialog, so the tools are asked for with
+// xcode-select -p instead, and a git elsewhere on PATH (Homebrew's) counts on its own.
+func gitProbe(env []string) (string, error) {
+	path := harness.EnvValue(env, "PATH")
+	if path == "" {
+		path = os.Getenv("PATH")
+	}
+	for _, d := range filepath.SplitList(path) {
+		g := filepath.Join(d, "git")
+		if hostOS == "darwin" && g == "/usr/bin/git" {
+			continue
+		}
+		if st, err := os.Stat(g); err == nil && !st.IsDir() && st.Mode()&0o111 != 0 {
+			return g, nil
+		}
+	}
+	if hostOS == "darwin" {
+		if out, err := exec.Command(xcodeSelect, "-p").Output(); err == nil && strings.TrimSpace(string(out)) != "" {
+			return "/usr/bin/git", nil
+		}
+		return "", errors.New("Git comes with Apple's Command Line Tools, which are not installed yet")
+	}
+	return "", errors.New("git is not on PATH")
 }
 
 // probeNote is an install check's error as the owner reads it: the message, without its code.

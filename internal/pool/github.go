@@ -35,10 +35,29 @@ type ghLogin struct {
 
 var gh = &ghLogin{}
 
-// ghInstall is how the owner installs gh on this host's platform.
+// brewPaths is where Homebrew puts brew (Apple Silicon, Intel); a new Mac has neither.
+var brewPaths = []string{"/opt/homebrew/bin/brew", "/usr/local/bin/brew"}
+
+// ghMacInstaller is gh's own macOS installer, for a Mac without Homebrew.
+const ghMacInstaller = "https://github.com/cli/cli/releases/latest"
+
+func hasBrew() bool {
+	for _, b := range brewPaths {
+		if st, err := os.Stat(b); err == nil && !st.IsDir() {
+			return true
+		}
+	}
+	return false
+}
+
+// ghInstall is how the owner installs gh on this host: with Homebrew when the Mac has it, else gh's
+// own installer (the macOS .pkg); on Linux, the distribution's package.
 func ghInstall() string {
 	if hostOS == "darwin" {
-		return "`brew install gh`"
+		if hasBrew() {
+			return "`brew install gh`"
+		}
+		return "the macOS installer (gh_<version>_macOS_universal.pkg) from " + ghMacInstaller
 	}
 	return "your package manager (see https://cli.github.com)"
 }
@@ -140,6 +159,7 @@ func (p *Pool) githubStatus() map[string]any {
 	out := map[string]any{"state": "signed_out", "accounts": []ghAccount{}, "user_code": code, "verification_uri": uri, "message": msg}
 	if p.ghPath() == "" {
 		out["state"] = "no_cli"
+		out["brew"] = hostOS == "darwin" && hasBrew() // the page offers brew install gh only then
 		return out
 	}
 	raw, _ := p.ghRun(context.Background(), "", "auth", "status", "--hostname", "github.com", "--json", "hosts")
@@ -169,8 +189,10 @@ func (p *Pool) githubStatusRPC(_ context.Context, _ struct{}) (any, error) {
 
 var ghCodeRe = regexp.MustCompile(`one-time code: ([A-Z0-9]{4}-[A-Z0-9]{4})`)
 
-// githubLogin starts gh's device flow: it shows the one-time code here and opens GitHub in the
-// browser; the account is added (or refreshed) once the owner approves it there.
+// githubLogin starts gh's device flow and returns at once: github.status carries the one-time code
+// as soon as gh prints it, and the owner's own window opens GitHub's page (the host may be another
+// machine than the one the owner sits at). The account is added (or refreshed) once they approve.
+// A sign-in already waiting is not restarted: its code stands.
 func (p *Pool) githubLogin(_ context.Context, _ struct{}) (any, error) {
 	bin := p.ghPath()
 	if bin == "" {
@@ -182,7 +204,8 @@ func (p *Pool) githubLogin(_ context.Context, _ struct{}) (any, error) {
 		return p.githubStatus(), nil
 	}
 	cmd := exec.Command(bin, "auth", "login", "--hostname", "github.com", "--git-protocol", "https", "--web", "--skip-ssh-key")
-	// GH_BROWSER=true: gh must not open the browser itself; PenguPool does, once the code is shown.
+	// Without a terminal gh only prints the code and the page; GH_BROWSER=true keeps it from ever
+	// opening a browser here itself.
 	cmd.Env = append(p.hostEnv(), "GH_BROWSER=true", "GH_NO_UPDATE_NOTIFIER=1", "NO_COLOR=1")
 	stderr, err := cmd.StderrPipe()
 	if err != nil {
@@ -197,11 +220,9 @@ func (p *Pool) githubLogin(_ context.Context, _ struct{}) (any, error) {
 	gh.cmd, gh.code, gh.uri, gh.message = cmd, "", "", ""
 	gh.mu.Unlock()
 
-	got := make(chan struct{})
 	var tail []string
 	go func() {
 		sc := bufio.NewScanner(stderr)
-		once := sync.Once{}
 		for sc.Scan() {
 			line := sc.Text()
 			tail = append(tail, line)
@@ -209,7 +230,6 @@ func (p *Pool) githubLogin(_ context.Context, _ struct{}) (any, error) {
 				gh.mu.Lock()
 				gh.code, gh.uri = m[1], "https://github.com/login/device"
 				gh.mu.Unlock()
-				once.Do(func() { close(got) })
 			}
 		}
 		err := cmd.Wait()
@@ -219,19 +239,8 @@ func (p *Pool) githubLogin(_ context.Context, _ struct{}) (any, error) {
 			gh.message = "sign-in did not finish: " + strings.TrimSpace(strings.Join(tail, " "))
 		}
 		gh.mu.Unlock()
-		once.Do(func() { close(got) })
 		p.reposCache.Store(nil)
 	}()
-	select {
-	case <-got:
-	case <-time.After(15 * time.Second):
-	}
-	gh.mu.Lock()
-	uri := gh.uri
-	gh.mu.Unlock()
-	if uri != "" && hostOS == "darwin" { // a Linux server has no browser: the page shows the link
-		_ = exec.Command("open", uri).Start()
-	}
 	return p.githubStatus(), nil
 }
 

@@ -3,6 +3,7 @@ import { useEffect, useState, type ReactElement } from "react";
 import { toast } from "sonner";
 
 import { AGENTS, useApp, usePersisted } from "../app/ctx";
+import { useHostIsMac } from "../app/hostOS";
 import { Button } from "../components/ui/button";
 import { Card, Kbd } from "../components/ui/controls";
 import { cn } from "../lib/utils";
@@ -19,6 +20,7 @@ export function GettingStarted({ reserve = false }: { reserve?: boolean }): Reac
   const [dismissed, setDismissed] = usePersisted("gettingStarted.dismissed", false);
   const [, setSection] = usePersisted("settings.section", "general");
   const [found, setFound] = useState<Setup | null>(null);
+  const mac = useHostIsMac();
   useEffect(() => {
     if (dismissed || !app.connected) return;
     // A background read: it waits for the connection and logs a failure rather than toasting it.
@@ -27,17 +29,22 @@ export function GettingStarted({ reserve = false }: { reserve?: boolean }): Reac
       read<Record<string, { version: string; error?: string }>>("harness.probe"),
       read<{ active: string; providers: Record<string, { model?: string }> | null }>("decision.providers"),
       read<{ agent_permissions?: { choice: string } }>("settings.get"),
-    ]).then(([h, d, s]) => {
+      read<{ state: string; user?: { login: string } }>("github.status"),
+    ]).then(([h, d, s, g]) => {
       const ready = AGENTS.find((a) => !a.hidden && h?.[a.id] !== undefined && h[a.id].error === undefined);
       const active = d?.active ?? "";
       const model = active === "" ? "" : (d?.providers?.[active]?.model ?? "");
       setFound({
+        git: h?.git === undefined ? "Not checked" : h.git.error !== undefined ? "" : "Installed", // a failed check never nags
+        mac,
+        github: g === undefined ? "Not checked" : g.state === "signed_in" ? (g.user?.login ?? "Signed in") : "",
+        ghCli: g?.state !== "no_cli",
         agent: ready === undefined ? "" : `${ready.label} ${h?.[ready.id].version ?? ""}`.trim(),
         decision: active === "" ? "" : `${PROVIDER_LABEL[active] ?? active}${model !== "" ? ` · ${model}` : ""}`,
         permissions: s?.agent_permissions?.choice ?? "",
       });
     });
-  }, [app.nav, app.connected, dismissed]); // refreshed on coming back from the page where a step is done
+  }, [app.nav, app.connected, dismissed, mac]); // refreshed on coming back from the page where a step is done
   const hold = reserve ? <div className="min-h-[124px] w-full" /> : null; // keeps what is under it from jumping
   if (dismissed) return null;
   if (found === null) return hold;

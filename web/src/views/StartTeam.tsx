@@ -45,6 +45,7 @@ export function leadStartError(e: Error): string {
 /** Start with a helper: a new team led by team-lead-agent, with the helpers the owner ticks as members. */
 export function StartTeamSheet({ onClose, onStarted }: { onClose: () => void; onStarted?: () => void }): ReactElement {
   const app = useApp();
+  const [, setSection] = usePersisted("settings.section", "general");
   const lead = app.domain.skills.find((s) => s.name === LEAD);
   const all = useMemo(() => app.domain.skills.filter((s) => s.name !== LEAD).sort((a, b) => a.name.localeCompare(b.name)), [app.domain.skills]);
   const [q, setQ] = useState("");
@@ -267,12 +268,26 @@ export function StartTeamSheet({ onClose, onStarted }: { onClose: () => void; on
             ) : null}
           </Label>
         ) : null}
-        <Label hint={found === null ? "Checking…" : options.length === 0 ? "None of the agents can run here." : ["The lead and each helper run on it", pickHint(options, found, pick, probeFailed)].join(" · ")}>
+        <Label hint={found === null ? "Checking…" : options.length === 0 ? "No agent is installed here yet: set one up first." : ["The lead and each helper run on it", pickHint(options, found, pick, probeFailed)].join(" · ")}>
           Agent
           <Select value={pick} onChange={(e) => setAgent(e.target.value)} disabled={found === null || options.length === 0}>
             {agentOptions(options)}
           </Select>
         </Label>
+        {found !== null && options.length === 0 ? (
+          <div>
+            <Button
+              size="sm"
+              onClick={() => {
+                setSection("agents"); // Settings › Agents: what is installed, and how to install the rest
+                onClose();
+                app.setNav("settings");
+              }}
+            >
+              Set up an agent
+            </Button>
+          </div>
+        ) : null}
       </div>
     </Sheet>
   );

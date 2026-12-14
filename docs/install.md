@@ -7,11 +7,16 @@ From 0.13.0 the host also runs on a Linux server, reached from a browser: see [L
 ## What you need
 
 - A Mac with Apple Silicon (M1 or later). There is no Intel build.
+- Git, which comes with Apple's Command Line Tools (`xcode-select --install`; macOS shows its own
+  dialog). The Setup card checks for it, and Settings › Agents gives the command. Node.js and Go are
+  not needed for the app itself.
 - At least one coding agent installed and signed in on its own: Claude Code, Grok, Codex, pi or OMP.
   PenguPool runs the agents it finds on your login `PATH`; it never installs them or signs in to them.
 - A decision model for triage, set up after install: a System One model, local through
   [Ollama](https://ollama.com) or online. See [Getting started](getting-started.md#set-the-decision-model).
 - For updates from inside the app: the [GitHub CLI](https://cli.github.com) (`gh`), signed in. See [Update](#update).
+  With Homebrew, `brew install gh`; without it, gh's macOS installer (`gh_<version>_macOS_universal.pkg`)
+  from its [latest release](https://github.com/cli/cli/releases/latest).
 
 ## Install
 
