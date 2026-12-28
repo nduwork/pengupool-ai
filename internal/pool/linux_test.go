@@ -2,6 +2,8 @@ package pool
 
 import (
 	"context"
+	"os"
+	"path/filepath"
 	"runtime"
 	"strings"
 	"testing"
@@ -62,7 +64,18 @@ func TestTheGhHintFollowsTheHost(t *testing.T) {
 		t.Fatalf("linux hint %q", got)
 	}
 	setHostOS(t, "darwin")
+	old := brewPaths
+	t.Cleanup(func() { brewPaths = old })
+	brew := filepath.Join(t.TempDir(), "brew")
+	if err := os.WriteFile(brew, []byte("#!/bin/sh\n"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	brewPaths = []string{brew}
 	if got := ghInstall(); got != "`brew install gh`" {
 		t.Fatalf("mac hint %q", got)
+	}
+	brewPaths = []string{filepath.Join(t.TempDir(), "none")} // a new Mac: no Homebrew
+	if got := ghInstall(); strings.Contains(got, "brew") || !strings.Contains(got, ghMacInstaller) {
+		t.Fatalf("mac hint without Homebrew %q", got)
 	}
 }

@@ -3,6 +3,7 @@ import { useEffect, useState, type ReactElement } from "react";
 import { toast } from "sonner";
 
 import { AGENTS, useApp, usePersisted } from "../app/ctx";
+import { useHostIsMac } from "../app/hostOS";
 import { Button } from "../components/ui/button";
 import { Card, Kbd } from "../components/ui/controls";
 import { cn } from "../lib/utils";
@@ -18,11 +19,17 @@ export function GettingStarted({ reserve = false }: { reserve?: boolean }): Reac
   const app = useApp();
   const [dismissed, setDismissed] = usePersisted("gettingStarted.dismissed", false);
   const [, setSection] = usePersisted("settings.section", "general");
-  const [found, setFound] = useState<Setup | null>(null);
+  const [found, setFound] = useState<Omit<Setup, "github" | "ghCli"> | null>(null);
+  // github.status asks gh (it may go to the network): read apart, so the other rows never wait for it.
+  const [gh, setGh] = useState<Pick<Setup, "github" | "ghCli">>({ github: null, ghCli: true });
+  const mac = useHostIsMac();
   useEffect(() => {
     if (dismissed || !app.connected) return;
     // A background read: it waits for the connection and logs a failure rather than toasting it.
     const read = <R,>(type: string): Promise<R | undefined> => app.conn.request<R>(type, {}).catch((e) => void console.warn(type, e));
+    void read<{ state: string; user?: { login: string } }>("github.status").then((g) =>
+      setGh(g === undefined ? { github: "Not checked", ghCli: true } : { github: g.state === "signed_in" ? (g.user?.login ?? "Signed in") : "", ghCli: g.state !== "no_cli" }),
+    );
     void Promise.all([
       read<Record<string, { version: string; error?: string }>>("harness.probe"),
       read<{ active: string; providers: Record<string, { model?: string }> | null }>("decision.providers"),
@@ -32,17 +39,21 @@ export function GettingStarted({ reserve = false }: { reserve?: boolean }): Reac
       const active = d?.active ?? "";
       const model = active === "" ? "" : (d?.providers?.[active]?.model ?? "");
       setFound({
+        git: h?.git === undefined ? "Not checked" : h.git.error !== undefined ? "" : "Installed", // a failed check never nags
+        mac,
         agent: ready === undefined ? "" : `${ready.label} ${h?.[ready.id].version ?? ""}`.trim(),
         decision: active === "" ? "" : `${PROVIDER_LABEL[active] ?? active}${model !== "" ? ` · ${model}` : ""}`,
         permissions: s?.agent_permissions?.choice ?? "",
       });
     });
-  }, [app.nav, app.connected, dismissed]); // refreshed on coming back from the page where a step is done
+  }, [app.nav, app.connected, dismissed, mac]); // refreshed on coming back from the page where a step is done
   const hold = reserve ? <div className="min-h-[124px] w-full" /> : null; // keeps what is under it from jumping
   if (dismissed) return null;
   if (found === null) return hold;
-  const steps = stepsOf(found);
+  const steps = stepsOf({ ...found, ...gh });
   if (steps.every((s) => s.done)) return null;
+  // Everything else done and gh still answering: wait for it rather than flash a card that may vanish.
+  if (gh.github === null && steps.every((s) => s.done || s.id === "github")) return hold;
   return (
     <Card className="w-full p-3 text-left text-label">
       <div className="mb-1 flex items-center gap-2">

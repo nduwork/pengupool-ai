@@ -26,19 +26,39 @@ import (
 // repository only; the global git config is never touched.
 
 type ghLogin struct {
-	mu      sync.Mutex
-	cmd     *exec.Cmd
-	code    string
-	uri     string
-	message string
+	mu        sync.Mutex
+	cmd       *exec.Cmd
+	code      string
+	uri       string
+	message   string
+	cancelled bool
 }
 
 var gh = &ghLogin{}
 
-// ghInstall is how the owner installs gh on this host's platform.
+// brewPaths is where Homebrew puts brew (Apple Silicon, Intel); a new Mac has neither.
+var brewPaths = []string{"/opt/homebrew/bin/brew", "/usr/local/bin/brew"}
+
+// ghMacInstaller is gh's own macOS installer, for a Mac without Homebrew.
+const ghMacInstaller = "https://github.com/cli/cli/releases/latest"
+
+func hasBrew() bool {
+	for _, b := range brewPaths {
+		if st, err := os.Stat(b); err == nil && !st.IsDir() {
+			return true
+		}
+	}
+	return false
+}
+
+// ghInstall is how the owner installs gh on this host: with Homebrew when the Mac has it, else gh's
+// own installer (the macOS .pkg); on Linux, the distribution's package.
 func ghInstall() string {
 	if hostOS == "darwin" {
-		return "`brew install gh`"
+		if hasBrew() {
+			return "`brew install gh`"
+		}
+		return "the macOS installer (gh_<version>_macOS_universal.pkg) from " + ghMacInstaller
 	}
 	return "your package manager (see https://cli.github.com)"
 }
@@ -140,6 +160,7 @@ func (p *Pool) githubStatus() map[string]any {
 	out := map[string]any{"state": "signed_out", "accounts": []ghAccount{}, "user_code": code, "verification_uri": uri, "message": msg}
 	if p.ghPath() == "" {
 		out["state"] = "no_cli"
+		out["brew"] = hostOS == "darwin" && hasBrew() // the page offers brew install gh only then
 		return out
 	}
 	raw, _ := p.ghRun(context.Background(), "", "auth", "status", "--hostname", "github.com", "--json", "hosts")
@@ -167,10 +188,23 @@ func (p *Pool) githubStatusRPC(_ context.Context, _ struct{}) (any, error) {
 	return p.githubStatus(), nil
 }
 
-var ghCodeRe = regexp.MustCompile(`one-time code: ([A-Z0-9]{4}-[A-Z0-9]{4})`)
+// gh names the device code on its own line. Older releases print "one-time code: AB12-CD34";
+// gh 2.105 prints "One-time code (AB12-CD34) copied to clipboard". The code itself is always
+// four letters or digits, a hyphen, and four more. A bare code elsewhere is not taken.
+var ghCodeRe = regexp.MustCompile(`(?i:one-time code)\s*(?::\s*|\(\s*)([A-Z0-9]{4}-[A-Z0-9]{4})\b`)
 
-// githubLogin starts gh's device flow: it shows the one-time code here and opens GitHub in the
-// browser; the account is added (or refreshed) once the owner approves it there.
+// ghDeviceCode returns the device code gh printed on line, or "" when the line does not name one.
+func ghDeviceCode(line string) string {
+	if m := ghCodeRe.FindStringSubmatch(line); m != nil {
+		return m[1]
+	}
+	return ""
+}
+
+// githubLogin starts gh's device flow and returns at once: github.status carries the one-time code
+// as soon as gh prints it, and the owner's own window opens GitHub's page (the host may be another
+// machine than the one the owner sits at). The account is added (or refreshed) once they approve.
+// A sign-in already waiting is not restarted: its code stands.
 func (p *Pool) githubLogin(_ context.Context, _ struct{}) (any, error) {
 	bin := p.ghPath()
 	if bin == "" {
@@ -182,7 +216,8 @@ func (p *Pool) githubLogin(_ context.Context, _ struct{}) (any, error) {
 		return p.githubStatus(), nil
 	}
 	cmd := exec.Command(bin, "auth", "login", "--hostname", "github.com", "--git-protocol", "https", "--web", "--skip-ssh-key")
-	// GH_BROWSER=true: gh must not open the browser itself; PenguPool does, once the code is shown.
+	// Without a terminal gh only prints the code and the page; GH_BROWSER=true keeps it from ever
+	// opening a browser here itself.
 	cmd.Env = append(p.hostEnv(), "GH_BROWSER=true", "GH_NO_UPDATE_NOTIFIER=1", "NO_COLOR=1")
 	stderr, err := cmd.StderrPipe()
 	if err != nil {
@@ -194,55 +229,64 @@ func (p *Pool) githubLogin(_ context.Context, _ struct{}) (any, error) {
 		gh.mu.Unlock()
 		return nil, err
 	}
-	gh.cmd, gh.code, gh.uri, gh.message = cmd, "", "", ""
+	gh.cmd, gh.code, gh.uri, gh.message, gh.cancelled = cmd, "", "", "", false
 	gh.mu.Unlock()
 
-	got := make(chan struct{})
 	var tail []string
 	go func() {
 		sc := bufio.NewScanner(stderr)
-		once := sync.Once{}
 		for sc.Scan() {
 			line := sc.Text()
 			tail = append(tail, line)
-			if m := ghCodeRe.FindStringSubmatch(line); m != nil {
+			if code := ghDeviceCode(line); code != "" {
 				gh.mu.Lock()
-				gh.code, gh.uri = m[1], "https://github.com/login/device"
+				if !gh.cancelled {
+					gh.code, gh.uri = code, "https://github.com/login/device"
+				}
 				gh.mu.Unlock()
-				once.Do(func() { close(got) })
 			}
 		}
 		err := cmd.Wait()
 		gh.mu.Lock()
-		gh.cmd, gh.code, gh.uri = nil, "", ""
-		if err != nil {
+		cancelled := gh.cancelled
+		gh.cmd, gh.code, gh.uri, gh.cancelled = nil, "", "", false
+		// A cancel kills gh, so Wait fails. That is not a failed sign-in, and gh's output
+		// includes the one-time code.
+		if err != nil && !cancelled {
 			gh.message = "sign-in did not finish: " + strings.TrimSpace(strings.Join(tail, " "))
+		} else {
+			gh.message = ""
 		}
 		gh.mu.Unlock()
-		once.Do(func() { close(got) })
 		p.reposCache.Store(nil)
 	}()
-	select {
-	case <-got:
-	case <-time.After(15 * time.Second):
-	}
-	gh.mu.Lock()
-	uri := gh.uri
-	gh.mu.Unlock()
-	if uri != "" && hostOS == "darwin" { // a Linux server has no browser: the page shows the link
-		_ = exec.Command("open", uri).Start()
-	}
 	return p.githubStatus(), nil
 }
 
-// githubCancel stops a sign-in in progress.
+// githubCancel stops a sign-in in progress. The page goes back to signed out, with no error
+// and without gh's output.
 func (p *Pool) githubCancel(_ context.Context, _ struct{}) (any, error) {
 	gh.mu.Lock()
-	if gh.cmd != nil && gh.cmd.Process != nil {
-		_ = gh.cmd.Process.Kill()
+	if gh.cmd != nil {
+		gh.cancelled = true
+		if gh.cmd.Process != nil {
+			_ = gh.cmd.Process.Kill()
+		}
 	}
 	gh.message = ""
+	gh.code, gh.uri = "", ""
 	gh.mu.Unlock()
+	// Wait until the killed gh has exited, so the page goes straight back to signed out
+	// instead of "Getting a code" while the process is still shutting down.
+	for i := 0; i < 40; i++ {
+		gh.mu.Lock()
+		busy := gh.cmd != nil
+		gh.mu.Unlock()
+		if !busy {
+			break
+		}
+		time.Sleep(50 * time.Millisecond)
+	}
 	return p.githubStatus(), nil
 }
 

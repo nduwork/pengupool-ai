@@ -1,5 +1,5 @@
 import { Check, Copy, ExternalLink, GitBranch, GitPullRequest, Lock, RefreshCw, Search } from "lucide-react";
-import { useEffect, useMemo, useState, type ReactElement } from "react";
+import { useEffect, useMemo, useRef, useState, type ReactElement } from "react";
 import { toast } from "sonner";
 
 import { useApp } from "../app/ctx";
@@ -27,6 +27,8 @@ export interface GitHubStatus {
   user_code?: string;
   verification_uri?: string;
   message?: string;
+  /** no_cli on a Mac: whether Homebrew is there (else the page points at gh's own installer). */
+  brew?: boolean;
 }
 
 export interface GitHubRepo {
@@ -40,6 +42,24 @@ export interface GitHubRepo {
 }
 
 const openURL = (u: string): void => (desktop !== undefined ? desktop.openExternal(u) : void window.open(u, "_blank"));
+const DEVICE_PAGE = "https://github.com/login/device";
+const GH_RELEASES = "https://github.com/cli/cli/releases/latest";
+
+/** The device page a sign-in's window opens on its own, once per code: only the desktop app's window,
+ * whose links open on the Mac the owner sits at (an SSH host's window included). A browser or phone
+ * window shows the code and the link instead: it would block a page opened without a click, and the
+ * host's own browser may be on another machine. */
+export function deviceToOpen(s: Pick<GitHubStatus, "state" | "user_code"> | null, opened: string, inApp: boolean): string | undefined {
+  if (!inApp || s?.state !== "authorizing" || s.user_code === undefined || s.user_code === "" || s.user_code === opened) return undefined;
+  return DEVICE_PAGE; // pinned: a page opened without a click is never one the host names
+}
+
+/** One step of a sign-in window's opening: the page to open now (if any) and the code opened since. A new
+ * code opens its page once; the owner's own click on Sign in (clicked) opens a waiting code's page again. */
+export function signInOpen(s: Pick<GitHubStatus, "state" | "user_code"> | null, opened: string, inApp: boolean, clicked: boolean): { url?: string; opened: string } {
+  const url = deviceToOpen(s, clicked ? "" : opened, inApp);
+  return { url, opened: url !== undefined ? (s?.user_code ?? opened) : opened };
+}
 
 /** github.status, polled while a sign-in is waiting for the browser. */
 export function useGitHub(): [GitHubStatus | null, (s: GitHubStatus | undefined) => void, () => void] {
@@ -72,8 +92,21 @@ export function GitHubAccount(): ReactElement {
   const [copied, setCopied] = useState(false);
   const hostMac = useHostIsMac();
   const [confirm, setConfirm] = useState("");
+  // The code whose page this window opened: GitHub's page opens once, as soon as the code is here.
+  const opened = useRef("");
+  const step = (r: GitHubStatus | null, clicked: boolean): void => {
+    const o = signInOpen(r, opened.current, desktop !== undefined, clicked);
+    opened.current = o.opened;
+    if (o.url !== undefined) openURL(o.url);
+  };
+  useEffect(() => step(s, false), [s?.state, s?.user_code]);
   if (s === null) return <p className="text-label text-faint">Loading…</p>;
-  const signIn = async (): Promise<void> => set(await app.call<GitHubStatus>("github.login"));
+  // Signing in again while a sign-in waits keeps its code, and opens its page again in the app.
+  const signIn = async (): Promise<void> => {
+    const r = await app.call<GitHubStatus>("github.login");
+    set(r);
+    step(r ?? null, true); // a sign-in already waiting: its code's page again; a new one opens when its code comes
+  };
 
   return (
     <div className="grid grid-cols-1 gap-4">
@@ -91,7 +124,19 @@ export function GitHubAccount(): ReactElement {
           <p className="text-muted-foreground">
             {hostMac ? (
               <>
-                Install it, then check again: <code className="rounded bg-muted px-1.5 py-0.5 font-mono">brew install gh</code>
+                {s.brew === true ? (
+                  <>
+                    Install it, then check again: <code className="rounded bg-muted px-1.5 py-0.5 font-mono">brew install gh</code>
+                  </>
+                ) : (
+                  <>
+                    Download its macOS installer (<span className="font-mono">gh_…_macOS_universal.pkg</span>) from{" "}
+                    <a className="underline" href={GH_RELEASES} target="_blank" rel="noreferrer">
+                      GitHub CLI&apos;s latest release
+                    </a>
+                    , open it, then check again.
+                  </>
+                )}
               </>
             ) : (
               <>
@@ -113,9 +158,9 @@ export function GitHubAccount(): ReactElement {
 
       {s.state === "authorizing" ? (
         <Card className="grid grid-cols-1 justify-items-start gap-3 p-4 text-label">
-          <p className="font-medium">Approve PenguPool in your browser</p>
           {s.user_code !== undefined && s.user_code !== "" ? (
             <>
+              <p className="font-medium">{desktop !== undefined ? "Approve PenguPool on GitHub, in the page just opened" : "Open GitHub and approve PenguPool"}</p>
               <p className="text-muted-foreground">GitHub asks for this code:</p>
               <div className="flex items-center gap-2">
                 <span className="rounded-md border border-border bg-background px-3 py-1.5 font-mono text-title font-semibold tracking-widest">{s.user_code}</span>
@@ -129,7 +174,7 @@ export function GitHubAccount(): ReactElement {
                 </Button>
               </div>
               <div className="flex gap-2">
-                <Button variant="default" onClick={() => openURL(s.verification_uri ?? "https://github.com/login/device")}>
+                <Button variant="default" onClick={() => openURL(DEVICE_PAGE)}>
                   <ExternalLink /> Open GitHub
                 </Button>
                 <Button variant="ghost" onClick={async () => set(await app.call<GitHubStatus>("github.cancel"))}>
@@ -138,14 +183,19 @@ export function GitHubAccount(): ReactElement {
               </div>
               <p className="text-caption text-muted-foreground">
                 Or open{" "}
-                <a href={s.verification_uri ?? "https://github.com/login/device"} target="_blank" rel="noreferrer" className="font-mono text-foreground underline">
-                  {s.verification_uri ?? "https://github.com/login/device"}
+                <a href={DEVICE_PAGE} target="_blank" rel="noreferrer" className="font-mono text-foreground underline">
+                  {DEVICE_PAGE}
                 </a>{" "}
                 on any device, and enter the code there.
               </p>
             </>
           ) : (
-            <p className="text-muted-foreground">Starting sign-in…</p>
+            <>
+              <p className="font-medium">Getting a code from GitHub…</p>
+              <Button variant="ghost" onClick={async () => set(await app.call<GitHubStatus>("github.cancel"))}>
+                Cancel
+              </Button>
+            </>
           )}
           <p className="text-caption text-faint">This page updates by itself once you approve.</p>
         </Card>

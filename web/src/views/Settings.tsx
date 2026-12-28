@@ -1027,8 +1027,16 @@ function KeyChoice({ checked, onSelect, title, children }: { checked: boolean; o
   );
 }
 
-const CLAUDE_INSTALL = "curl -fsSL https://claude.ai/install.sh | bash";
-const GROK_INSTALL = "curl -fsSL https://x.ai/cli/install.sh | bash";
+/** How each agent installs, from a terminal: its own installer, or its npm or Bun package (what it needs first). */
+export const AGENT_INSTALL: Record<string, { cmd: string; needs?: string }> = {
+  claude: { cmd: "curl -fsSL https://claude.ai/install.sh | bash" },
+  grok: { cmd: "curl -fsSL https://x.ai/cli/install.sh | bash" },
+  codex: { cmd: "npm install -g @openai/codex", needs: "Node.js 16 or later (nodejs.org)" },
+  pi: { cmd: "npm install -g @earendil-works/pi-coding-agent", needs: "Node.js 22.19 or later (nodejs.org)" }, // @mariozechner/… is deprecated for it
+  omp: { cmd: "bun install -g @oh-my-pi/pi-coding-agent", needs: "Bun 1.4.4 or later (bun.sh)" },
+};
+/** Apple's Command Line Tools, which bring Git to a Mac. */
+export const CLT_INSTALL = "xcode-select --install";
 
 /** The host: its data, its command-line tool, a restart, updates; how far terminals scroll back; the daily backup. */
 function General(): ReactElement {
@@ -1080,6 +1088,9 @@ function Agents(): ReactElement {
     });
   }, [n]);
   const claude = r?.claude;
+  const hostMac = useHostIsMac();
+  const git = r?.git;
+  const missing = AGENTS.filter((a) => !a.hidden && r?.[a.id]?.error !== undefined && AGENT_INSTALL[a.id] !== undefined);
   // Claude Code (Ollama): ready, or why not (no ollama CLI, no Claude Code, Ollama down or no model).
   const ollama = r === null ? undefined : (r.ollama ?? { version: "", error: "" });
   const ollamaHint =
@@ -1107,6 +1118,25 @@ function Agents(): ReactElement {
       </H>
       <Card className="mb-4 px-4">
         {failed ? <p className="border-b border-border py-3 text-caption text-danger">Couldn&apos;t check which agents are installed. Check again, or start a session: New session offers them all.</p> : null}
+        {/* An older host's check has no git: no row then, rather than Checking… forever. */}
+        {failed || r === null || git !== undefined ? (
+        <Row
+          title="Git"
+          hint={
+            failed
+              ? "Not checked."
+              : git === undefined
+                ? "Checking…"
+                : git.error === undefined
+                  ? `Installed (${git.version}). Repositories, worktrees and clones use it.`
+                  : hostMac
+                    ? "Repositories, worktrees and clones need it. On a Mac it comes with Apple's Command Line Tools: run the command below in Terminal, and macOS shows its own dialog. Click Install there (no Xcode needed; it takes a few minutes), then Check again."
+                    : "Repositories, worktrees and clones need it. Install git with your distribution's package, then Check again."
+          }
+        >
+          {status(git === undefined ? "" : git.error === undefined ? "installed" : "not installed", git?.error === undefined)}
+        </Row>
+        ) : null}
         {AGENTS.filter((a) => !a.hidden).map((a) => {
           const v = r?.[a.id];
           return (
@@ -1134,15 +1164,22 @@ function Agents(): ReactElement {
           {status(ollamaBadge, ollamaBadge === "ready")}
         </Row>
         <div className="flex items-center gap-2 py-3">
-          {claude !== undefined && claude.error !== undefined ? (
+          {(git?.error !== undefined && hostMac) || missing.length > 0 ? (
             <span className="min-w-0 flex-1 space-y-1 text-caption text-muted-foreground">
-              <span className="block">Claude Code installs from a terminal with Anthropic&apos;s installer:</span>
-              <Cmd text={CLAUDE_INSTALL} />
-            </span>
-          ) : r?.grok !== undefined && r.grok.error !== undefined ? (
-            <span className="min-w-0 flex-1 space-y-1 text-caption text-muted-foreground">
-              <span className="block">Grok installs from a terminal with xAI&apos;s installer:</span>
-              <Cmd text={GROK_INSTALL} />
+              {git?.error !== undefined && hostMac ? (
+                <>
+                  <span className="block">Git, with Apple&apos;s Command Line Tools:</span>
+                  <Cmd text={CLT_INSTALL} />
+                </>
+              ) : null}
+              {missing.map((a) => (
+                <span key={a.id} className="block space-y-1">
+                  <span className="block">
+                    {a.label} installs from a terminal{AGENT_INSTALL[a.id].needs !== undefined ? ` (needs ${AGENT_INSTALL[a.id].needs})` : ""}:
+                  </span>
+                  <Cmd text={AGENT_INSTALL[a.id].cmd} />
+                </span>
+              ))}
             </span>
           ) : (
             <span className="flex-1" />

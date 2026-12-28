@@ -54,10 +54,13 @@ type procIdentity struct {
 	start time.Time
 }
 
-// startSlack is how far a handshake's start time may differ from the process table's. ps reports
-// seconds in local time, and the worker records the time its own main began, a little after the
-// fork, so the two are never exactly equal.
-const startSlack = 2 * time.Second
+// startSlack is how long after the process table's start a worker may record its own. ps reports
+// whole seconds in local time, and the worker records the time its main began: after the fork, the
+// binary's load and, on a Mac, the check of a new binary, which on a busy or slow machine takes
+// seconds (CI saw a live worker record its start more than 2 s late and get marked lost). A reused
+// pid is still told apart: its command line must name this session, and its start is not seconds
+// before the handshake's but whenever that other process began.
+const startSlack = 10 * time.Second
 
 // pidAlive reports whether pid names a process this user can signal. A process that has already
 // been reaped is gone; a zombie still counts as present, which is why the spawn path reaps workers
@@ -152,11 +155,8 @@ func parseStartTime(raw string) (time.Time, bool) {
 // sameStartTime reports whether the process table's start time and the handshake's agree, allowing
 // for ps's one-second resolution.
 func sameStartTime(table, recorded time.Time) bool {
-	d := table.Sub(recorded)
-	if d < 0 {
-		d = -d
-	}
-	return d <= startSlack
+	d := recorded.Sub(table) // the worker records its start after the exec ps reports, never before
+	return d >= -time.Second && d <= startSlack // -1 s: ps's whole second against the recorded instant
 }
 
 // workerArgvPrefix is the beginning of the command line of this daemon's worker for a session.

@@ -104,3 +104,22 @@ func TestWaitHandshakeNamesTheExitCodeOfAProgramThatExitsAtOnce(t *testing.T) {
 		t.Fatalf("waitHandshake without a handshake: %v", err)
 	}
 }
+
+// A worker on a slow or busy machine records its start seconds after the exec ps reports: still
+// ours. A start recorded before the process existed, or long after, is another process's.
+func TestAWorkerThatStartedSlowlyIsStillOurs(t *testing.T) {
+	exec := time.Date(2026, 12, 14, 10, 48, 34, 0, time.Local) // ps: whole seconds
+	for _, late := range []time.Duration{0, 400 * time.Millisecond, 2500 * time.Millisecond, 9 * time.Second} {
+		if !sameStartTime(exec, exec.Add(late)) {
+			t.Errorf("a worker that recorded its start %v after its exec was taken for a reused pid", late)
+		}
+	}
+	if !sameStartTime(exec, exec.Add(-900*time.Millisecond)) {
+		t.Error("ps's whole second against the recorded instant")
+	}
+	for _, off := range []time.Duration{-3 * time.Second, -time.Hour, 30 * time.Second, 24 * time.Hour} {
+		if sameStartTime(exec, exec.Add(off)) {
+			t.Errorf("a start recorded %v from the process's own passed as the same process", off)
+		}
+	}
+}
