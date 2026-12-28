@@ -1,7 +1,10 @@
 import { useEffect, useId, useState, type ReactElement } from "react";
 
 import { AGENTS, agentOptions, checkFailed, choosePick, launchAgent, memberPick, pickHint, pickReady, pickable, skillName, useApp, useOllamaDefault, type Found } from "../app/ctx";
+import { FolderPlus } from "lucide-react";
 import { Button } from "../components/ui/button";
+import { FolderField, usePathCheck } from "../components/FolderField";
+import { rememberPath } from "../components/FolderBrowser";
 import { cn } from "../lib/utils";
 import { Input, Label, Select, Textarea, type Role } from "../components/ui/controls";
 import { Sheet } from "../components/ui/dialog";
@@ -258,6 +261,10 @@ export function AddMemberSheet({ team }: { team: Team }): ReactElement {
   const [skill, setSkill] = useState(skills[0]?.id ?? "");
   const [repo, setRepo] = useState(app.domain.repos[0]?.id ?? "");
   const [assignment, setAssignment] = useState("");
+  const [addingRepo, setAddingRepo] = useState(app.domain.repos.length === 0);
+  const [newRepo, setNewRepo] = useState("");
+  const [savingRepo, setSavingRepo] = useState(false);
+  const newRepoCheck = usePathCheck(addingRepo ? newRepo : "", "worktree");
   const change: FormationChange = kind === "freelancer" ? { op: "add", skill_id: skill, assignment } : { op: "add", repo_id: repo, assignment };
   return (
     <Sheet
@@ -269,8 +276,25 @@ export function AddMemberSheet({ team }: { team: Team }): ReactElement {
           <Button variant="ghost" onClick={close}>
             Cancel
           </Button>
-          <Button variant="default" disabled={kind === "freelancer" ? skill === "" : repo === ""} onClick={() => app.showDialog(<FormationSheet team={team} change={change} />)}>
-            Continue
+          <Button
+            variant="default"
+            disabled={savingRepo || (kind === "freelancer" ? skill === "" : addingRepo ? newRepo.trim() === "" || newRepoCheck.invalid || newRepoCheck.pending : repo === "")}
+            onClick={async () => {
+              if (kind === "sme" && addingRepo) {
+                setSavingRepo(true);
+                const r = await app.call<{ id: string; path: string }>("repo.add", { path: newRepo.trim() });
+                setSavingRepo(false);
+                if (r !== undefined) {
+                  rememberPath(r.path);
+                  setRepo(r.id);
+                  setAddingRepo(false);
+                }
+                return;
+              }
+              app.showDialog(<FormationSheet team={team} change={change} />);
+            }}
+          >
+            {kind === "sme" && addingRepo ? "Add project" : "Continue"}
           </Button>
         </>
       }
@@ -300,17 +324,31 @@ export function AddMemberSheet({ team }: { team: Team }): ReactElement {
               ))}
             </Select>
           </Label>
+        ) : addingRepo ? (
+          <div className="grid gap-2">
+            <FolderField label="Repository" mode="worktree" value={newRepo} onChange={setNewRepo} />
+            {app.domain.repos.length > 0 ? (
+              <Button size="sm" variant="ghost" className="justify-self-start" onClick={() => setAddingRepo(false)}>
+                Choose a saved project
+              </Button>
+            ) : null}
+          </div>
         ) : (
-          <Label>
-            Repository
-            <Select value={repo} onChange={(e) => setRepo(e.target.value)}>
-              {app.domain.repos.map((r) => (
-                <option key={r.id} value={r.id}>
-                  {r.name}
-                </option>
-              ))}
-            </Select>
-          </Label>
+          <div className="grid gap-2">
+            <Label>
+              Repository
+              <Select value={repo} onChange={(e) => setRepo(e.target.value)}>
+                {app.domain.repos.map((r) => (
+                  <option key={r.id} value={r.id}>
+                    {r.name}
+                  </option>
+                ))}
+              </Select>
+            </Label>
+            <Button size="sm" variant="ghost" className="justify-self-start" onClick={() => setAddingRepo(true)}>
+              <FolderPlus /> Add another project
+            </Button>
+          </div>
         )}
         <Label hint="Optional; a default is written from the team's task.">
           Assignment

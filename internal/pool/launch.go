@@ -318,10 +318,9 @@ func (p *Pool) resolveSource(ctx context.Context, src sourceIn) (protocol.Repo, 
 }
 
 func absDir(p string) (string, error) {
-	p = strings.TrimSpace(p)
-	if strings.HasPrefix(p, "~/") || p == "~" {
-		home, _ := os.UserHomeDir()
-		p = filepath.Join(home, strings.TrimPrefix(p, "~"))
+	p, err := normalizePath(p)
+	if err != nil {
+		return "", err
 	}
 	if p == "" || !filepath.IsAbs(p) {
 		return "", invalid("choose an absolute workspace path")
@@ -352,10 +351,9 @@ func (p *Pool) clone(ctx context.Context, raw, dest string) (string, error) {
 			return "", invalid("only https, ssh and git URLs can be cloned")
 		}
 	}
-	dest = strings.TrimSpace(dest)
-	if strings.HasPrefix(dest, "~/") {
-		home, _ := os.UserHomeDir()
-		dest = filepath.Join(home, dest[2:])
+	dest, destErr := normalizePath(dest)
+	if destErr != nil {
+		return "", destErr
 	}
 	if dest == "" || !filepath.IsAbs(dest) {
 		return "", invalid("a clone needs an absolute destination path")

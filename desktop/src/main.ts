@@ -6,9 +6,9 @@
 // reached through a port this machine's host forwards over SSH. The UI is then entirely that host's.
 import { BrowserWindow, Menu, Notification, app, clipboard, dialog, ipcMain, net, protocol, screen, shell } from "electron";
 import { spawn } from "node:child_process";
-import { accessSync, constants, existsSync, lstatSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
-import { basename, dirname, extname, join, normalize } from "node:path";
+import { accessSync, constants, existsSync, lstatSync, mkdtempSync, readFileSync, statSync, writeFileSync } from "node:fs";
+import { homedir, tmpdir } from "node:os";
+import { basename, dirname, extname, isAbsolute, join, normalize } from "node:path";
 import { pathToFileURL } from "node:url";
 
 import { Host, storeDir, userEnv, type Environment, type HostConnection } from "./host";
@@ -319,10 +319,27 @@ function ipc(): void {
   ipcMain.on("env:current", (e) => {
     e.returnValue = envId === null ? null : { id: envId, name: envName };
   });
-  ipcMain.handle("dialog:pickFolder", async () => {
+  ipcMain.handle("dialog:pickFolder", async (_event, defaultPath?: unknown) => {
     // A folder on this machine means nothing to an SSH host; the renderer asks for a path instead.
     if (win === null || envId !== null) return null;
-    const r = await dialog.showOpenDialog(win, { properties: ["openDirectory", "createDirectory"], buttonLabel: "Choose" });
+    let initial: string | undefined;
+    if (typeof defaultPath === "string" && defaultPath.trim() !== "") {
+      const p = defaultPath.trim();
+      const home = homedir();
+      let candidate = p === "~" ? home : p.startsWith("~/") ? join(home, p.slice(2)) : p;
+      if (isAbsolute(candidate)) {
+        while (candidate !== dirname(candidate)) {
+          try {
+            if (statSync(candidate).isDirectory()) break;
+          } catch {
+            // Start at the nearest existing parent.
+          }
+          candidate = dirname(candidate);
+        }
+        initial = candidate;
+      }
+    }
+    const r = await dialog.showOpenDialog(win, { properties: ["openDirectory", "createDirectory"], buttonLabel: "Choose", ...(initial !== undefined ? { defaultPath: initial } : {}) });
     return r.canceled ? null : (r.filePaths[0] ?? null);
   });
   ipcMain.on("shell:openExternal", (_e, url: string) => openExternal(String(url)));

@@ -1,10 +1,10 @@
-import { Check, FolderOpen, Loader2, Search, X } from "lucide-react";
+import { Check, Loader2, Search, X } from "lucide-react";
 import { useEffect, useMemo, useRef, useState, type ReactElement } from "react";
 import { toast } from "sonner";
 
 import { agentOptions, checkFailed, choosePick, launchAgent, pickHint, pickReady, pickable, useApp, useOllamaDefault, usePersisted, type Found } from "../app/ctx";
-import { localDesktop } from "../app/desktop";
-import { FolderBrowser } from "../components/FolderBrowser";
+import { FolderField, usePathCheck } from "../components/FolderField";
+import { rememberPath } from "../components/FolderBrowser";
 import { Button } from "../components/ui/button";
 import { Input, Label, Select } from "../components/ui/controls";
 import { Sheet } from "../components/ui/dialog";
@@ -51,9 +51,10 @@ export function StartTeamSheet({ onClose, onStarted }: { onClose: () => void; on
   const [q, setQ] = useState("");
   const [showAll, setShowAll] = useState(false);
   const [picked, setPicked] = useState<string[]>([]);
-  const [savedPath] = usePersisted("new.path", app.domain.repos[0]?.path ?? "");
-  const [folder, setFolder] = useState(savedPath);
-  const [browsing, setBrowsing] = useState(false);
+  const [savedPath, setSavedPath] = usePersisted("new.path", app.domain.repos[0]?.path ?? "");
+  const known = app.domain.repos.some((r) => r.path === savedPath);
+  const [folder, setFolder] = useState(known ? savedPath : (app.domain.repos[app.domain.repos.length - 1]?.path ?? ""));
+  const folderCheck = usePathCheck(folder, "existing");
   const [found, setFound] = useState<Found | null>(null);
   const [probeFailed, setProbeFailed] = useState(false);
   const [agent, setAgent] = useState("");
@@ -82,7 +83,7 @@ export function StartTeamSheet({ onClose, onStarted }: { onClose: () => void; on
   const names = picked.map((id) => all.find((s) => s.id === id)?.name ?? id);
   const toggle = (id: string): void => setPicked(picked.includes(id) ? picked.filter((x) => x !== id) : [...picked, id]);
   const plural = new Intl.PluralRules("en").select(picked.length) === "one" ? "helper" : "helpers";
-  const canStart = pickReady(found, ollamaDefault !== null) && pick !== "" && !busy && (!needFolder || folder.trim() !== "");
+  const canStart = pickReady(found, ollamaDefault !== null) && pick !== "" && !busy && (!needFolder || (folder.trim() !== "" && !folderCheck.invalid));
 
   const start = async (): Promise<void> => {
     if (!canStart) return;
@@ -96,6 +97,11 @@ export function StartTeamSheet({ onClose, onStarted }: { onClose: () => void; on
         : await app.conn.request<StartResult>("team.start", params, 10 * 60_000).catch((e: Error) => void toast.error(leadStartError(e)));
     setBusy(false);
     if (r === undefined) return; // the host's reason is shown; a refused start creates no team
+    if (needFolder) {
+      const used = folderCheck.check?.path ?? folder.trim();
+      setSavedPath(used);
+      rememberPath(used);
+    }
     if (r.members.every((m) => m.ok)) {
       app.select(r.lead);
       onClose();
@@ -180,7 +186,7 @@ export function StartTeamSheet({ onClose, onStarted }: { onClose: () => void; on
       }
     >
       <div
-        className="grid gap-4 text-label"
+        className="grid grid-cols-1 gap-4 text-label"
         onKeyDown={(e) => {
           if (e.key === "Enter" && (e.metaKey || e.ctrlKey)) void start();
         }}
@@ -211,7 +217,7 @@ export function StartTeamSheet({ onClose, onStarted }: { onClose: () => void; on
           ) : shown.length === 0 ? (
             <p className="text-caption text-muted-foreground">No helper matches “{q.trim()}”.</p>
           ) : (
-            <div className="grid">
+            <div className="grid grid-cols-1">
               {shown.map((s) => (
                 <label key={s.id} className="flex items-start gap-2 rounded-md px-2 py-1.5 hover:bg-hover">
                   <input type="checkbox" className="mt-0.5 accent-primary" checked={picked.includes(s.id)} onChange={() => toggle(s.id)} />
@@ -234,7 +240,12 @@ export function StartTeamSheet({ onClose, onStarted }: { onClose: () => void; on
         {lead === undefined ? <p className="text-caption text-muted-foreground">{LEAD} isn&apos;t installed yet: Start team installs it from the Helper hub first, which can take a few minutes.</p> : null}
         {picked.length > 0 ? <p className="text-caption">Picked: {names.join(", ")}</p> : null}
         {needFolder ? (
-          <Label
+          <FolderField
+            label="Work folder"
+            value={folder}
+            onChange={setFolder}
+            recent
+            register
             hint={
               folder.trim() === "" ? (
                 <span className="text-danger">Choose the repository the team works on.</span>
@@ -242,31 +253,7 @@ export function StartTeamSheet({ onClose, onStarted }: { onClose: () => void; on
                 "The repository the team works on. Builders each get a worktree of it; helpers work from a folder of their own and don't edit this one."
               )
             }
-          >
-            Work folder
-            <div className="flex gap-2">
-              <Input value={folder} onChange={(e) => setFolder(e.target.value)} placeholder="/Users/you/repos/project" className="font-mono" />
-              <Button
-                onClick={async () => {
-                  if (localDesktop === undefined) return setBrowsing(true);
-                  const p = await localDesktop.pickFolder();
-                  if (p !== null && p !== undefined) setFolder(p);
-                }}
-              >
-                <FolderOpen /> Choose…
-              </Button>
-            </div>
-            {browsing ? (
-              <FolderBrowser
-                start={folder.trim() === "" ? "~" : folder}
-                onPick={(p) => {
-                  setFolder(p);
-                  setBrowsing(false);
-                }}
-                onCancel={() => setBrowsing(false)}
-              />
-            ) : null}
-          </Label>
+          />
         ) : null}
         <Label hint={found === null ? "Checking…" : options.length === 0 ? "No agent is installed here yet: set one up first." : ["The lead and each helper run on it", pickHint(options, found, pick, probeFailed)].join(" · ")}>
           Agent
