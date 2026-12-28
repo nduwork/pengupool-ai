@@ -26,11 +26,12 @@ import (
 // repository only; the global git config is never touched.
 
 type ghLogin struct {
-	mu      sync.Mutex
-	cmd     *exec.Cmd
-	code    string
-	uri     string
-	message string
+	mu        sync.Mutex
+	cmd       *exec.Cmd
+	code      string
+	uri       string
+	message   string
+	cancelled bool
 }
 
 var gh = &ghLogin{}
@@ -187,7 +188,18 @@ func (p *Pool) githubStatusRPC(_ context.Context, _ struct{}) (any, error) {
 	return p.githubStatus(), nil
 }
 
-var ghCodeRe = regexp.MustCompile(`one-time code: ([A-Z0-9]{4}-[A-Z0-9]{4})`)
+// gh names the device code on its own line. Older releases print "one-time code: AB12-CD34";
+// gh 2.105 prints "One-time code (AB12-CD34) copied to clipboard". The code itself is always
+// four letters or digits, a hyphen, and four more. A bare code elsewhere is not taken.
+var ghCodeRe = regexp.MustCompile(`(?i:one-time code)\s*(?::\s*|\(\s*)([A-Z0-9]{4}-[A-Z0-9]{4})\b`)
+
+// ghDeviceCode returns the device code gh printed on line, or "" when the line does not name one.
+func ghDeviceCode(line string) string {
+	if m := ghCodeRe.FindStringSubmatch(line); m != nil {
+		return m[1]
+	}
+	return ""
+}
 
 // githubLogin starts gh's device flow and returns at once: github.status carries the one-time code
 // as soon as gh prints it, and the owner's own window opens GitHub's page (the host may be another
@@ -217,7 +229,7 @@ func (p *Pool) githubLogin(_ context.Context, _ struct{}) (any, error) {
 		gh.mu.Unlock()
 		return nil, err
 	}
-	gh.cmd, gh.code, gh.uri, gh.message = cmd, "", "", ""
+	gh.cmd, gh.code, gh.uri, gh.message, gh.cancelled = cmd, "", "", "", false
 	gh.mu.Unlock()
 
 	var tail []string
@@ -226,17 +238,24 @@ func (p *Pool) githubLogin(_ context.Context, _ struct{}) (any, error) {
 		for sc.Scan() {
 			line := sc.Text()
 			tail = append(tail, line)
-			if m := ghCodeRe.FindStringSubmatch(line); m != nil {
+			if code := ghDeviceCode(line); code != "" {
 				gh.mu.Lock()
-				gh.code, gh.uri = m[1], "https://github.com/login/device"
+				if !gh.cancelled {
+					gh.code, gh.uri = code, "https://github.com/login/device"
+				}
 				gh.mu.Unlock()
 			}
 		}
 		err := cmd.Wait()
 		gh.mu.Lock()
-		gh.cmd, gh.code, gh.uri = nil, "", ""
-		if err != nil {
+		cancelled := gh.cancelled
+		gh.cmd, gh.code, gh.uri, gh.cancelled = nil, "", "", false
+		// A cancel kills gh, so Wait fails. That is not a failed sign-in, and gh's output
+		// includes the one-time code.
+		if err != nil && !cancelled {
 			gh.message = "sign-in did not finish: " + strings.TrimSpace(strings.Join(tail, " "))
+		} else {
+			gh.message = ""
 		}
 		gh.mu.Unlock()
 		p.reposCache.Store(nil)
@@ -244,14 +263,30 @@ func (p *Pool) githubLogin(_ context.Context, _ struct{}) (any, error) {
 	return p.githubStatus(), nil
 }
 
-// githubCancel stops a sign-in in progress.
+// githubCancel stops a sign-in in progress. The page goes back to signed out, with no error
+// and without gh's output.
 func (p *Pool) githubCancel(_ context.Context, _ struct{}) (any, error) {
 	gh.mu.Lock()
-	if gh.cmd != nil && gh.cmd.Process != nil {
-		_ = gh.cmd.Process.Kill()
+	if gh.cmd != nil {
+		gh.cancelled = true
+		if gh.cmd.Process != nil {
+			_ = gh.cmd.Process.Kill()
+		}
 	}
 	gh.message = ""
+	gh.code, gh.uri = "", ""
 	gh.mu.Unlock()
+	// Wait until the killed gh has exited, so the page goes straight back to signed out
+	// instead of "Getting a code" while the process is still shutting down.
+	for i := 0; i < 40; i++ {
+		gh.mu.Lock()
+		busy := gh.cmd != nil
+		gh.mu.Unlock()
+		if !busy {
+			break
+		}
+		time.Sleep(50 * time.Millisecond)
+	}
 	return p.githubStatus(), nil
 }
 
