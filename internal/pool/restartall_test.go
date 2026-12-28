@@ -172,7 +172,8 @@ func TestRestartAllSkipsASessionThatStoppedWhileQueued(t *testing.T) {
 		t.Fatal(err)
 	}
 	time.Sleep(30 * time.Millisecond)
-	rp.setSession("busyaaaaaaaa", func(x *store.Session) { x.State, x.Status = "exited", "ended" })
+	zero := 0
+	rp.setSession("busyaaaaaaaa", func(x *store.Session) { x.State, x.Status, x.ExitCode = "exited", "ended", &zero })
 	it := waitItem(t, rp.Pool, "busyaaaaaaaa", "cancelled")
 	if it.Reason != "it stopped before its turn came" || len(rp.spawns()) != 0 {
 		t.Fatalf("%+v, spawns %v", it, rp.spawns())
@@ -187,7 +188,7 @@ func TestRestartOneSessionByID(t *testing.T) {
 		{ID: "oneaaaaaaaaa", Name: "one", Harness: harness.Claude, State: "running", Status: "idle", ConvID: "c1"},
 		{ID: "busyaaaaaaaa", Name: "busy", Harness: harness.Claude, State: "running", Status: "working", ConvID: "c2"},
 		{ID: "shaaaaaaaaaa", Name: "sh", Harness: harness.Shell, State: "running", Status: "idle"},
-		{ID: "goneaaaaaaaa", Name: "gone", Harness: harness.Claude, State: "exited", Status: "ended"},
+		{ID: "goneaaaaaaaa", Name: "gone", Harness: harness.Claude, State: "exited", Status: "ended", ExitCode: exitCode(0)},
 	} {
 		s.Cwd = t.TempDir()
 		rp.add(t, s)

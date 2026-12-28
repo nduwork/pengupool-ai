@@ -39,7 +39,7 @@ export function RestartAllSheet({ onStarted }: { onStarted?: (items: RestartItem
   return (
     <Sheet
       title="Restart all sessions"
-      description="For after you update an agent (Claude Code, Grok, Codex, pi or OMP): each session restarts on the new version and resumes its conversation, in its team and folder."
+      description="After you update an agent, or after a shutdown that ended the harness (exit 143, for example): each session restarts and resumes its conversation, in its team and folder. A session that finished normally is left alone."
       onClose={close}
       footer={
         <>
@@ -53,7 +53,7 @@ export function RestartAllSheet({ onStarted }: { onStarted?: (items: RestartItem
       }
     >
       {plan.length === 0 ? (
-        <p className="text-label text-muted-foreground">No agent session is running on this Mac, so there is nothing to restart.</p>
+        <p className="text-label text-muted-foreground">No agent session on this Mac can be restarted.</p>
       ) : (
         <div className="flex flex-col gap-3">
           {going ? (
@@ -75,7 +75,7 @@ export function RestartAllSheet({ onStarted }: { onStarted?: (items: RestartItem
                 </span>
                 <span className="shrink-0 text-muted-foreground">· {harnessLabel(s.harness, s.via)}</span>
                 <span className={inRun.has(s.id) ? "ml-auto shrink-0 text-faint" : waits ? "ml-auto shrink-0 text-info" : "ml-auto shrink-0 text-muted-foreground"}>
-                  {inRun.has(s.id) ? "already in this run" : waits ? "waits for its turn to end" : "restarts in turn"}
+                  {inRun.has(s.id) ? "already in this run" : waits ? "waits for its turn to end" : s.state === "running" ? "restarts in turn" : "resumes in turn"}
                 </span>
               </li>
             ))}

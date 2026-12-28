@@ -2,6 +2,10 @@
 
 Every PenguPool AI release, newest first. Each entry describes that release as it shipped; later releases may have changed or removed what it describes. Downloads are on [GitHub Releases](https://github.com/nduwork/pengupool-ai/releases).
 
+## Unreleased
+
+- **Restart all brings back sessions a shutdown ended.** After the computer shut down, a harness that got SIGTERM shows as Exited (exit 143). Restart and resume all only took sessions that were still running, and the restore question at start only asked about lost workers, so those exited sessions stayed down. Restart all now resumes every agent session on this machine that is running, lost, or exited from a signal, and leaves a session that finished normally, one that was closed, and a live session that is already running.
+
 ## 0.13.6
 
 - **One way to choose a folder in every form.** New session, Start with a helper, Add helper and the Helper hub show recent projects and open the system folder picker on local desktop, where you can also drop a folder. In a browser or over SSH, the built-in picker has Home and recent projects, back and forward navigation, breadcrumbs, an editable path, search, keyboard navigation, hidden folders and **New folder**. If a folder cannot be opened, it shows the nearest accessible parent.

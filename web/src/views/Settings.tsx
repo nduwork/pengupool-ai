@@ -17,7 +17,7 @@ import { UpdateSheet, updateLine } from "./Update";
 import { NewSessionDialog } from "./NewSession";
 import { PageHeader } from "./Page";
 import { RestartAllSheet } from "./RestartAllSheet";
-import { agentsRunning, busyNow, restartActive, restartLabel, restartSummary, type RestartItem } from "./restartAll";
+import { agentsRestartable, busyNow, restartActive, restartLabel, restartSummary, type RestartItem } from "./restartAll";
 import { formatName, type RemovedModel } from "./triage";
 import { Environment, KeyPicker, SecretsNotice } from "./Environment";
 
@@ -1214,19 +1214,19 @@ function RestartAll(): ReactElement {
       clearInterval(t);
     };
   }, [app, active]);
-  const running = agentsRunning(app.sessions, isAgent, app.conn.status.nodeID);
+  const canRestart = agentsRestartable(app.sessions, isAgent, app.conn.status.nodeID);
   const cancel = (id?: string): void => void app.call<RestartItem[]>("run.restartCancel", id === undefined ? {} : { session_id: id }).then((r) => r !== undefined && setItems(r));
   return (
     <Card className="mb-4 px-4">
       <Row
         title="Restart and resume all sessions"
         hint={
-          running
-            ? "After you update an agent (Claude Code, Grok, Codex, pi or OMP): every running agent session restarts on the new version and resumes its conversation, in its team and folder. A busy session waits until its turn ends."
-            : "No agent session is running, so there is nothing to restart."
+          canRestart
+            ? "After you update an agent (Claude Code, Grok, Codex, pi or OMP), or after a shutdown ended the harness (exit 143, for example): every such agent session restarts and resumes its conversation, in its team and folder. A busy session waits until its turn ends. A session that finished normally is left alone."
+            : "No agent session can be restarted."
         }
       >
-        <Button size="sm" disabled={active || !running} onClick={() => app.showDialog(<RestartAllSheet onStarted={setItems} />)}>
+        <Button size="sm" disabled={active || !canRestart} onClick={() => app.showDialog(<RestartAllSheet onStarted={setItems} />)}>
           <RotateCw /> Restart all
         </Button>
       </Row>
