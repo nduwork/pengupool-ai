@@ -45,6 +45,21 @@ the sender is told; the sender can send it back with `--override "<reason>"`, an
 recorded. The pick, with the model's probability, is on the message. A message that
 hands over no work, such as a note or a cancel, is not checked.
 
+## Choosing a folder
+
+Every form that asks for a folder lets you pick a recent project, type a path, or choose **Choose
+folder…**. On the local desktop app this opens the system folder picker; you can also drop a folder
+onto the field. In a browser or on an SSH host, the built-in picker shows Home and recent projects in
+a sidebar. Use its back and forward buttons, breadcrumbs or editable path to move between folders,
+search the current folder, show hidden folders, or create a new folder. Click a folder to select it;
+double-click it or use its arrow to open it. The arrow keys move through the list, Enter opens the
+selected folder, and Ctrl/⌘+Enter confirms the selection.
+
+Typed paths can start with `~`, be surrounded by quotes, or be a local `file://` URL. The form checks
+the path as you type. For a clone or a new helper, choose the parent folder and enter the new folder's
+name; leave a new helper's location empty to store it in PenguPool's data folder. **Save as project**
+adds a folder to your projects without starting an agent.
+
 ## Worktrees: one branch, one worktree, one session
 
 Two agents editing one folder overwrite each other's changes. Git keeps work apart with worktrees:
@@ -61,7 +76,7 @@ out in only one worktree at a time. PenguPool builds on that: one branch, one wo
   **Existing branch**: `git fetch origin <branch>` and `git branch <branch> origin/<branch>` (for a
   pull request from a fork, `git fetch origin pull/<number>/head:<branch>`). If another worktree (your
   editor's, another tool's) has the branch checked out, switch that one off it first.
-- **Local folder** uses a folder as it is. When another live session already works there, PenguPool
+- **Use this folder** uses a folder as it is. When another live session already works there, PenguPool
   asks before starting a second one: a second agent that only reads is fine, two that edit can
   overwrite each other's changes. A folder that isn't a Git repository gets a warning: nothing records what the agent
   changes, so there is no diff to review and no commit to go back to.

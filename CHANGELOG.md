@@ -2,7 +2,10 @@
 
 Every PenguPool AI release, newest first. Each entry describes that release as it shipped; later releases may have changed or removed what it describes. Downloads are on [GitHub Releases](https://github.com/nduwork/pengupool-ai/releases).
 
-## Unreleased
+## 0.13.6
+
+- **One way to choose a folder in every form.** New session, Start with a helper, Add helper and the Helper hub show recent projects and open the system folder picker on local desktop, where you can also drop a folder. In a browser or over SSH, the built-in picker has Home and recent projects, back and forward navigation, breadcrumbs, an editable path, search, keyboard navigation, hidden folders and **New folder**. If a folder cannot be opened, it shows the nearest accessible parent.
+- **Folders are checked before you submit.** Every form accepts `~`, surrounding quotes and local `file://` paths, and says what it finds. A busy Git folder offers **Create a separate worktree**. Clones and new helpers take a parent folder and a new folder name; new helpers can use PenguPool's default location. **Save as project** registers a folder without starting an agent, and only successfully used paths are remembered. The Helper hub can load a catalog from a local Git repository.
 
 - **Team members and helpers can run on Claude Code (Ollama).** Until now only New session offered it. Start with a helper now offers it too, and the lead and every helper start on it. So do adding a team member or helper, approving a member's request to add one, and starting a helper on its own. It is the same full Claude Code session through `ollama launch claude`, with hooks, teams, Compass and resume, and a resumed member stays on Ollama. When Ollama can't start a model, the choice is shown but can't be picked, with the reason. A new member joining one that runs on Ollama starts on it too, and every picker named above starts on it when Claude Code (Ollama) is the default (members of a team proposal you launch keep the proposal's agent), and the sidebar and the title bar now say "Claude Code (Ollama)" for such sessions (map cards, short of room, say "Claude/Ollama").
 

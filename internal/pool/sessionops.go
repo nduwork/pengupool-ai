@@ -890,6 +890,7 @@ type pathIn struct {
 
 // repoWorktrees lists a repository's worktrees for the Agent pool drawer.
 func (p *Pool) repoWorktrees(ctx context.Context, in pathIn) (any, error) {
+	in.Path = expandPath(in.Path)
 	out, err := exec.CommandContext(ctx, "git", "-C", in.Path, "worktree", "list", "--porcelain").Output()
 	if err != nil {
 		return []Worktree{}, nil
@@ -961,6 +962,7 @@ func (p *Pool) nameWorktrees(wts []Worktree, caller string) {
 // first (origin's HEAD when that branch is here, else main or master, else the checked-out one), so
 // From starts there; none for a folder that is not a Git repository.
 func (p *Pool) repoBranches(ctx context.Context, in pathIn) (any, error) {
+	in.Path = expandPath(in.Path)
 	out, err := exec.CommandContext(ctx, "git", "-C", in.Path, "for-each-ref", "--format=%(HEAD)%(refname:short)", "--sort=-committerdate", "refs/heads").Output()
 	branches, head := []string{}, ""
 	if err != nil {

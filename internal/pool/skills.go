@@ -43,20 +43,50 @@ type skillAddIn struct {
 	Capabilities []string          `json:"capabilities,omitempty"`
 	Harness      string            `json:"harness,omitempty"`
 	Requires     []string          `json:"requires,omitempty"`
-	Group        string            `json:"group,omitempty"`  // set only when the helper has none yet
-	Category     string            `json:"-"`                // the catalog's category (marketplace installs)
-	Credits      []protocol.Credit `json:"-"`                // the catalog's credits (marketplace installs)
-	Create       bool              `json:"create,omitempty"` // scaffold a new skill repository at Path
-	Auto         bool              `json:"-"`                // installed by the library sync, not the owner: off the map
-	Task         string            `json:"task,omitempty"`   // skill name for a new repository
-	Shared       bool              `json:"-"`                // URL: the skill is Subdir of the repository's shared helper clone on main (ensureRepoClone)
+	Group        string            `json:"group,omitempty"`       // set only when the helper has none yet
+	Category     string            `json:"-"`                     // the catalog's category (marketplace installs)
+	Credits      []protocol.Credit `json:"-"`                     // the catalog's credits (marketplace installs)
+	Create       bool              `json:"create,omitempty"`      // scaffold a new skill repository at Path
+	UseDefault   bool              `json:"use_default,omitempty"` // create or clone into PenguPool's own helpers folder
+	Auto         bool              `json:"-"`                     // installed by the library sync, not the owner: off the map
+	Task         string            `json:"task,omitempty"`        // skill name for a new repository
+	Shared       bool              `json:"-"`                     // URL: the skill is Subdir of the repository's shared helper clone on main (ensureRepoClone)
 }
 
 func (p *Pool) skillAdd(ctx context.Context, in skillAddIn) (_ any, err error) {
-	path := strings.TrimSpace(in.Path)
-	if strings.HasPrefix(path, "~/") {
-		home, _ := os.UserHomeDir()
-		path = filepath.Join(home, path[2:])
+	path, nerr := normalizePath(in.Path)
+	if nerr != nil {
+		return nil, nerr
+	}
+	if in.UseDefault {
+		if path != "" || (!in.Create && in.URL == "") || in.Shared {
+			return nil, invalid("a default folder is only for creating or cloning a helper")
+		}
+		name := strings.TrimSpace(in.Name)
+		if name == "" && in.Create {
+			name = strings.TrimSpace(in.Task)
+		}
+		if name == "" && in.URL != "" {
+			parts := strings.FieldsFunc(strings.TrimSpace(in.URL), func(r rune) bool { return r == '/' || r == ':' })
+			if len(parts) > 0 {
+				name = strings.TrimSuffix(parts[len(parts)-1], ".git")
+			}
+		}
+		if name == "" {
+			return nil, invalid("enter a name for the helper")
+		}
+		base := slug(name)
+		dir := filepath.Join(p.st.Dir(), "helpers")
+		path = filepath.Join(dir, base)
+		for i := 2; ; i++ {
+			if _, err := os.Lstat(path); errors.Is(err, os.ErrNotExist) {
+				break
+			}
+			path = filepath.Join(dir, fmt.Sprintf("%s-%d", base, i))
+		}
+		if strings.TrimSpace(in.Name) == "" {
+			in.Name = name
+		}
 	}
 	if !filepath.IsAbs(path) && !in.Shared {
 		return nil, invalid("a helper needs an absolute path")

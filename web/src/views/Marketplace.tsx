@@ -1,4 +1,7 @@
-import { Check, Download, Store } from "lucide-react";
+import { Check, Download, FolderOpen, Store } from "lucide-react";
+import { localDesktop } from "../app/desktop";
+import { FolderBrowser } from "../components/FolderBrowser";
+import { FolderField, usePathCheck, usePathDefaults } from "../components/FolderField";
 import { useEffect, useState, type ReactElement } from "react";
 import { toast } from "sonner";
 
@@ -139,6 +142,7 @@ export function MarketplaceSheet(): ReactElement {
 function RepoField({ url, fallback, onSaved }: { url: string; fallback: string; onSaved: () => void }): ReactElement {
   const app = useApp();
   const [repo, setRepo] = useState(url);
+  const [browsing, setBrowsing] = useState(false);
   useEffect(() => setRepo(url), [url]);
   const save = async (value: string): Promise<void> => {
     if ((await app.call("marketplace.set", { repo: value.trim() })) === undefined) return;
@@ -149,6 +153,28 @@ function RepoField({ url, fallback, onSaved }: { url: string; fallback: string; 
   return (
     <div className="flex flex-wrap items-center gap-2">
       <Input className="min-w-0 flex-1 font-mono" value={repo} onChange={(e) => setRepo(e.target.value)} placeholder={fallback} aria-label="Hub repository" />
+      <Button
+        onClick={async () => {
+          if (localDesktop !== undefined) {
+            const p = await localDesktop.pickFolder(repo.startsWith("/") ? repo : undefined);
+            if (p !== null && p !== undefined) setRepo(p);
+          } else {
+            setBrowsing(true);
+          }
+        }}
+      >
+        <FolderOpen /> Choose local folder…
+      </Button>
+      {browsing ? (
+        <FolderBrowser
+          start={repo.startsWith("/") || repo.startsWith("~/") ? repo : "~"}
+          onPick={(p) => {
+            setRepo(p);
+            setBrowsing(false);
+          }}
+          onCancel={() => setBrowsing(false)}
+        />
+      ) : null}
       <Button disabled={repo.trim() === url} onClick={() => void save(repo)}>
         Save
       </Button>
@@ -163,6 +189,8 @@ function EntryRow({ e, busy, run }: { e: Entry; busy: string | null; run: (k: st
   const app = useApp();
   const [path, setPath] = useState("");
   const [asking, setAsking] = useState(false);
+  const defaults = usePathDefaults();
+  const pathCheck = usePathCheck(path, "new");
   const installed = e.skill_id !== undefined;
   // An entry without a commit follows the latest of its ref: the library sync keeps it current.
   const behind = installed && e.commit !== "" && e.installed_commit !== undefined && e.installed_commit !== e.commit;
@@ -195,7 +223,7 @@ function EntryRow({ e, busy, run }: { e: Entry; busy: string | null; run: (k: st
       {(e.capabilities ?? []).length > 0 ? <p className="text-caption text-faint">{(e.capabilities ?? []).join(" · ")}</p> : null}
       {asking ? (
         <form
-          className="mt-1 flex gap-2"
+          className="mt-1 flex flex-wrap justify-end gap-2"
           onSubmit={(ev) => {
             ev.preventDefault();
             void run(`i${e.name}`, async () => {
@@ -207,11 +235,13 @@ function EntryRow({ e, busy, run }: { e: Entry; busy: string | null; run: (k: st
             });
           }}
         >
-          <Input value={path} onChange={(ev) => setPath(ev.target.value)} placeholder="Folder (default: inside PenguPool's store)" aria-label="Clone folder" className="font-mono" />
+          <div className="w-full min-w-0">
+            <FolderField label="Clone folder" mode="new" optional value={path} onChange={setPath} defaultParent={defaults.helpers || "~"} suggestedName={e.name} hint={path === "" ? "Leave empty to install inside PenguPool's store." : undefined} />
+          </div>
           <Button type="button" variant="ghost" onClick={() => setAsking(false)}>
             Cancel
           </Button>
-          <Button type="submit" variant="default" disabled={busy !== null}>
+          <Button type="submit" variant="default" disabled={busy !== null || pathCheck.invalid || path.endsWith("/")}>
             {busy === `i${e.name}` ? "Cloning…" : "Clone and install"}
           </Button>
         </form>

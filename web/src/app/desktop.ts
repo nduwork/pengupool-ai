@@ -8,7 +8,7 @@ export interface DesktopBridge {
   environment: { id: string; name: string } | null;
   /** The running host's origin and token; the main process starts the host when needed. */
   connection(): Promise<{ url: string; token: string } | null>;
-  pickFolder(): Promise<string | null>;
+  pickFolder(defaultPath?: string): Promise<string | null>;
   /** A dropped file's path on this machine ("" when it has none). */
   pathForFile(file: File): string;
   openExternal(url: string): void;

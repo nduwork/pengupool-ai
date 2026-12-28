@@ -11,7 +11,7 @@ contextBridge.exposeInMainWorld("pengupool", {
   shutdown: () => ipcRenderer.invoke("host:shutdown"),
   environments: () => ipcRenderer.invoke("env:list"),
   switchEnvironment: (id: string | null, name?: string) => ipcRenderer.invoke("env:switch", id, name),
-  pickFolder: () => ipcRenderer.invoke("dialog:pickFolder"),
+  pickFolder: (defaultPath?: string) => ipcRenderer.invoke("dialog:pickFolder", defaultPath),
   pathForFile: (file: File) => webUtils.getPathForFile(file),
   openExternal: (url: string) => ipcRenderer.send("shell:openExternal", url),
   copySignIn: (what: "token" | "link") => ipcRenderer.invoke("clipboard:copySignIn", what),
