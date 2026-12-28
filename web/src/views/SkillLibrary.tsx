@@ -8,6 +8,8 @@ import { useHostIsMac } from "../app/hostOS";
 import { Button } from "../components/ui/button";
 import { Badge, Empty, Input, Label, Select, Textarea } from "../components/ui/controls";
 import { Sheet } from "../components/ui/dialog";
+import { FolderField, usePathCheck, usePathDefaults } from "../components/FolderField";
+import { joinPath, repoName } from "../lib/paths";
 import { cn } from "../lib/utils";
 import { Codes } from "../protocol/errors";
 import type { Skill } from "../protocol/domain";
@@ -246,12 +248,28 @@ function AddSkill(): ReactElement {
     task: "",
   });
   const [busy, setBusy] = useState(false);
+  const paths = useRef({ local: "", create: "", git: "" });
+  const defaults = usePathDefaults();
+  const pathMode = mode === "local" ? "helper" : mode === "create" ? "create" : "new";
+  const pathCheck = usePathCheck(f.path, pathMode);
+  const suggested = mode === "git" ? repoName(f.url) : (f.name.trim() || f.task.trim());
+  const defaultName = suggested.replace(/[^a-zA-Z0-9._-]+/g, "-").replace(/^-+|-+$/g, "").toLowerCase();
+  const defaultPath = defaults.helpers !== "" && defaultName !== "" ? joinPath(defaults.helpers, defaultName) : "";
+  const useDefault = mode !== "local" && f.path.trim() === "";
+  const canAdd = !busy && !pathCheck.invalid && (useDefault ? suggested !== "" && (mode !== "git" || f.url.trim() !== "") : f.path.trim() !== "" && !(mode !== "local" && f.path.endsWith("/")));
+  const switchMode = (next: typeof mode): void => {
+    if (next === mode) return;
+    paths.current[mode] = f.path;
+    setMode(next);
+    setF({ ...f, path: paths.current[next] });
+  };
   const set = (k: keyof typeof f) => (e: { target: { value: string } }) => setF({ ...f, [k]: e.target.value });
   const submit = async (): Promise<void> => {
     setBusy(true);
     const r = await app.call<{ skill: { name: string } }>("skill.add", {
       name: f.name,
       path: f.path,
+      use_default: useDefault || undefined,
       url: mode === "git" ? f.url : undefined,
       commit: mode === "git" && f.commit !== "" ? f.commit : undefined,
       create: mode === "create",
@@ -273,7 +291,7 @@ function AddSkill(): ReactElement {
           <Button variant="ghost" onClick={close}>
             Cancel
           </Button>
-          <Button variant="default" disabled={busy || f.path === ""} onClick={() => void submit()}>
+          <Button variant="default" disabled={!canAdd} onClick={() => void submit()}>
             {busy ? "Adding…" : "Add"}
           </Button>
         </>
@@ -288,7 +306,7 @@ function AddSkill(): ReactElement {
               ["git", "Git source"],
             ] as const
           ).map(([k, label]) => (
-            <button key={k} type="button" onClick={() => setMode(k)} className={cn("h-7 flex-1 rounded-md", mode === k ? "bg-panel font-medium shadow-sm" : "text-muted-foreground")}>
+            <button key={k} type="button" onClick={() => switchMode(k)} className={cn("h-7 flex-1 rounded-md", mode === k ? "bg-panel font-medium shadow-sm" : "text-muted-foreground")}>
               {label}
             </button>
           ))}
@@ -305,22 +323,30 @@ function AddSkill(): ReactElement {
             </Label>
           </div>
         ) : null}
-        <Label hint={mode === "create" ? "Must be empty or new; the skill-repo template is written there." : undefined}>
-          {mode === "local" ? "Repository folder" : mode === "create" ? "New folder" : "Clone destination"}
-          <div className="flex gap-2">
-            <Input value={f.path} onChange={set("path")} className="font-mono" placeholder="/Users/you/repos/review-agent" />
-            {localDesktop !== undefined ? (
-              <Button
-                onClick={async () => {
-                  const p = await localDesktop?.pickFolder();
-                  if (p !== null && p !== undefined) setF({ ...f, path: p });
-                }}
-              >
-                <FolderOpen /> Choose…
-              </Button>
-            ) : null}
-          </div>
-        </Label>
+        <FolderField
+          key={mode}
+          label={mode === "local" ? "Repository folder" : mode === "create" ? "New folder" : "Clone destination"}
+          mode={pathMode}
+          value={f.path}
+          onChange={(path) => setF((old) => ({ ...old, path }))}
+          optional={mode !== "local"}
+          defaultParent={defaults.helpers || "~"}
+          suggestedName={suggested}
+          hint={
+            mode === "local"
+              ? "Choose the folder containing the helper's skills."
+              : (
+                <>
+                  {f.path === "" ? (defaultPath !== "" ? <>Leave empty to use <span className="font-mono [overflow-wrap:anywhere]">{defaultPath}</span>.</> : "Leave empty to store the helper inside PenguPool.") : null}
+                  {f.path !== "" ? (
+                    <button type="button" className="underline" onClick={() => setF((old) => ({ ...old, path: "" }))}>
+                      Use default location
+                    </button>
+                  ) : null}
+                </>
+              )
+          }
+        />
         <div className="grid grid-cols-2 gap-3">
           <Label>
             Name

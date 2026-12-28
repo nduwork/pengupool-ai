@@ -2,8 +2,9 @@ import { FolderCheck, FolderGit2, FolderOpen, GitBranch } from "lucide-react";
 import { useEffect, useId, useRef, useState, type ReactElement } from "react";
 
 import { CLAUDE_OLLAMA, agentOptions, checkFailed, choosePick, harnessLabel, pickHint, pickReady, launchAgent, parentPick, pickable, useApp, useOllamaDefault, usePersisted, type Found } from "../app/ctx";
-import { localDesktop } from "../app/desktop";
-import { FolderBrowser } from "../components/FolderBrowser";
+import { FolderField, usePathCheck, usePathDefaults } from "../components/FolderField";
+import { rememberPath } from "../components/FolderBrowser";
+import { joinPath, parentPath, repoName } from "../lib/paths";
 import { Button } from "../components/ui/button";
 import { Input, Label, Select } from "../components/ui/controls";
 import { Sheet } from "../components/ui/dialog";
@@ -32,20 +33,22 @@ export function NewSessionDialog({ onClose, initialPath, parentId, initialKind =
   const parent = app.sessions.find((s) => s.id === parentId);
   const [kind, setKind] = useState<Kind>(initialKind);
   const [savedPath, setSavedPath] = usePersisted("new.path", app.domain.repos[0]?.path ?? "");
-  const [path, setPathState] = useState(initialPath ?? parent?.cwd ?? savedPath);
+  // Older versions saved every edit. Ignore a remembered path that is not a known project.
+  const known = savedPath !== "" && (app.domain.repos.some((r) => r.path === savedPath || savedPath.startsWith("~/") && r.path.endsWith(savedPath.slice(1))) || app.sessions.some((x) => x.cwd === savedPath));
+  const initialSaved = known ? savedPath : (app.domain.repos[app.domain.repos.length - 1]?.path ?? "");
+  const [path, setPathState] = useState(initialPath ?? parent?.cwd ?? initialSaved);
   const touched = useRef(false); // the owner typed or chose a folder: no default replaces it any more
   const setPath = (v: string): void => {
     touched.current = true;
     setPathState(v);
-    setSavedPath(v);
   };
   // Opened from no card: the remembered folder, but never a linked worktree the owner did not pick this
   // time; its repository's main checkout instead.
   useEffect(() => {
-    if (initialPath !== undefined || parent !== undefined || savedPath.trim() === "") return;
-    void app.conn.request<Worktree[]>("repo.worktrees", { path: savedPath.trim() }).then((ws) => {
+    if (initialPath !== undefined || parent !== undefined || initialSaved.trim() === "") return;
+    void app.conn.request<Worktree[]>("repo.worktrees", { path: initialSaved.trim() }).then((ws) => {
       const main = ws?.[0]?.main === true ? ws[0].path : "";
-      if (!touched.current && main !== "" && checkoutOf(savedPath.trim(), ws) !== main) setPathState(main);
+      if (!touched.current && main !== "" && checkoutOf(initialSaved.trim(), ws) !== main) setPathState(main);
     }, () => undefined);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
@@ -84,30 +87,10 @@ export function NewSessionDialog({ onClose, initialPath, parentId, initialKind =
       live = false;
     };
   }, [kind, path]);
-  // Local folder: missing, or not a Git repository. fs.dirs resolves ~ and refuses a missing folder;
-  // repo.worktrees lists none for a folder outside Git.
-  const [folderIs, setFolderIs] = useState<"ok" | "missing" | "notgit">("ok");
-  useEffect(() => {
-    setFolderIs("ok");
-    if (kind !== "local" || path.trim() === "") return;
-    let live = true;
-    const t = setTimeout(() => {
-      void app.conn.request<{ path: string }>("fs.dirs", { path: path.trim() }).then(
-        (d) =>
-          app.conn.request<Worktree[]>("repo.worktrees", { path: d.path }).then(
-            (ws) => live && setFolderIs((ws ?? []).length === 0 ? "notgit" : "ok"),
-            () => undefined,
-          ),
-        (e) => live && /is not a folder$/.test((e as Error).message) && setFolderIs("missing"),
-      );
-    }, 300);
-    return () => {
-      live = false;
-      clearTimeout(t);
-    };
-  }, [kind, path]);
   const [url, setUrl] = useState("");
   const [dest, setDest] = useState("");
+  const folderCheck = usePathCheck(kind === "clone" ? "" : path, kind === "local" ? "existing" : "worktree");
+  const destCheck = usePathCheck(kind === "clone" ? dest : "", "new");
   // A new key: a pick remembered before (a plain "claude") must not beat Claude Code (Ollama) when
   // the Ollama setting made it the default.
   const [savedHarness, setSavedHarness] = usePersisted("new.agent", "");
@@ -137,27 +120,27 @@ export function NewSessionDialog({ onClose, initialPath, parentId, initialKind =
   const hintId = useId();
   const [name, setName] = useState("");
   const [busy, setBusy] = useState(false);
-  const recent = [...new Set([...app.domain.repos.map((r) => r.path), ...app.sessions.map((s) => s.cwd)])];
-
-  // Where a picked repository is cloned: next to the last destination, else next to a known repository.
+  // Where a repository is cloned: next to a known repository, else in the home folder.
+  const defaults = usePathDefaults();
   const cloneParent = (): string => {
-    const from = dest !== "" ? dest : (app.domain.repos[0]?.path ?? "");
-    const i = from.lastIndexOf("/");
-    return i > 0 ? from.slice(0, i) : "~/repos";
+    if (dest !== "" && dest.includes("/")) return parentPath(dest);
+    const repos = app.domain.repos.filter((r) => !r.path.includes("/worktrees/sessions/"));
+    const last = repos[repos.length - 1];
+    if (last !== undefined) return parentPath(last.path);
+    return defaults.home !== "" ? defaults.home : "~";
   };
-
-  // "Choose…": the desktop app's native picker on this machine, the host's own folder browser
-  // everywhere else (an SSH host, a browser), where the picker cannot reach.
-  const [browsing, setBrowsing] = useState<"path" | "dest" | null>(null);
-  const choose = async (which: "path" | "dest"): Promise<void> => {
-    if (localDesktop === undefined) {
-      setBrowsing(which);
+  const changeUrl = (v: string): void => {
+    setUrl(v);
+    const previous = repoName(url);
+    const next = repoName(v);
+    if (dest === "") {
+      if (next !== "") setDest(joinPath(cloneParent(), next));
       return;
     }
-    const p = await localDesktop.pickFolder();
-    if (p === null || p === undefined) return;
-    if (which === "path") setPath(p);
-    else setDest(`${p}/${(url.split("/").pop() ?? "repo").replace(/\.git$/, "")}`);
+    const current = dest.slice(dest.lastIndexOf("/") + 1);
+    if (current === "" || current === previous) {
+      setDest(joinPath(cloneParent(), next));
+    }
   };
 
   // A distinct default name, so two sessions in one folder are told apart.
@@ -224,6 +207,9 @@ export function NewSessionDialog({ onClose, initialPath, parentId, initialKind =
     if (s !== undefined && parentId !== undefined) await app.call("team.group", { session_id: s.id, parent_id: parentId });
     setBusy(false);
     if (s !== undefined) {
+      const resolved = kind === "local" || kind === "clone" ? s.cwd : (folderCheck.check?.path ?? path);
+      setSavedPath(resolved);
+      rememberPath(resolved);
       app.select(s.id);
       onClose();
     }
@@ -231,7 +217,7 @@ export function NewSessionDialog({ onClose, initialPath, parentId, initialKind =
 
   const valid =
     // Not before the install check answers: until then the pick may still change.
-    (kind === "clone" ? url.trim() !== "" && dest.trim() !== "" : kind === "existing" ? pick !== "" : path.trim() !== "" && (kind === "local" || (branches.length > 0 && (newBranch ? branchName() !== "" && !branchTaken : existing !== "")))) && pickReady(found, ollamaDefault !== null) && harness !== "";
+    (kind === "clone" ? url.trim() !== "" && dest.trim() !== "" && !dest.endsWith("/") && !destCheck.invalid : kind === "existing" ? pick !== "" : path.trim() !== "" && !folderCheck.invalid && (kind === "local" || (branches.length > 0 && (newBranch ? branchName() !== "" && !branchTaken : existing !== "")))) && pickReady(found, ollamaDefault !== null) && harness !== "";
 
   return (
     <Sheet
@@ -266,7 +252,7 @@ export function NewSessionDialog({ onClose, initialPath, parentId, initialKind =
         className="grid grid-cols-1 gap-4"
         onSubmit={(e) => {
           e.preventDefault();
-          if (valid) void submit();
+          if (valid && !busy) void submit();
         }}
       >
         <Label
@@ -285,11 +271,22 @@ export function NewSessionDialog({ onClose, initialPath, parentId, initialKind =
           </Select>
         </Label>
 
+        {kind !== "clone" ? (
+          <FolderField
+            label={kind === "local" ? "Folder" : "Repository"}
+            value={path}
+            onChange={setPath}
+            mode={kind === "local" ? "existing" : "worktree"}
+            recent
+            register
+          />
+        ) : null}
+
         {/* Two by two: four choices with their icons do not fit one row of the sheet. */}
         <div className="grid grid-cols-2 gap-1 rounded-lg bg-muted p-1 text-label">
           {(
             [
-              ["local", "Local folder", <FolderOpen key="f" className="size-4" />],
+              ["local", "Use this folder", <FolderOpen key="f" className="size-4" />],
               ["worktree", "New worktree", <FolderGit2 key="w" className="size-4" />],
               ["existing", "Existing worktree", <FolderCheck key="e" className="size-4" />],
               ["clone", "Clone repository", <GitBranch key="g" className="size-4" />],
@@ -309,53 +306,30 @@ export function NewSessionDialog({ onClose, initialPath, parentId, initialKind =
         </div>
 
         {kind !== "clone" ? (
-          <Label
-            hint={
-              kind === "local"
-                ? folderIs === "notgit"
-                  ? "Used as is: no clone. An existing worktree stays a worktree."
-                  : "Used as is: no clone, no git init. An existing worktree stays a worktree."
-                : kind === "existing"
-                  ? "A local Git repository. Its worktrees no session is in are listed below: pick one to start there, or remove the ones you no longer need (their branches stay)."
-                  : "A local Git repository. The worktree goes in PenguPool's own folder; the repository's folder is left as it is."
-            }
-          >
-            {kind === "local" ? "Folder" : "Repository"}
-            <div className="flex gap-2">
-              <Input value={path} onChange={(e) => setPath(e.target.value)} placeholder="/Users/you/repos/project" list="pp-recent" className="font-mono" />
-              <Button onClick={() => void choose("path")} aria-expanded={browsing === "path"}>
-                <FolderOpen /> Choose…
-              </Button>
-            </div>
-            {browsing === "path" ? (
-              <FolderBrowser
-                start={path.trim() === "" ? "~" : path}
-                onPick={(p) => {
-                  setPath(p);
-                  setBrowsing(null);
-                }}
-                onCancel={() => setBrowsing(null)}
-              />
-            ) : null}
-            <datalist id="pp-recent">
-              {recent.map((p) => (
-                <option key={p} value={p} />
-              ))}
-            </datalist>
-          </Label>
-        ) : null}
-        {kind === "local" && folderIs !== "ok" ? (
-          <p className="rounded-md bg-warning/10 p-2 text-caption text-warning">
-            {folderIs === "missing" ? (
-              "No such folder."
-            ) : (
-              <>
-                {NOT_GIT[0]}
-                <span className="font-mono">{NOT_GIT[1]}</span>
-                {NOT_GIT[2]}
-              </>
-            )}
+          <p className="-mt-2 text-caption text-muted-foreground">
+            {kind === "local"
+              ? "The agent works directly in this folder."
+              : kind === "existing"
+                ? "Choose an available worktree below, or remove one you no longer need. Removing a worktree keeps its branch."
+                : "PenguPool creates a separate worktree in its own folder and leaves this repository as it is."}
           </p>
+        ) : null}
+        {kind === "local" && folderCheck.check?.status === "ready" && !folderCheck.check.git ? (
+          <p className="rounded-md bg-warning/10 p-2 text-caption text-warning">
+            {NOT_GIT[0]}
+            <span className="font-mono">{NOT_GIT[1]}</span>
+            {NOT_GIT[2]}
+          </p>
+        ) : null}
+        {kind === "local" && folderCheck.check?.busy && sameFolder === null ? (
+          <div className="flex flex-wrap items-center gap-2 rounded-md bg-warning/10 p-2 text-caption text-warning">
+            <span className="min-w-0 flex-1">{folderCheck.check.busy} is already working in this folder.</span>
+            {folderCheck.check.git ? (
+              <Button size="sm" onClick={() => setKind("worktree")}>
+                Create a separate worktree
+              </Button>
+            ) : null}
+          </div>
         ) : null}
         {sameFolder !== null ? (
           <div role="alert" className="rounded-md bg-warning/10 p-3 text-label text-warning">
@@ -368,6 +342,13 @@ export function NewSessionDialog({ onClose, initialPath, parentId, initialKind =
               sameFolder
             )}
             . Start anyway?
+            {kind === "local" && folderCheck.check?.git ? (
+              <div className="mt-2">
+                <Button size="sm" onClick={() => setKind("worktree")}>
+                  Create a separate worktree
+                </Button>
+              </div>
+            ) : null}
           </div>
         ) : null}
         {kind === "worktree" ? (
@@ -440,32 +421,22 @@ export function NewSessionDialog({ onClose, initialPath, parentId, initialKind =
               selected={url}
               onPick={(r) => {
                 setUrl(r.clone_url);
-                setDest(`${cloneParent()}/${r.full_name.split("/")[1]}`);
+                setDest(joinPath(cloneParent(), r.full_name.split("/")[1] ?? repoName(r.clone_url)));
               }}
             />
             <Label hint="Or paste any https, ssh or git URL. https github.com URLs use your signed-in account; nothing ever prompts for credentials.">
               Git URL
-              <Input value={url} onChange={(e) => setUrl(e.target.value)} placeholder="git@github.com:org/repo.git" className="font-mono" />
+              <Input value={url} onChange={(e) => changeUrl(e.target.value)} placeholder="git@github.com:org/repo.git" className="font-mono" />
             </Label>
-            <Label hint="Must not exist yet; PenguPool never overwrites a folder.">
-              Destination
-              <div className="flex gap-2">
-                <Input value={dest} onChange={(e) => setDest(e.target.value)} placeholder="/Users/you/repos/repo" className="font-mono" />
-                <Button onClick={() => void choose("dest")} aria-expanded={browsing === "dest"}>
-                  Parent…
-                </Button>
-              </div>
-              {browsing === "dest" ? (
-                <FolderBrowser
-                  start={cloneParent()}
-                  onPick={(p) => {
-                    setDest(`${p}/${(url.split("/").pop() ?? "repo").replace(/\.git$/, "")}`);
-                    setBrowsing(null);
-                  }}
-                  onCancel={() => setBrowsing(null)}
-                />
-              ) : null}
-            </Label>
+            <FolderField
+              label="Destination"
+              mode="new"
+              value={dest}
+              onChange={setDest}
+              defaultParent={cloneParent()}
+              suggestedName={repoName(url)}
+              onParent={(parent) => setDest(joinPath(parent, dest.slice(dest.lastIndexOf("/") + 1) || repoName(url)))}
+            />
           </>
         ) : null}
 

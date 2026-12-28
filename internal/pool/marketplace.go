@@ -262,11 +262,21 @@ type marketSetIn struct {
 // made on the next refresh; helpers already installed stay as they are.
 func (p *Pool) marketplaceSet(_ context.Context, in marketSetIn) (any, error) {
 	repo := strings.TrimSpace(in.Repo)
+	if strings.HasPrefix(repo, "/") || strings.HasPrefix(repo, "~/") || repo == "~" || strings.HasPrefix(repo, "file://") || strings.HasPrefix(repo, "\"") || strings.HasPrefix(repo, "'") {
+		local, err := absDir(repo)
+		if err != nil {
+			return nil, err
+		}
+		if !isGit(local) {
+			return nil, invalid("%s is not a Git repository", local)
+		}
+		repo = local
+	}
 	if repo == mainMarketplace || repoKey(repo) == repoKey(mainMarketplace) {
 		repo = ""
 	}
 	if repo != "" {
-		if strings.HasPrefix(repo, "-") || strings.ContainsAny(repo, " \t\n") || !(strings.Contains(repo, "://") || strings.Contains(repo, "@") || strings.HasPrefix(repo, "/")) {
+		if strings.HasPrefix(repo, "-") || (!filepath.IsAbs(repo) && strings.ContainsAny(repo, " \t\n")) || !(strings.Contains(repo, "://") || strings.Contains(repo, "@") || strings.HasPrefix(repo, "/")) {
 			return nil, invalid("%q is not a Git repository address (https://…, git@host:owner/name or a local path)", in.Repo)
 		}
 	}
@@ -285,6 +295,9 @@ func (p *Pool) ensureMarketFor(ctx context.Context, url string) (string, error) 
 	}
 	if err := os.MkdirAll(filepath.Dir(dir), 0o755); err != nil {
 		return "", err
+	}
+	if filepath.IsAbs(url) {
+		return dir, hubAccess(p.cloneLocalHub(ctx, url, dir), url)
 	}
 	_, err := p.clone(ctx, url, dir)
 	return dir, hubAccess(err, url)
@@ -309,6 +322,21 @@ func (p *Pool) readCatalog(dir string) (*Marketplace, error) {
 		once(w)
 	}
 	return m, err
+}
+
+// cloneLocalHub copies a hub the owner keeps in a local Git repository into PenguPool's store.
+func (p *Pool) cloneLocalHub(ctx context.Context, src, dir string) error {
+	if err := os.MkdirAll(filepath.Dir(dir), 0o755); err != nil {
+		return err
+	}
+	ctx, cancel := context.WithTimeout(ctx, 10*time.Minute)
+	defer cancel()
+	cmd := exec.CommandContext(ctx, "git", "clone", "--", src, dir)
+	cmd.Env = append(p.hostEnv(), "GIT_TERMINAL_PROMPT=0")
+	if out, err := cmd.CombinedOutput(); err != nil {
+		return protocol.Errorf(protocol.CodeUnavailable, "git clone failed: %s", strings.TrimSpace(string(out)))
+	}
+	return nil
 }
 
 func readMarketplace(dir string) (*Marketplace, error) {

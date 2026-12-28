@@ -418,6 +418,9 @@ func (p *Pool) handlers() map[string]handler {
 		"memory.search":         bind(p.search), // the name before 0.11, kept one release
 		"compass.word":          bind(p.compassWord),
 		"fs.dirs":               bind(p.fsDirs),
+		"fs.check":              bind(p.fsCheck),
+		"fs.mkdir":              bind(p.fsMkdir),
+		"fs.defaults":           bind(p.fsDefaults),
 		"fs.create":             bind(p.fsCreate),
 		"fs.rename":             bind(p.fsRename),
 		"fs.trash":              bind(p.fsTrash),
