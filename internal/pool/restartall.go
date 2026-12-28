@@ -11,9 +11,12 @@ import (
 )
 
 // Restart all: after an agent update, every running agent session restarts on the new binary, one
-// at a time, in its team place and folder. A busy session waits for its turn to end; a session that
-// gets work while it is being picked is left running and waits again. Owner only; the queue lives in
-// memory, so a host restart drops it and the sessions simply keep running.
+// at a time, in its team place and folder. After a computer shutdown the same action also brings
+// back sessions whose harness was killed (exit 128+signal, e.g. 143 for SIGTERM) or whose worker
+// was lost, resuming each conversation where the harness supports it. A busy session waits for its
+// turn to end; a session that gets work while it is being picked is left running and waits again.
+// Owner only; the queue lives in memory, so a host restart drops it and the sessions simply keep
+// running.
 
 // restartTick is how often the queue looks for an idle session; restartSettle how long after new
 // work a session is not taken. Variables so tests can shorten them.
@@ -45,8 +48,22 @@ func busy(s store.Session) bool {
 	return false
 }
 
+// signalExit is a session a shutdown, crash or kill ended: lost, or exited from a signal
+// (128+signal). Exit 0–127 is the agent finishing or failing on its own. A missing exit code on
+// an exited record is treated as a kill: Hub.Kill can settle without a code, and Close forgets
+// the session so it is not on the map.
+func signalExit(s store.Session) bool {
+	if s.State == "lost" {
+		return true
+	}
+	if s.State != "exited" {
+		return false
+	}
+	return s.ExitCode == nil || *s.ExitCode >= 128
+}
+
 func (p *Pool) restartable(s store.Session) bool {
-	return s.State == "running" && harness.IsAgent(s.Harness) && p.onThisHost(s.NodeID)
+	return harness.IsAgent(s.Harness) && p.onThisHost(s.NodeID) && (s.State == "running" || signalExit(s))
 }
 
 func (p *Pool) restartCopy() []restartItem {
@@ -65,7 +82,7 @@ func (p *Pool) runRestartAll(_ context.Context, in restartIn) (any, error) {
 			return nil, notFound("no session %s", in.SessionID)
 		}
 		if !p.restartable(s) {
-			return nil, invalid("%s is not a running agent session", s.Name)
+			return nil, invalid("%s is not an agent session Restart all can take", s.Name)
 		}
 		named = s
 	}
@@ -175,7 +192,7 @@ func (p *Pool) claimRestart(id string) bool {
 	s, ok := p.session(id)
 	p.mu.Lock()
 	defer p.mu.Unlock()
-	if _, held := p.restartClaim[id]; held || ok && s.State == "running" && busy(s) || time.Since(p.lastWork[id]) < restartSettle {
+	if _, held := p.restartClaim[id]; held || ok && s.State == "running" && (busy(s) || time.Since(p.lastWork[id]) < restartSettle) {
 		return false
 	}
 	if p.restartClaim == nil {
@@ -237,31 +254,43 @@ func (p *Pool) restartOne(id string) (state, reason string) {
 	if !ok {
 		return "cancelled", "it was closed"
 	}
-	if s.State != "running" {
+	if !p.restartable(s) {
 		return "cancelled", "it stopped before its turn came"
 	}
 	if err := p.canRelaunch(s); err != nil {
 		return "failed", errText(err)
 	}
-	if p.testBeforeStop != nil {
-		p.testBeforeStop(id)
-	}
-	if !p.claimStillGood(id) {
-		return "queued", ""
-	}
 	resumeID := resumeIDOf(s)
 	ctx := context.Background()
-	if err := p.stopWorker(ctx, s); err != nil {
-		return "failed", "could not stop it: " + errText(err)
+	if s.State == "running" {
+		if p.testBeforeStop != nil {
+			p.testBeforeStop(id)
+		}
+		if !p.claimStillGood(id) {
+			return "queued", ""
+		}
+		if err := p.stopWorker(ctx, s); err != nil {
+			return "failed", "could not stop it: " + errText(err)
+		}
+		cur, ok := p.session(id)
+		if !ok {
+			return "failed", "the session is gone"
+		}
+		if cur.State == "running" {
+			return "failed", "it was still running 5 s after it was told to stop"
+		}
+		s = cur
+	} else if cur, ok := p.session(id); !ok {
+		return "cancelled", "it was closed"
+	} else if cur.State == "running" {
+		// It came back (adopted, or resumed by hand) while it waited: leave the live worker alone.
+		return "cancelled", "it is already running"
+	} else if !p.restartable(cur) {
+		return "cancelled", "it stopped before its turn came"
+	} else {
+		s = cur
 	}
-	cur, ok := p.session(id)
-	if !ok {
-		return "failed", "the session is gone"
-	}
-	if cur.State == "running" {
-		return "failed", "it was still running 5 s after it was told to stop"
-	}
-	if _, err := p.relaunch(ctx, cur, resumeID); err != nil {
+	if _, err := p.relaunch(ctx, s, resumeID); err != nil {
 		return "failed", errText(err)
 	}
 	if why := p.watchRelaunch(id); why != "" {

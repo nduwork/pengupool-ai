@@ -5,7 +5,7 @@ import { useEffect, useMemo, useState, type ReactElement } from "react";
 
 import { URGENCY, harnessLabel, ctxClass, isAgent, isShell, shownStatus, skillName, statusStyle, teamOf, useApp, usePersisted } from "../../app/ctx";
 import { restartAllFromMap } from "../RestartAllSheet";
-import { agentsRunning } from "../restartAll";
+import { agentsRestartable } from "../restartAll";
 import { Button } from "../../components/ui/button";
 import { Badge, Empty, RoleTag, Select, Tip, type Role } from "../../components/ui/controls";
 import { cn } from "../../lib/utils";
@@ -424,8 +424,8 @@ export function TeamMap(): ReactElement {
           </Button>
         </Tip>
         <div className="mx-1 h-4 w-px bg-border" />
-        <Tip label="Restart all sessions, after you update an agent">
-          <Button size="sm" variant="ghost" aria-label="Restart all sessions" disabled={!agentsRunning(app.sessions, isAgent, app.conn.status.nodeID)} onClick={() => restartAllFromMap(app)}>
+        <Tip label="Restart all sessions, after you update an agent or a shutdown ended them">
+          <Button size="sm" variant="ghost" aria-label="Restart all sessions" disabled={!agentsRestartable(app.sessions, isAgent, app.conn.status.nodeID)} onClick={() => restartAllFromMap(app)}>
             <RotateCw /> <span className="hidden @[620px]:inline">Restart all</span>
           </Button>
         </Tip>
@@ -604,7 +604,7 @@ export function TeamMap(): ReactElement {
               Resume previous sessions…
             </Item>
             <Sep />
-            <Item icon={<RotateCw />} disabled={!agentsRunning(app.sessions, isAgent, app.conn.status.nodeID)} onSelect={() => restartAllFromMap(app)}>
+            <Item icon={<RotateCw />} disabled={!agentsRestartable(app.sessions, isAgent, app.conn.status.nodeID)} onSelect={() => restartAllFromMap(app)}>
               Restart all sessions…
             </Item>
             <Sep />
