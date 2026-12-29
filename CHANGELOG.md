@@ -2,7 +2,7 @@
 
 Every PenguPool AI release, newest first. Each entry describes that release as it shipped; later releases may have changed or removed what it describes. Downloads are on [GitHub Releases](https://github.com/nduwork/pengupool-ai/releases).
 
-## Unreleased
+## 0.13.7
 
 - **Sessions a computer shutdown stopped are offered at the next start.** A shutdown, restart or logout sends every process SIGTERM, so an agent ended with code 143 and was recorded as exited, which the restore question never offered. The worker now records the signal that stopped it. A session stopped by a signal PenguPool didn't send is marked lost and offered, for every agent (Claude Code, Codex, OMP and the others). PenguPool's own stops (Stop, Restart all, Shut down, team stops) are marked before anything is signalled, so they are never offered by mistake, even when the host dies mid-stop. The next host finishes such a stop before it opens.
 - **Shut down's sessions are offered too.** Shut down now records every running session for the restore question before it stops them, so at the next start PenguPool asks whether to restore them, as after a reboot. A session you stopped yourself earlier is not offered. The question now reads "These were running when PenguPool or the computer last stopped".
