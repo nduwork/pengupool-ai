@@ -21,14 +21,16 @@ export function busyNow(s: { status?: string }): boolean {
   return s.status === "working" || s.status === "approval" || s.status === "starting";
 }
 
-/** Some agent session is running on this Mac (nodeID: the host's own, from its hello). */
-export function agentsRunning(sessions: Running[], isAgent: (s: Running) => boolean, nodeID: string): boolean {
-  return sessions.some((s) => s.state === "running" && isAgent(s) && onThisMac(s, nodeID));
+/** Restart all has something to do: an agent session of this Mac on the map, running or stopped
+ *  (nodeID: the host's own, from its hello). */
+export function anyToRestart(sessions: Running[], isAgent: (s: Running) => boolean, nodeID: string): boolean {
+  return sessions.some((s) => isAgent(s) && onThisMac(s, nodeID));
 }
 
-/** The running agent sessions, in order; waits: it restarts only once its turn ends. */
+/** The agent sessions on the map, running or stopped, in order; waits: a running one restarts only
+ *  once its turn ends. */
 export function restartPlan<S extends Running>(sessions: S[], isAgent: (s: S) => boolean, nodeID: string): Array<{ s: S; waits: boolean }> {
-  return sessions.filter((s) => s.state === "running" && isAgent(s) && onThisMac(s, nodeID)).map((s) => ({ s, waits: busyNow(s) }));
+  return sessions.filter((s) => isAgent(s) && onThisMac(s, nodeID)).map((s) => ({ s, waits: s.state === "running" && busyNow(s) }));
 }
 
 /** Some item is queued or restarting: the run is going. */
@@ -56,7 +58,7 @@ export function restartLabel(state: string, busy = false): { label: string; tone
 
 /** "2 resumed · 1 restarted fresh · 1 waiting" */
 export function restartSummary(items: RestartItem[]): string {
-  if (items.length === 0) return "No agent session is running.";
+  if (items.length === 0) return "No agent session to restart.";
   const out: string[] = [];
   for (const st of ["resumed", "fresh", "restarting", "queued", "failed", "cancelled"]) {
     const n = items.filter((it) => it.state === st).length;

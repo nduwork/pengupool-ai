@@ -49,6 +49,8 @@ type Handshake struct {
 	// supervising it, so reconcile records "exited(code)" instead of "lost".
 	ExitCode *int      `json:"exit_code,omitempty"`
 	EndedAt  time.Time `json:"ended_at,omitempty"`
+	// Signal names the signal that stopped the worker, with ExitCode: see protocol.Message.Signal.
+	Signal string `json:"signal,omitempty"`
 }
 
 // LaunchSpec is the worker's start-up contract. The hub marshals it into a pipe and passes the read

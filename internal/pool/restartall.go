@@ -10,10 +10,11 @@ import (
 	"github.com/nduwork/pengupool-ai/internal/store"
 )
 
-// Restart all: after an agent update, every running agent session restarts on the new binary, one
-// at a time, in its team place and folder. A busy session waits for its turn to end; a session that
-// gets work while it is being picked is left running and waits again. Owner only; the queue lives in
-// memory, so a host restart drops it and the sessions simply keep running.
+// Restart all: after an agent update or a stop, every agent session on the map, running or stopped
+// (exited, lost), restarts on the new binary and resumes, one at a time, in its team place and folder.
+// A busy session waits for its turn to end; a session that gets work while it is being picked is left
+// running and waits again. Terminals are skipped. Owner only; the queue lives in memory, so a host
+// restart drops it and the sessions simply keep running.
 
 // restartTick is how often the queue looks for an idle session; restartSettle how long after new
 // work a session is not taken. Variables so tests can shorten them.
@@ -45,8 +46,9 @@ func busy(s store.Session) bool {
 	return false
 }
 
+// restartable is an agent session of this host, running or stopped.
 func (p *Pool) restartable(s store.Session) bool {
-	return s.State == "running" && harness.IsAgent(s.Harness) && p.onThisHost(s.NodeID)
+	return harness.IsAgent(s.Harness) && p.onThisHost(s.NodeID)
 }
 
 func (p *Pool) restartCopy() []restartItem {
@@ -64,7 +66,7 @@ func (p *Pool) runRestartAll(_ context.Context, in restartIn) (any, error) {
 		if !ok {
 			return nil, notFound("no session %s", in.SessionID)
 		}
-		if !p.restartable(s) {
+		if s.State != "running" || !p.restartable(s) { // a stopped one resumes from its card
 			return nil, invalid("%s is not a running agent session", s.Name)
 		}
 		named = s
@@ -236,9 +238,6 @@ func (p *Pool) restartOne(id string) (state, reason string) {
 	s, ok := p.session(id)
 	if !ok {
 		return "cancelled", "it was closed"
-	}
-	if s.State != "running" {
-		return "cancelled", "it stopped before its turn came"
 	}
 	if err := p.canRelaunch(s); err != nil {
 		return "failed", errText(err)

@@ -21,6 +21,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strings"
 	"sync"
@@ -179,6 +180,7 @@ func (h *Hub) Start(ctx context.Context) error {
 	if err := h.reconcile(); err != nil {
 		return err
 	}
+	h.finishStops()
 	for _, s := range h.List() {
 		if s.State == stateRunning {
 			h.superviseAsync(s.ID)
@@ -339,6 +341,9 @@ func (h *Hub) Spawn(ctx context.Context, spec SpawnSpec) (store.Session, error) 
 		spec.Decorate(&rec)
 	}
 	if err := h.store.Update(func(st *store.State) error {
+		// Running again, it is off the restore list, in the same update: a Shut down (which waits for
+		// Spawn) records it after this, and a later Stop is not offered at the next start.
+		st.Restore = slices.DeleteFunc(st.Restore, func(r string) bool { return r == id })
 		if i := findSession(st, id); i >= 0 {
 			st.Sessions[i] = rec
 			return nil
@@ -383,6 +388,19 @@ func (h *Hub) Kill(ctx context.Context, id string) error {
 	ref := h.workerProcess(id, rec)
 	if ref.status == procUnknown {
 		return protocol.Errorf(protocol.CodeUnavailable, "session %s: cannot check its worker: %s", id, ref.detail)
+	}
+	// PenguPool's own stop, recorded before anything is signalled: settleEnd never offers what it
+	// ends, even if this host dies before the end is recorded. Done, the record is settled and the
+	// mark goes.
+	if rec.State != stateExited {
+		if err := h.setStopping(id, true); err != nil {
+			return err
+		}
+		defer func() {
+			if err := h.setStopping(id, false); err != nil {
+				h.logf("hub: session %s: clear the stop mark: %v", id, err)
+			}
+		}()
 	}
 	if ref.pid <= 0 {
 		// Nothing to signal: the worker is gone, or the live pid belongs to somebody else.
@@ -535,7 +553,7 @@ func (h *Hub) reconcileHandshake(s store.Session, hd session.Handshake) error {
 	if hd.ExitCode != nil {
 		// The worker watched its child exit while this daemon was down and wrote the outcome into
 		// the handshake: record the exit instead of inventing a lost worker.
-		if err := h.settle(s.ID, stateExited, hd.ExitCode, hd.EndedAt); err != nil {
+		if err := h.settleEnd(s.ID, hd.ExitCode, hd.EndedAt, hd.Signal); err != nil {
 			return err
 		}
 		if !pidAlive(hd.Pid) {
@@ -747,7 +765,14 @@ func refPid(chk procIdentity, pid int) int {
 // gone — a live pid that is not ours must not cost a stranger the socket path it never used.
 func (h *Hub) loseSession(id string, ref workerRef) error {
 	if ref.status == procGone {
+		// A worker that ended before supervision heard its session.exit (a shutdown SIGTERM right after
+		// the spawn) left how it ended in the handshake: record that, as reconcile does at start.
+		hd, err := session.ReadHandshake(session.HandshakePath(h.store.Dir(), id))
+		rec, ok := h.lookup(id)
 		h.removeWorkerFiles(id)
+		if err == nil && hd.ExitCode != nil && ok && hd.Pid == rec.Pid {
+			return h.settleEnd(id, hd.ExitCode, hd.EndedAt, hd.Signal)
+		}
 	}
 	return h.markLost(id, time.Now().UTC())
 }
@@ -811,6 +836,73 @@ func (h *Hub) settle(id, state string, code *int, ended time.Time) error {
 		st.Sessions[i].ExitCode = code
 		if !ended.IsZero() {
 			st.Sessions[i].EndedAt = ended.UTC()
+		}
+		return nil
+	})
+}
+
+// settleEnd records how a worker's agent ended. One a signal stopped that PenguPool did not send (the
+// computer shutting down or logging out, a kill from outside) is lost and goes on the restore list,
+// as if its worker had died; an agent that ended on its own, or PenguPool's own stop (Kill), is exited.
+func (h *Hub) settleEnd(id string, code *int, ended time.Time, signal string) error {
+	cur, ok := h.lookup(id)
+	if !ok {
+		return nil
+	}
+	if signal == "" || cur.Stopping {
+		return h.settle(id, stateExited, code, ended)
+	}
+	if cur.State != stateRunning {
+		return nil
+	}
+	h.logf("hub: session %s: worker stopped by %s from outside PenguPool; offered for restore", id, signal)
+	return h.store.Update(func(st *store.State) error {
+		i := findSession(st, id)
+		if i < 0 || st.Sessions[i].State != stateRunning || st.Sessions[i].Stopping {
+			return nil
+		}
+		st.Sessions[i].State = stateLost
+		st.Sessions[i].ExitCode = code
+		if !ended.IsZero() {
+			st.Sessions[i].EndedAt = ended.UTC()
+		}
+		if !slices.Contains(st.Restore, id) {
+			st.Restore = append(st.Restore, id)
+		}
+		return nil
+	})
+}
+
+// finishStops finishes the owner's stops the last host died in: a running record still marked
+// Stopping, its worker not yet signalled or still stopping. They end as the owner's stop, and the mark
+// goes. Start waits for them (a Kill is bounded by killGrace+killTimeout), so nothing can resume such
+// a session while its old worker is still being stopped.
+func (h *Hub) finishStops() {
+	var wg sync.WaitGroup
+	for _, s := range h.List() {
+		if s.State != stateRunning || !s.Stopping {
+			continue
+		}
+		wg.Add(1)
+		go func(id string) {
+			defer wg.Done()
+			h.logf("hub: session %s: finishing the stop the last host began", id)
+			if err := h.Kill(h.ctx, id); err != nil {
+				h.logf("hub: session %s: finish the stop: %v", id, err)
+			}
+		}(s.ID)
+	}
+	wg.Wait()
+}
+
+// setStopping sets or clears a session's Stopping mark, writing only when it changes.
+func (h *Hub) setStopping(id string, on bool) error {
+	if cur, ok := h.lookup(id); !ok || cur.Stopping == on {
+		return nil
+	}
+	return h.store.Update(func(st *store.State) error {
+		if i := findSession(st, id); i >= 0 {
+			st.Sessions[i].Stopping = on
 		}
 		return nil
 	})

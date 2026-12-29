@@ -164,7 +164,8 @@ func TestRestartAllResumesQueuesAndStartsFresh(t *testing.T) {
 	}
 }
 
-func TestRestartAllSkipsASessionThatStoppedWhileQueued(t *testing.T) {
+// A queued session that stops before its turn still resumes: Restart all takes stopped agents too.
+func TestRestartAllResumesASessionThatStoppedWhileQueued(t *testing.T) {
 	rp := newRelaunchPool(t, nil, nil)
 	shortRestart(t, rp.Pool, 20*time.Millisecond, 0)
 	rp.add(t, store.Session{ID: "busyaaaaaaaa", Name: "busy", Harness: harness.Claude, State: "running", Status: "working", ConvID: "c", Cwd: t.TempDir()})
@@ -173,8 +174,8 @@ func TestRestartAllSkipsASessionThatStoppedWhileQueued(t *testing.T) {
 	}
 	time.Sleep(30 * time.Millisecond)
 	rp.setSession("busyaaaaaaaa", func(x *store.Session) { x.State, x.Status = "exited", "ended" })
-	it := waitItem(t, rp.Pool, "busyaaaaaaaa", "cancelled")
-	if it.Reason != "it stopped before its turn came" || len(rp.spawns()) != 0 {
+	it := waitItem(t, rp.Pool, "busyaaaaaaaa", "resumed")
+	if len(rp.spawns()) != 1 {
 		t.Fatalf("%+v, spawns %v", it, rp.spawns())
 	}
 }
@@ -447,5 +448,84 @@ func TestRestartAllDeliversHeldMessagesAfterAFailedStop(t *testing.T) {
 			b, _ := os.ReadFile(inbox)
 			t.Fatalf("the held message was not delivered once after a failed restart: %q", b)
 		}
+	}
+}
+
+// Restart all also resumes stopped agent sessions: exited and lost ones relaunch in their team place
+// and folder, as running ones do, a closed group's ex-member (an ungrouped card on the map) too; a
+// terminal is left alone.
+func TestRestartAllResumesStoppedSessions(t *testing.T) {
+	defer func(g, k time.Duration) { restoreGap, restartTick = g, k }(restoreGap, restartTick)
+	restoreGap, restartTick = 10*time.Millisecond, 10*time.Millisecond
+	p := testPool(t)
+	st := p.st
+	cwd := t.TempDir()
+	var mu sync.Mutex
+	spawned := map[string]spawnReq{}
+	p.testKill = func(id string) error {
+		p.setSession(id, func(x *store.Session) { x.State, x.Status = "exited", "ended" })
+		return nil
+	}
+	p.testSpawn = func(r spawnReq) (store.Session, error) {
+		mu.Lock()
+		spawned[r.ID] = r
+		mu.Unlock()
+		s := store.Session{ID: r.ID, Name: r.Name, Harness: r.Harness, Cwd: r.Cwd, State: "running", Status: "idle"}
+		if r.Decorate != nil {
+			r.Decorate(&s)
+		}
+		return s, st.Update(func(x *store.State) error { x.Sessions[sessionIndex(x, s.ID)] = s; return nil })
+	}
+	_ = st.Update(func(s *store.State) error {
+		s.Sessions = append(s.Sessions,
+			store.Session{ID: "liveaaaaaaaa", Name: "live", Harness: "claude", Cwd: cwd, State: "running", Status: "idle", ConvID: "conv-live"},
+			store.Session{ID: "exitaaaaaaaa", Name: "exit", Harness: "codex", Cwd: cwd, State: "exited", ConvID: "conv-exit", TeamID: "team1111", Role: "builder"},
+			store.Session{ID: "lostaaaaaaaa", Name: "lost", Harness: "claude", Cwd: cwd, State: "lost", ConvID: "conv-lost"},
+			store.Session{ID: "shellaaaaaaa", Name: "sh", Harness: "shell", Cwd: cwd, State: "exited"},
+			store.Session{ID: "closedaaaaaa", Name: "closed", Harness: "claude", Cwd: cwd, State: "exited", ConvID: "conv-closed"})
+		s.Domain.Teams = append(s.Domain.Teams,
+			protocol.Team{ID: "team1111", State: "active", Members: []protocol.Member{{SessionID: "exitaaaaaaaa", State: "active"}}},
+			protocol.Team{ID: "team2222", State: "closed", Members: []protocol.Member{{SessionID: "closedaaaaaa", State: "closed"}}})
+		return nil
+	})
+	res, err := p.runRestartAll(t.Context(), restartIn{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	queued := map[string]bool{}
+	for _, it := range res.([]restartItem) {
+		queued[it.SessionID] = true
+	}
+	if len(queued) != 4 || !queued["liveaaaaaaaa"] || !queued["exitaaaaaaaa"] || !queued["lostaaaaaaaa"] || !queued["closedaaaaaa"] {
+		t.Fatalf("queued %v, want the running, exited, lost and ex-member agents", queued)
+	}
+	for i := 0; ; i++ {
+		r, _ := p.runRestartStatus(t.Context(), struct{}{})
+		done := 0
+		for _, it := range r.([]restartItem) {
+			if it.State == "resumed" {
+				done++
+			}
+		}
+		if done == 4 {
+			break
+		}
+		if i == 300 {
+			t.Fatalf("not all resumed: %+v", r)
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	mu.Lock()
+	defer mu.Unlock()
+	for id, conv := range map[string]string{"liveaaaaaaaa": "conv-live", "exitaaaaaaaa": "conv-exit", "lostaaaaaaaa": "conv-lost", "closedaaaaaa": "conv-closed"} {
+		if r := spawned[id]; r.Resume != conv || r.Cwd != cwd {
+			t.Fatalf("%s relaunched with %+v", id, r)
+		}
+	}
+	if r := spawned["exitaaaaaaaa"]; r.TeamID != "team1111" {
+		t.Fatalf("exited member lost its team place: %+v", r)
+	}
+	if _, ok := spawned["shellaaaaaaa"]; ok {
+		t.Fatal("a terminal was restarted")
 	}
 }

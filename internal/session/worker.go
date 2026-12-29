@@ -188,6 +188,9 @@ type worker struct {
 	exitedAt time.Time
 	closed   bool
 	cause    error
+	// signal names the signal that stopped the worker (watchSignals), "" when it was not one:
+	// the host tells a computer shutting down from the agent ending on its own by it.
+	signal string
 }
 
 // start opens the PTY, starts the child, publishes the socket (0600) and the handshake.
@@ -311,6 +314,7 @@ func (w *worker) handshake() Handshake {
 		code := w.exitCode
 		h.ExitCode = &code
 		h.EndedAt = w.exitedAt
+		h.Signal = w.signal
 	}
 	return h
 }
@@ -453,6 +457,12 @@ func (w *worker) waitChild() {
 	w.reaped = true
 	w.exitCode = code
 	w.exitedAt = at
+	// The system stops every process at a shutdown or logout, so the agent may get the SIGTERM (or
+	// SIGHUP) before this worker does: an agent that ended on one, killed by it or exiting with its
+	// 128+signal code, was stopped by it too.
+	if w.signal == "" && (code == 128+int(syscall.SIGTERM) || code == 128+int(syscall.SIGHUP)) {
+		w.signal = syscall.Signal(code - 128).String()
+	}
 	w.mu.Unlock()
 	w.logf("session %s: child exited with code %d", w.spec.SessionID, code)
 
@@ -519,6 +529,9 @@ func (w *worker) watchSignals() {
 	select {
 	case sig := <-ch:
 		w.logf("session %s: got %s, stopping", w.spec.SessionID, sig)
+		w.mu.Lock() // before the child is signalled, so its exit already carries it
+		w.signal = sig.String()
+		w.mu.Unlock()
 		w.terminate(fmt.Errorf("session %s: stopped by %s", w.spec.SessionID, sig))
 	case <-w.done:
 	}

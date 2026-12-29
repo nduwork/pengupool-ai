@@ -85,3 +85,22 @@ func TestStartFresh(t *testing.T) {
 		t.Fatalf("formation request: %+v", s.Domain.Approvals[0])
 	}
 }
+
+// A listed session the next host adopted still running (a Shut down it died in before stopping it)
+// leaves the restore list at the start, so a later Stop is not offered. (One that starts again
+// leaves it in hub Spawn: TestSpawnTakesTheSessionOffTheRestoreList.)
+func TestARunningSessionLeavesTheRestoreList(t *testing.T) {
+	p := testPool(t)
+	_ = p.st.Update(func(s *store.State) error {
+		s.Sessions = append(s.Sessions,
+			store.Session{ID: "adoptedaaaaa", Name: "adopted", Harness: "claude", State: "running"},
+			store.Session{ID: "lostaaaaaaaa", Name: "lost", Harness: "claude", State: "lost"})
+		s.Restore = []string{"adoptedaaaaa", "lostaaaaaaaa"}
+		return nil
+	})
+	p.MarkLost(nil)
+	p.setSession("adoptedaaaaa", func(x *store.Session) { x.State = "exited" }) // the owner's Stop, later
+	if got := p.restorableSessions(); len(got) != 1 || got[0].ID != "lostaaaaaaaa" {
+		t.Fatalf("offered %+v, want only the lost session", got)
+	}
+}

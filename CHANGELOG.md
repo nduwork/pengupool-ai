@@ -2,6 +2,12 @@
 
 Every PenguPool AI release, newest first. Each entry describes that release as it shipped; later releases may have changed or removed what it describes. Downloads are on [GitHub Releases](https://github.com/nduwork/pengupool-ai/releases).
 
+## Unreleased
+
+- **Sessions a computer shutdown stopped are offered at the next start.** A shutdown, restart or logout sends every process SIGTERM, so an agent ended with code 143 and was recorded as exited, which the restore question never offered. The worker now records the signal that stopped it. A session stopped by a signal PenguPool didn't send is marked lost and offered, for every agent (Claude Code, Codex, OMP and the others). PenguPool's own stops (Stop, Restart all, Shut down, team stops) are marked before anything is signalled, so they are never offered by mistake, even when the host dies mid-stop. The next host finishes such a stop before it opens.
+- **Shut down's sessions are offered too.** Shut down now records every running session for the restore question before it stops them, so at the next start PenguPool asks whether to restore them, as after a reboot. A session you stopped yourself earlier is not offered. The question now reads "These were running when PenguPool or the computer last stopped".
+- **Restart all also resumes stopped agents.** Restart all now takes every agent session on the map, exited and lost ones as well as running ones. Each resumes its conversation in its team place and folder, one at a time. Busy running sessions still wait for their turn to end, and terminals are still skipped.
+
 ## 0.13.6
 
 - **One way to choose a folder in every form.** New session, Start with a helper, Add helper and the Helper hub show recent projects and open the system folder picker on local desktop, where you can also drop a folder. In a browser or over SSH, the built-in picker has Home and recent projects, back and forward navigation, breadcrumbs, an editable path, search, keyboard navigation, hidden folders and **New folder**. If a folder cannot be opened, it shows the nearest accessible parent.

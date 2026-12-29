@@ -667,7 +667,9 @@ func (c *client) input(f protocol.Frame) {
 // pump enqueues it once the client has been sent every byte it is owed, so it can never overtake
 // output (R5). It runs with worker.mu held.
 func (c *client) queueExitLocked(sessionID string, code int, at time.Time) {
-	b, err := json.Marshal(exitMessage(sessionID, code, at))
+	m := exitMessage(sessionID, code, at)
+	m.Signal = c.w.signal
+	b, err := json.Marshal(m)
 	if err != nil {
 		c.w.logf("session %s: connection %s: marshal session.exit: %v", c.w.spec.SessionID, c.id, err)
 		return
