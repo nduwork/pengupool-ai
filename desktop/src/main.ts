@@ -159,8 +159,9 @@ async function firstRunDoctor(): Promise<void> {
 
 type Restorable = { id: string; name: string; harness: string; agent: boolean };
 
-/** At start, offers the sessions a reboot or crash ended while they were running. Sessions whose
- *  workers survived (an app quit or update) keep running and are never asked about. */
+/** At start, offers the sessions a reboot, crash or the owner's Shut down ended while they were
+ *  running. Sessions whose workers survived (an app quit or update) keep running and are never asked
+ *  about. */
 async function askRestore(): Promise<void> {
   if ((await host.ensure()) === null) return;
   const lost = await host.rpc<Restorable[] | null>("run.restorable", {}).catch(() => null);
@@ -173,7 +174,7 @@ async function askRestore(): Promise<void> {
     type: "question",
     message: `Restore ${lost.length === 1 ? "the session" : `the ${lost.length} sessions`} that stopped?`,
     detail:
-      "These were running when the computer restarted or PenguPool stopped unexpectedly:\n" +
+      "These were running when PenguPool or the computer last stopped:\n" +
       lost.map((s) => `• ${s.name}${s.agent ? "" : " (terminal)"}`).join("\n") +
       (agents.length < lost.length ? "\n\nA terminal cannot be restored; agents resume their conversations." : "\n\nAgents resume their conversations.") +
       "\n\nStart fresh removes them from the map (their files and teams' notes are kept).",

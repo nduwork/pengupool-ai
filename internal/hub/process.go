@@ -155,7 +155,8 @@ func parseStartTime(raw string) (time.Time, bool) {
 // sameStartTime reports whether the process table's start time and the handshake's agree, allowing
 // for ps's one-second resolution.
 func sameStartTime(table, recorded time.Time) bool {
-	d := recorded.Sub(table) // the worker records its start after the exec ps reports, never before
+	// The worker records its start after the exec ps reports, never before.
+	d := recorded.Sub(table)
 	return d >= -time.Second && d <= startSlack // -1 s: ps's whole second against the recorded instant
 }
 

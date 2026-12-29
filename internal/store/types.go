@@ -63,6 +63,10 @@ type Session struct {
 	SocketPath string    `json:"socket_path,omitempty"`
 	StartedAt  time.Time `json:"started_at"`
 	EndedAt    time.Time `json:"ended_at,omitempty"`
+	// Stopping is set while PenguPool itself stops the session (hub Kill: the owner's Stop, Restart all,
+	// Shut down), before its worker is signalled: settleEnd never offers an end it causes, even when
+	// the host dies before it records the end. Shut down offers its sessions itself (State.Restore).
+	Stopping bool `json:"stopping,omitempty"`
 
 	Status string `json:"status,omitempty"`
 	// Waiting is the first-run dialog (folder trust, sign-in...) the agent's screen shows while it is
@@ -131,8 +135,8 @@ type State struct {
 	Domain protocol.Domain `json:"domain"`
 	// Offsets are transcript offsets already consumed, by session id.
 	Offsets map[string]int64 `json:"offsets,omitempty"`
-	// Restore lists the sessions a reboot, crash or killed worker ended while they were running; the
-	// app asks the owner whether to restore them, then clears it.
+	// Restore lists the sessions a reboot, crash, killed worker or the owner's Shut down ended while
+	// they were running; the app asks the owner whether to restore them, then clears it.
 	Restore []string `json:"restore,omitempty"`
 }
 

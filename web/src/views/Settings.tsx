@@ -17,7 +17,7 @@ import { UpdateSheet, updateLine } from "./Update";
 import { NewSessionDialog } from "./NewSession";
 import { PageHeader } from "./Page";
 import { RestartAllSheet } from "./RestartAllSheet";
-import { agentsRunning, busyNow, restartActive, restartLabel, restartSummary, type RestartItem } from "./restartAll";
+import { anyToRestart, busyNow, restartActive, restartLabel, restartSummary, type RestartItem } from "./restartAll";
 import { formatName, type RemovedModel } from "./triage";
 import { Environment, KeyPicker, SecretsNotice } from "./Environment";
 
@@ -1214,7 +1214,7 @@ function RestartAll(): ReactElement {
       clearInterval(t);
     };
   }, [app, active]);
-  const running = agentsRunning(app.sessions, isAgent, app.conn.status.nodeID);
+  const running = anyToRestart(app.sessions, isAgent, app.conn.status.nodeID);
   const cancel = (id?: string): void => void app.call<RestartItem[]>("run.restartCancel", id === undefined ? {} : { session_id: id }).then((r) => r !== undefined && setItems(r));
   return (
     <Card className="mb-4 px-4">
@@ -1222,8 +1222,8 @@ function RestartAll(): ReactElement {
         title="Restart and resume all sessions"
         hint={
           running
-            ? "After you update an agent (Claude Code, Grok, Codex, pi or OMP): every running agent session restarts on the new version and resumes its conversation, in its team and folder. A busy session waits until its turn ends."
-            : "No agent session is running, so there is nothing to restart."
+            ? "After you update an agent (Claude Code, Grok, Codex, pi or OMP), or after sessions stopped: every agent session, running or stopped, restarts on the new version and resumes its conversation, in its team and folder. A busy session waits until its turn ends."
+            : "No agent session is on the map, so there is nothing to restart."
         }
       >
         <Button size="sm" disabled={active || !running} onClick={() => app.showDialog(<RestartAllSheet onStarted={setItems} />)}>

@@ -12,6 +12,7 @@ import (
 	"os/exec"
 	"os/signal"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -616,11 +617,18 @@ func TestKillStopsTheWorker(t *testing.T) {
 	if err := h.Kill(ctx, rec.ID); err != nil {
 		t.Fatalf("Kill: %v", err)
 	}
-	if got := waitState(t, st, rec.ID, "exited", 5*time.Second); got.EndedAt.IsZero() {
+	got := waitState(t, st, rec.ID, "exited", 5*time.Second)
+	if got.EndedAt.IsZero() {
 		t.Error("exited session has no ended_at")
+	}
+	if got.Stopping {
+		t.Error("the stop mark is still on the record after Kill")
 	}
 	if pidAlive(pid) {
 		t.Errorf("worker %d is still alive after Kill", pid)
+	}
+	if r := st.State().Restore; len(r) != 0 {
+		t.Errorf("restore list = %v after PenguPool's own stop, want it empty", r)
 	}
 	for _, path := range []string{session.HandshakePath(st.Dir(), rec.ID), session.SocketPath(st.Dir(), rec.ID)} {
 		if _, err := os.Stat(path); !errors.Is(err, os.ErrNotExist) {
@@ -633,6 +641,26 @@ func TestKillStopsTheWorker(t *testing.T) {
 	}
 	if err := h.Kill(ctx, "no-such-session"); protocol.CodeOf(err) != protocol.CodeNotFound {
 		t.Errorf("Kill of an unknown session = %v, want not_found", err)
+	}
+}
+
+// A session on the restore list that starts again leaves it in the same update that records it
+// running, so a Shut down that records it afterwards keeps its entry and a later Stop is not offered.
+func TestSpawnTakesTheSessionOffTheRestoreList(t *testing.T) {
+	h, st := newHub(t)
+	spec := sleepSpec(t)
+	spec.ID = "listedaaaaaa"
+	if err := st.Update(func(s *store.State) error { s.Restore = []string{"otheraaaaaaa", spec.ID}; return nil }); err != nil {
+		t.Fatal(err)
+	}
+	rec := spawn(t, h, spec)
+	if r := st.State().Restore; len(r) != 1 || r[0] != "otheraaaaaaa" {
+		t.Fatalf("restore list = %v after %s started again, want only the other session", r, rec.ID)
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+	defer cancel()
+	if err := h.Kill(ctx, rec.ID); err != nil {
+		t.Fatal(err)
 	}
 }
 
@@ -1743,5 +1771,244 @@ func TestStopSpawningRefusesLaterSpawns(t *testing.T) {
 	var pe *protocol.Error
 	if _, err := h.Spawn(context.Background(), sleepSpec(t)); !errors.As(err, &pe) || pe.Code != protocol.CodeUnavailable {
 		t.Fatalf("code: %v", err)
+	}
+}
+
+// TestShutdownSignalOffersRestore: a worker SIGTERMed from outside PenguPool, as when the computer shuts
+// down, ends its agent with 143; the session is lost and on the restore list, not exited.
+func TestShutdownSignalOffersRestore(t *testing.T) {
+	h, st := newHub(t)
+	rec := spawn(t, h, sleepSpec(t))
+	if err := syscall.Kill(rec.Pid, syscall.SIGTERM); err != nil {
+		t.Fatalf("SIGTERM worker %d: %v", rec.Pid, err)
+	}
+	got := waitState(t, st, rec.ID, "lost", 10*time.Second)
+	if got.ExitCode == nil || *got.ExitCode != 143 {
+		t.Errorf("exit code = %v, want 143", got.ExitCode)
+	}
+	if r := st.State().Restore; !slices.Contains(r, rec.ID) {
+		t.Errorf("restore list = %v, want %s on it", r, rec.ID)
+	}
+}
+
+// TestAgentExitIsNotOffered: an agent that ends on its own stays exited and off the restore list.
+func TestAgentExitIsNotOffered(t *testing.T) {
+	h, st := newHub(t)
+	spec := sleepSpec(t)
+	spec.Command = []string{"/bin/sh", "-c", "sleep 1; exit 3"}
+	rec := spawn(t, h, spec)
+	got := waitState(t, st, rec.ID, "exited", 10*time.Second)
+	if got.ExitCode == nil || *got.ExitCode != 3 {
+		t.Errorf("exit code = %v, want 3", got.ExitCode)
+	}
+	if r := st.State().Restore; len(r) != 0 {
+		t.Errorf("restore list = %v, want it empty", r)
+	}
+}
+
+// TestReconcileOffersAShutdownWhileTheDaemonWasDown: the handshake of a worker a signal stopped
+// while no daemon ran puts the session on the restore list at the next start.
+func TestReconcileOffersAShutdownWhileTheDaemonWasDown(t *testing.T) {
+	st, err := store.Open(shortTempDir(t))
+	if err != nil {
+		t.Fatalf("store.Open: %v", err)
+	}
+	const id = "session-stopped-by-a-shutdown"
+	dead := deadPid(t)
+	code := 143
+	ended := time.Now().Add(-time.Minute).UTC()
+	writeHandshakeFor(t, st.Dir(), session.Handshake{
+		SessionID: id, Pid: dead, Socket: session.SocketPath(st.Dir(), id),
+		StartedAt: ended, WorkerStartedAt: ended, Protocol: protocol.Version, Cols: 80, Rows: 24,
+		ExitCode: &code, EndedAt: ended, Signal: "terminated",
+	})
+	seedRunningRecord(t, st, id, dead)
+
+	h := newUnstartedHub(t, st)
+	if err := h.Start(context.Background()); err != nil {
+		t.Fatalf("Start: %v", err)
+	}
+	if got := stored(t, st, id); got.State != "lost" {
+		t.Errorf("state = %q, want lost", got.State)
+	}
+	if r := st.State().Restore; !slices.Contains(r, id) {
+		t.Errorf("restore list = %v, want %s on it", r, id)
+	}
+}
+
+// TestShutdownWithTheDaemonAlreadyGoneOffersRestore: the OS kills the host first, before it records
+// anything, and then SIGTERMs the worker. The worker leaves the signal in its handshake, and the next
+// host offers the session for restore.
+func TestShutdownWithTheDaemonAlreadyGoneOffersRestore(t *testing.T) {
+	storeDir := shortTempDir(t)
+	ready := filepath.Join(storeDir, "ready.json")
+	var out syncBuffer
+	cmd := exec.Command(testExecutable(t), "test-daemon")
+	cmd.Env = append(os.Environ(),
+		envTestDaemonStore+"="+storeDir,
+		envTestDaemonReady+"="+ready,
+		envTestDaemonCwd+"="+t.TempDir(),
+		envTestDaemonCommand+"=sleep 30",
+	)
+	cmd.Stdout, cmd.Stderr = &out, &out
+	if err := cmd.Start(); err != nil {
+		t.Fatalf("start the test daemon: %v", err)
+	}
+	rec := waitReadySession(t, ready, 20*time.Second, &out)
+	if err := cmd.Wait(); err != nil {
+		t.Fatalf("the test daemon exited with %v:\n%s", err, out.String())
+	}
+	// The host is gone with the record still running; now the shutdown reaches the worker.
+	if err := syscall.Kill(rec.Pid, syscall.SIGTERM); err != nil {
+		t.Fatalf("SIGTERM worker %d: %v", rec.Pid, err)
+	}
+	if !waitGone(rec.Pid, 20*time.Second) {
+		t.Fatalf("worker %d is still there after SIGTERM:\n%s", rec.Pid, out.String())
+	}
+	hd, err := session.ReadHandshake(session.HandshakePath(storeDir, rec.ID))
+	if err != nil {
+		t.Fatalf("the worker left no handshake for the next daemon: %v", err)
+	}
+	if hd.Signal == "" || hd.ExitCode == nil {
+		t.Fatalf("handshake = %+v, want the exit code and the signal", hd)
+	}
+
+	st, err := store.Open(storeDir)
+	if err != nil {
+		t.Fatalf("store.Open: %v", err)
+	}
+	newHubFor(t, st, testExecutable(t))
+	if got := stored(t, st, rec.ID); got.State != "lost" {
+		t.Errorf("state = %q, want lost", got.State)
+	}
+	if r := st.State().Restore; !slices.Contains(r, rec.ID) {
+		t.Errorf("restore list = %v, want %s on it", r, rec.ID)
+	}
+}
+
+// TestStopOfAWorkerAlreadyGoneIsNotOffered: the owner stops a session whose worker a shutdown signal
+// already ended; the owner's stop wins, and the session is exited, not offered.
+func TestStopOfAWorkerAlreadyGoneIsNotOffered(t *testing.T) {
+	h, st := newHub(t)
+	const id = "session-stopped-after-its-worker-went"
+	dead := deadPid(t)
+	seedSignalledHandshake(t, st, id, dead)
+	seedRunningRecord(t, st, id, dead)
+
+	if err := h.Kill(context.Background(), id); err != nil {
+		t.Fatalf("Kill: %v", err)
+	}
+	if got := stored(t, st, id); got.State != "exited" || got.Stopping {
+		t.Errorf("record = %s (stopping %v), want exited and the mark cleared", got.State, got.Stopping)
+	}
+	if r := st.State().Restore; len(r) != 0 {
+		t.Errorf("restore list = %v, want it empty", r)
+	}
+	if _, err := os.Stat(session.HandshakePath(st.Dir(), id)); !errors.Is(err, os.ErrNotExist) {
+		t.Error("the handshake of a worker that is gone was left behind")
+	}
+}
+
+// TestStopWhoseHostDiedIsNotOffered: the owner's Stop marks the record, signals the worker, and the
+// host dies before it records the end. The worker's handshake says SIGTERM like a shutdown, and the
+// next host still records exited, not offered.
+func TestStopWhoseHostDiedIsNotOffered(t *testing.T) {
+	st, err := store.Open(shortTempDir(t))
+	if err != nil {
+		t.Fatalf("store.Open: %v", err)
+	}
+	const id = "session-the-owner-stopped-as-the-host-died"
+	dead := deadPid(t)
+	seedSignalledHandshake(t, st, id, dead)
+	seedRunningRecord(t, st, id, dead)
+	if err := st.Update(func(s *store.State) error {
+		s.Sessions[len(s.Sessions)-1].Stopping = true
+		return nil
+	}); err != nil {
+		t.Fatalf("mark stopping: %v", err)
+	}
+
+	h := newUnstartedHub(t, st)
+	if err := h.Start(context.Background()); err != nil {
+		t.Fatalf("Start: %v", err)
+	}
+	if got := stored(t, st, id); got.State != "exited" {
+		t.Errorf("state = %q, want exited", got.State)
+	}
+	if r := st.State().Restore; len(r) != 0 {
+		t.Errorf("restore list = %v, want it empty", r)
+	}
+}
+
+// seedSignalledHandshake leaves the handshake of a worker a SIGTERM stopped (exit 143).
+func seedSignalledHandshake(t *testing.T, st *store.Store, id string, pid int) {
+	t.Helper()
+	code := 143
+	ended := time.Now().Add(-time.Second).UTC()
+	writeHandshakeFor(t, st.Dir(), session.Handshake{
+		SessionID: id, Pid: pid, Socket: session.SocketPath(st.Dir(), id),
+		StartedAt: ended, WorkerStartedAt: ended, Protocol: protocol.Version, Cols: 80, Rows: 24,
+		ExitCode: &code, EndedAt: ended, Signal: "terminated",
+	})
+}
+
+// TestShutdownReachingTheAgentFirstOffersRestore: the system's SIGTERM can reach the agent before its
+// worker; the agent ends on it (143) with the worker never signalled, and the session is still offered.
+func TestShutdownReachingTheAgentFirstOffersRestore(t *testing.T) {
+	h, st := newHub(t)
+	spec := sleepSpec(t)
+	spec.Command = []string{"/bin/sh", "-c", "sleep 1; kill -TERM $$"}
+	rec := spawn(t, h, spec)
+	got := waitState(t, st, rec.ID, "lost", 10*time.Second)
+	if got.ExitCode == nil || *got.ExitCode != 143 {
+		t.Errorf("exit code = %v, want 143", got.ExitCode)
+	}
+	if r := st.State().Restore; !slices.Contains(r, rec.ID) {
+		t.Errorf("restore list = %v, want %s on it", r, rec.ID)
+	}
+}
+
+// TestAStopTheLastHostLeftIsFinished: the owner's Stop marked the record and signalled the worker,
+// and the host restarted while the worker, an agent that traps SIGTERM and takes 2s to go, was still
+// stopping. The next host finishes the stop: exited, not offered. The same holds for a stop the last
+// host died in before it signalled.
+func TestAStopTheLastHostLeftIsFinished(t *testing.T) {
+	for _, signalled := range []bool{true, false} {
+		t.Run(fmt.Sprintf("signalled=%v", signalled), func(t *testing.T) {
+			h, st := newHub(t)
+			spec := sleepSpec(t)
+			spec.Command = []string{"/bin/sh", "-c", "trap 'sleep 2; exit 0' TERM; sleep 30 & wait"}
+			rec := spawn(t, h, spec)
+			if err := h.Close(); err != nil {
+				t.Fatalf("Close: %v", err)
+			}
+			if err := st.Update(func(s *store.State) error {
+				for i := range s.Sessions {
+					if s.Sessions[i].ID == rec.ID {
+						s.Sessions[i].Stopping = true
+					}
+				}
+				return nil
+			}); err != nil {
+				t.Fatalf("mark stopping: %v", err)
+			}
+			if signalled {
+				if err := syscall.Kill(rec.Pid, syscall.SIGTERM); err != nil {
+					t.Fatalf("SIGTERM worker %d: %v", rec.Pid, err)
+				}
+			}
+
+			newHubFor(t, st, testExecutable(t)) // inside the agent's 2s; Start returns with the stop done
+			got := stored(t, st, rec.ID)
+			if got.State != "exited" || got.Stopping {
+				t.Errorf("record after Start = %s (stopping %v), want exited without the mark", got.State, got.Stopping)
+			}
+			if r := st.State().Restore; len(r) != 0 {
+				t.Errorf("restore list = %v, want it empty", r)
+			}
+			if pidAlive(rec.Pid) {
+				t.Errorf("worker %d is still alive", rec.Pid)
+			}
+		})
 	}
 }

@@ -10,26 +10,36 @@ import (
 	"github.com/nduwork/pengupool-ai/internal/store"
 )
 
-// Sessions a reboot (or a crash, or a killed worker) ended: the host records them in State.Restore
-// when it starts, and the app asks the owner whether to restore them. Agents resume their
-// conversations; a session whose worker survived is adopted by the host and never asked about.
+// Sessions a reboot (or a crash, a killed worker, the owner's Shut down) ended: the host records
+// them in State.Restore, and the app asks the owner at start whether to restore them. Agents resume
+// their conversations; a session whose worker survived is adopted by the host and never asked about.
 
 // restoreGap spaces restored sessions, so a restore does not start every agent at once.
 var restoreGap = 2 * time.Second
 
 // MarkLost records the sessions of wasRunning (running when the host last stopped) that are now
-// lost, their workers gone, for the owner's restore question.
+// lost, their workers gone, for the owner's restore question. A listed session that is running again
+// (adopted after a Shut down the host died in before it stopped it) leaves the list.
 func (p *Pool) MarkLost(wasRunning []string) {
 	var lost []string
-	for _, s := range p.st.State().Sessions {
+	st := p.st.State()
+	for _, s := range st.Sessions {
 		if s.State == "lost" && slices.Contains(wasRunning, s.ID) && p.onThisHost(s.NodeID) {
 			lost = append(lost, s.ID)
 		}
 	}
-	if len(lost) == 0 {
+	running := slices.ContainsFunc(st.Restore, func(id string) bool {
+		i := sessionIndex(&st, id)
+		return i >= 0 && st.Sessions[i].State == "running"
+	})
+	if len(lost) == 0 && !running {
 		return
 	}
 	if err := p.update(func(st *store.State) error {
+		st.Restore = slices.DeleteFunc(st.Restore, func(id string) bool {
+			i := sessionIndex(st, id)
+			return i >= 0 && st.Sessions[i].State == "running"
+		})
 		for _, id := range lost {
 			if !slices.Contains(st.Restore, id) {
 				st.Restore = append(st.Restore, id)
@@ -61,13 +71,13 @@ func localNode(st *store.State, nodeID string) bool {
 	return false
 }
 
-// restorableIn lists the sessions of restore that are still lost: a session the owner resumed or
-// forgot meanwhile is not offered again.
+// restorableIn lists the sessions of restore that are still stopped (lost, or exited by the owner's
+// Shut down): a session the owner resumed or forgot meanwhile is not offered again.
 func (p *Pool) restorableIn(st *store.State, restore []string) []restorable {
 	var out []restorable
 	for _, id := range restore {
 		i := sessionIndex(st, id)
-		if i < 0 || st.Sessions[i].State != "lost" || !localNode(st, st.Sessions[i].NodeID) {
+		if i < 0 || st.Sessions[i].State == "running" || !localNode(st, st.Sessions[i].NodeID) {
 			continue
 		}
 		s := st.Sessions[i]

@@ -183,6 +183,9 @@ type Message struct {
 	// session.exit
 	ExitCode *int   `json:"exit_code,omitempty"`
 	At       string `json:"at,omitempty"`
+	// Signal names the signal the worker got and stopped its agent for ("terminated" for SIGTERM),
+	// "" when the agent ended on its own. PenguPool's own stops signal too; the host knows those.
+	Signal string `json:"signal,omitempty"`
 
 	// Pool state in state.snapshot and state.delta (whole, only when it changed).
 	Domain *Domain `json:"domain,omitempty"`

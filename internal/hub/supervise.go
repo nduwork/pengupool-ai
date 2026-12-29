@@ -124,7 +124,7 @@ func (h *Hub) superviseOnce(ctx context.Context, id string) error {
 				h.followScreen(id, &scr, m.Cols, m.Rows)
 			case protocol.TypeSessionExit:
 				h.logf("hub: session %s: worker reported child exit (code %s)", id, exitCodeText(m.ExitCode))
-				if err := h.settle(id, stateExited, m.ExitCode, exitTime(m.At)); err != nil {
+				if err := h.settleEnd(id, m.ExitCode, exitTime(m.At), m.Signal); err != nil {
 					h.logf("hub: session %s: record exit: %v", id, err)
 				}
 				return nil

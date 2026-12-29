@@ -39,7 +39,7 @@ export function RestartAllSheet({ onStarted }: { onStarted?: (items: RestartItem
   return (
     <Sheet
       title="Restart all sessions"
-      description="For after you update an agent (Claude Code, Grok, Codex, pi or OMP): each session restarts on the new version and resumes its conversation, in its team and folder."
+      description="For after you update an agent (Claude Code, Grok, Codex, pi or OMP), or after sessions stopped: each agent session, running or stopped, restarts on the new version and resumes its conversation, in its team and folder."
       onClose={close}
       footer={
         <>
@@ -53,13 +53,13 @@ export function RestartAllSheet({ onStarted }: { onStarted?: (items: RestartItem
       }
     >
       {plan.length === 0 ? (
-        <p className="text-label text-muted-foreground">No agent session is running on this Mac, so there is nothing to restart.</p>
+        <p className="text-label text-muted-foreground">No agent session of this Mac is on the map, so there is nothing to restart.</p>
       ) : (
         <div className="flex flex-col gap-3">
           {going ? (
             <p className="text-label text-muted-foreground">
               A restart is already running; Settings → Agents follows it.{" "}
-              {n === 0 ? "Every running session is in it, so there is nothing to add." : n === 1 ? "Restarting now adds only the session not in it yet." : `Restarting now adds only the ${n} sessions not in it yet.`}
+              {n === 0 ? "Every session is in it, so there is nothing to add." : n === 1 ? "Restarting now adds only the session not in it yet." : `Restarting now adds only the ${n} sessions not in it yet.`}
             </p>
           ) : null}
           {waiting > 0 ? (
